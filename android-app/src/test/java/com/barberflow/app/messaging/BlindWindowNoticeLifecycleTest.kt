@@ -6,15 +6,18 @@ import android.app.Notification
 import android.app.NotificationManager
 import android.content.Context
 import android.os.Looper
+import android.os.PowerManager
 import androidx.test.core.app.ApplicationProvider
 import java.time.Duration
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -23,6 +26,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowPowerManager
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -30,6 +34,7 @@ class BlindWindowNoticeLifecycleTest {
     private val context: Context get() = ApplicationProvider.getApplicationContext()
     private val prefs get() = context.getSharedPreferences(BlindWindowNotice.PREFS_FILE, Context.MODE_PRIVATE)
     private val now = 1_800_000_000_000L
+    private val originalBackground = BlindWindowNotice.background
 
     private fun flushNotice() {
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(BlindWindowNotice.POST_DELAY_MS))
@@ -38,6 +43,7 @@ class BlindWindowNoticeLifecycleTest {
     @Before
     fun setUp() {
         BlindWindowNotice(context).clear()
+        BlindWindowNotice.background = { it.run() }
         prefs.edit().clear().commit()
         shadowOf(ApplicationProvider.getApplicationContext<Application>())
             .grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
@@ -46,6 +52,7 @@ class BlindWindowNoticeLifecycleTest {
     @After
     fun tearDown() {
         BlindWindowNotice(context).clear()
+        BlindWindowNotice.background = originalBackground
         prefs.edit().clear().commit()
     }
 
@@ -143,5 +150,77 @@ class BlindWindowNoticeLifecycleTest {
             "Fase 3 deve cancelar imediatamente a notificação postada após clear()",
             shadowOf(manager).getNotification(BlindWindowNotice.NOTIFICATION_ID),
         )
+    }
+
+    @Test(timeout = 30_000)
+    fun `postPending runs on default background executor under short WakeLock and releases it on success and error`() {
+        BlindWindowNotice.background = originalBackground
+        val powerManager = context.getSystemService(PowerManager::class.java)
+        val delivered = CountDownLatch(1)
+        val ranOffMain = AtomicBoolean(false)
+        val threadName = AtomicReference("")
+        val heldDuringDeliver = AtomicBoolean(false)
+        val notice = BlindWindowNotice(context) { _, _ ->
+            ranOffMain.set(Looper.myLooper() != Looper.getMainLooper())
+            threadName.set(Thread.currentThread().name)
+            heldDuringDeliver.set(ShadowPowerManager.getLatestWakeLock()?.isHeld == true)
+            delivered.countDown()
+        }
+
+        assertTrue(notice.record(now, "wa:bg-1", "Ana"))
+        flushNotice()
+        assertTrue("postPending deve executar no executor de fundo", delivered.await(5, TimeUnit.SECONDS))
+        assertTrue("notifier deve rodar fora da Main Thread", ranOffMain.get())
+        assertEquals("blind-window-notice", threadName.get())
+        assertTrue("WakeLock deve estar seguro durante deliver()", heldDuringDeliver.get())
+        val wakeLock = requireNotNull(ShadowPowerManager.getLatestWakeLock())
+        // Aguarda o finally liberar o WakeLock apos delivered.countDown().
+        val deadline = System.currentTimeMillis() + 2_000L
+        while (wakeLock.isHeld && System.currentTimeMillis() < deadline) {
+            Thread.sleep(10L)
+        }
+        assertFalse("WakeLock deve ser liberado no finally após deliver()", wakeLock.isHeld)
+        assertNotNull(powerManager)
+        assertFalse("post_pending deve ser limpo com commit() em fundo", prefs.getBoolean("post_pending", true))
+
+        // Falha dentro de deliver() também libera o WakeLock e preserva post_pending.
+        val failedDeliver = CountDownLatch(1)
+        val failingNotice = BlindWindowNotice(context) { _, _ ->
+            failedDeliver.countDown()
+            throw SecurityException("falha no sistema")
+        }
+        assertTrue(failingNotice.record(now, "wa:bg-2", "João"))
+        flushNotice()
+        assertTrue(failedDeliver.await(5, TimeUnit.SECONDS))
+        val failWakeLock = requireNotNull(ShadowPowerManager.getLatestWakeLock())
+        val failDeadline = System.currentTimeMillis() + 2_000L
+        while (failWakeLock.isHeld && System.currentTimeMillis() < failDeadline) {
+            Thread.sleep(10L)
+        }
+        assertFalse("WakeLock deve ser liberado mesmo se deliver() lançar", failWakeLock.isHeld)
+        assertTrue("pendência permanece para retryPending()", prefs.getBoolean("post_pending", false))
+    }
+
+    @Test(timeout = 30_000)
+    fun `dispatchPost releases WakeLock and resets scheduledPost on RejectedExecutionException so retryPending works`() {
+        BlindWindowNotice.background = { throw RejectedExecutionException("executor lotado") }
+        val notice = BlindWindowNotice(context)
+
+        assertTrue(notice.record(now, "wa:rej-1", "Carla"))
+        flushNotice()
+
+        val wakeLock = requireNotNull(ShadowPowerManager.getLatestWakeLock())
+        assertFalse("WakeLock deve ser liberado no erro síncrono de despacho", wakeLock.isHeld)
+        assertTrue("post_pending continua gravado após falha de despacho", prefs.getBoolean("post_pending", false))
+
+        val posted = CountDownLatch(1)
+        BlindWindowNotice.background = { task ->
+            task.run()
+            posted.countDown()
+        }
+        assertTrue("retryPending deve conseguir reagendar após falha de despacho", notice.retryPending(now))
+        flushNotice()
+        assertTrue(posted.await(5, TimeUnit.SECONDS))
+        assertFalse(prefs.getBoolean("post_pending", true))
     }
 }

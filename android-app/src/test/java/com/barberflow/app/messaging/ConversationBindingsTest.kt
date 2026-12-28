@@ -20,6 +20,10 @@ import com.barberflow.app.data.*
 import com.barberflow.app.instalacao.FuncionamentoStatusTone
 import com.barberflow.app.instalacao.buildFuncionamentoStatusLines
 import com.barberflow.app.testOrderEntity
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.*
@@ -1609,5 +1613,203 @@ class ConversationBindingsTest {
             assertNull("aviso limpo em $action", after.attentionReason)
             assertNull("data do aviso limpa em $action", after.attentionAt)
         }
+    }
+
+    @Test(timeout = 30_000)
+    fun `returnToRobot returns MAINTENANCE for both safe and conversations paths while maintenance lock is held`() = runBlocking {
+        val leftWaiting = mutableListOf<String>()
+        val withCallback = ConversationBindings(db, onLeftWaiting = { leftWaiting += it })
+        withCallback.observe(id, "Maria", 10L)
+        assertTrue(withCallback.link(id, "c1"))
+        db.dao().saveMessagingBinding(requireNotNull(withCallback.get(id)).copy(paused = true, attentionReason = "HUMAN", attentionAt = 10L))
+        db.dao().saveConversation(ConversationSessionEntity(id, "c1", "HANDOFF", 10L, "ord-1"))
+        db.dao().enqueue(OutboxEntity("pend-maint", id, "oi", "pend-maint"))
+
+        val safeResult = DataMaintenanceLock.withMaintenance {
+            withCallback.returnToRobot(id, requireWaitingForStore = true, now = 20L)
+        }
+        val manualResult = DataMaintenanceLock.withMaintenance {
+            withCallback.returnToRobot(id, requireWaitingForStore = false, now = 20L)
+        }
+
+        assertEquals(ReturnToRobotResult.MAINTENANCE, safeResult)
+        assertEquals(ReturnToRobotResult.MAINTENANCE, manualResult)
+        assertTrue("onLeftWaiting não pode disparar sob manutenção", leftWaiting.isEmpty())
+        assertTrue(requireNotNull(withCallback.get(id)).paused)
+        assertEquals("HANDOFF", db.dao().conversation(id)?.step)
+        assertEquals("PENDING", db.dao().outboxMessage("pend-maint")?.state)
+    }
+
+    @Test(timeout = 30_000)
+    fun `returnToRobot serializes with processingMutex instead of racing active processing`() = runBlocking {
+        val lockEntered = CompletableDeferred<Unit>()
+        val releaseLock = CompletableDeferred<Unit>()
+        val returned = CompletableDeferred<ReturnToRobotResult>()
+
+        bindings.observe(id, "Maria", 10L)
+        assertTrue(bindings.link(id, "c1"))
+        db.dao().saveMessagingBinding(requireNotNull(bindings.get(id)).copy(paused = true))
+
+        val holder = launch(Dispatchers.Default) {
+            DataMaintenanceLock.withProcessingLock {
+                lockEntered.complete(Unit)
+                releaseLock.await()
+            }
+        }
+        lockEntered.await()
+        val caller = launch(Dispatchers.Default) {
+            returned.complete(bindings.returnToRobot(id, requireWaitingForStore = false, now = 20L))
+        }
+        delay(150L)
+        assertFalse("returnToRobot precisa aguardar processingMutex", returned.isCompleted)
+        releaseLock.complete(Unit)
+        holder.join()
+        caller.join()
+        assertEquals(ReturnToRobotResult.RETURNED, returned.await())
+        assertFalse(requireNotNull(bindings.get(id)).paused)
+    }
+
+    @Test(timeout = 30_000)
+    fun `blockIfOwnedBy blocks active owned conversation cancels pending outbox and invokes callbacks`() = runBlocking {
+        val leftWaiting = mutableListOf<String>()
+        val cancelledEvents = mutableListOf<Pair<String?, List<String>>>()
+        val withCallbacks = ConversationBindings(
+            db,
+            onLeftWaiting = { leftWaiting += it },
+            onLabelBlockedConfirmations = { clientId, confirmations ->
+                cancelledEvents += clientId to confirmations.map { it.id }
+            },
+        )
+        db.dao().saveMessagingBinding(MessagingBindingEntity(id, "Maria", "c1", paused = false, lastSeenAt = 10L))
+        db.dao().saveConversation(ConversationSessionEntity(id, "c1", "HANDOFF", 10L, "ord-1"))
+        db.dao().enqueue(OutboxEntity("reply:ev-blk", id, "Pedido #1 anotado!", "confirm:ev-blk|o:ord-1"))
+
+        val result = withCallbacks.blockIfOwnedBy(id, "c1")
+
+        assertEquals(BlockResult.BLOCKED, result)
+        val after = requireNotNull(withCallbacks.get(id))
+        assertTrue(after.blocked)
+        assertTrue(after.paused)
+        assertEquals(0L, after.pausedAt)
+        assertEquals(0, after.invalidStreak)
+        assertNull(db.dao().conversation(id))
+        assertEquals("CANCELLED", db.dao().outboxMessage("reply:ev-blk")?.state)
+        assertEquals(listOf(id), leftWaiting)
+        assertEquals(listOf<Pair<String?, List<String>>>("c1" to listOf("reply:ev-blk")), cancelledEvents)
+    }
+
+    @Test(timeout = 30_000)
+    fun `blockIfOwnedBy refuses missing relinked unlinked erased and maintenance without blocking`() = runBlocking {
+        val leftWaiting = mutableListOf<String>()
+        val cancelledEvents = mutableListOf<Pair<String?, List<String>>>()
+        val withCallbacks = ConversationBindings(
+            db,
+            onLeftWaiting = { leftWaiting += it },
+            onLabelBlockedConfirmations = { clientId, confirmations ->
+                cancelledEvents += clientId to confirmations.map { it.id }
+            },
+        )
+
+        // 1) Conversa ausente -> NOT_FOUND.
+        assertEquals(BlockResult.NOT_FOUND, withCallbacks.blockIfOwnedBy(id, "c1"))
+
+        // 2) Conversa religada para outro cliente -> RELINKED (não bloqueia c2).
+        db.dao().saveMessagingBinding(MessagingBindingEntity(id, "Joana", "c2", paused = false, lastSeenAt = 10L))
+        assertEquals(BlockResult.RELINKED, withCallbacks.blockIfOwnedBy(id, "c1"))
+        assertFalse(requireNotNull(withCallbacks.get(id)).blocked)
+
+        // 3) Conversa desvinculada (clientId = null) com cliente esperado ainda ativo -> RELINKED.
+        db.dao().saveMessagingBinding(MessagingBindingEntity(id, "Maria", null, paused = false, lastSeenAt = 10L))
+        assertEquals(BlockResult.RELINKED, withCallbacks.blockIfOwnedBy(id, "c1"))
+        assertFalse(requireNotNull(withCallbacks.get(id)).blocked)
+
+        // 4) Cliente esperado inexistente -> CLIENT_ERASED.
+        db.dao().saveMessagingBinding(MessagingBindingEntity(id, "Fantasma", "c-missing", paused = false, lastSeenAt = 10L))
+        assertEquals(BlockResult.CLIENT_ERASED, withCallbacks.blockIfOwnedBy(id, "c-missing"))
+        assertFalse(requireNotNull(withCallbacks.get(id)).blocked)
+
+        // 5) Cliente apagado (LGPD, anonymizedAt != null) com vínculo ainda apontando para ele -> CLIENT_ERASED.
+        db.dao().saveClient(ClientEntity("c-erased", "Cliente removido", "", anonymizedAt = 50L))
+        db.dao().saveMessagingBinding(MessagingBindingEntity(id, "Maria", "c-erased", paused = false, lastSeenAt = 10L))
+        assertEquals(BlockResult.CLIENT_ERASED, withCallbacks.blockIfOwnedBy(id, "c-erased"))
+        assertFalse(requireNotNull(withCallbacks.get(id)).blocked)
+
+        // 6) Cliente apagado e vínculo já zerado (clientId = null) -> CLIENT_ERASED.
+        db.dao().saveMessagingBinding(MessagingBindingEntity(id, "Maria", null, paused = false, lastSeenAt = 10L))
+        assertEquals(BlockResult.CLIENT_ERASED, withCallbacks.blockIfOwnedBy(id, "c-erased"))
+        assertFalse(requireNotNull(withCallbacks.get(id)).blocked)
+
+        // 7) Manutenção em andamento -> MAINTENANCE (não bloqueia nem altera fila).
+        db.dao().saveMessagingBinding(MessagingBindingEntity(id, "Maria", "c1", paused = false, lastSeenAt = 10L))
+        db.dao().enqueue(OutboxEntity("pend-blk-maint", id, "oi", "pend-blk-maint"))
+        val maintResult = DataMaintenanceLock.withMaintenance {
+            withCallbacks.blockIfOwnedBy(id, "c1")
+        }
+        assertEquals(BlockResult.MAINTENANCE, maintResult)
+        assertFalse(requireNotNull(withCallbacks.get(id)).blocked)
+        assertEquals("PENDING", db.dao().outboxMessage("pend-blk-maint")?.state)
+
+        assertTrue("nenhum callback deve disparar em recusas", leftWaiting.isEmpty())
+        assertTrue("nenhuma confirmação deve ser notificada em recusas", cancelledEvents.isEmpty())
+    }
+
+    @Test(timeout = 30_000)
+    fun `blockIfOwnedBy serializes with processingMutex so concurrent erase or relink prevents blocking`() = runBlocking {
+        // Caso A: APAGAR anonimiza c1 enquanto segura processingMutex.
+        val eraseEntered = CompletableDeferred<Unit>()
+        val releaseErase = CompletableDeferred<Unit>()
+        val eraseResult = CompletableDeferred<BlockResult>()
+        val leftWaiting = mutableListOf<String>()
+        val withCallbacks = ConversationBindings(db, onLeftWaiting = { leftWaiting += it })
+        db.dao().saveMessagingBinding(MessagingBindingEntity(id, "Maria", "c1", paused = false, lastSeenAt = 10L))
+
+        val eraseHolder = launch(Dispatchers.Default) {
+            DataMaintenanceLock.withProcessingLock {
+                eraseEntered.complete(Unit)
+                releaseErase.await()
+                val c1 = requireNotNull(db.dao().client("c1"))
+                db.dao().saveClient(c1.copy(name = "Cliente removido", anonymizedAt = 100L))
+            }
+        }
+        eraseEntered.await()
+        val eraseCaller = launch(Dispatchers.Default) {
+            eraseResult.complete(withCallbacks.blockIfOwnedBy(id, "c1"))
+        }
+        delay(150L)
+        assertFalse("blockIfOwnedBy precisa aguardar processingMutex durante APAGAR", eraseResult.isCompleted)
+        releaseErase.complete(Unit)
+        eraseHolder.join()
+        eraseCaller.join()
+        assertEquals(BlockResult.CLIENT_ERASED, eraseResult.await())
+        assertFalse("não pode bloquear cliente anonimizado concorrentemente", requireNotNull(withCallbacks.get(id)).blocked)
+
+        // Caso B: religação concorrente para c2 enquanto segura processingMutex.
+        val relinkEntered = CompletableDeferred<Unit>()
+        val releaseRelink = CompletableDeferred<Unit>()
+        val relinkResult = CompletableDeferred<BlockResult>()
+        db.dao().saveClient(ClientEntity("c3", "Carla", ""))
+        db.dao().saveMessagingBinding(MessagingBindingEntity(other, "Carla", "c3", paused = false, lastSeenAt = 10L))
+
+        val relinkHolder = launch(Dispatchers.Default) {
+            DataMaintenanceLock.withProcessingLock {
+                relinkEntered.complete(Unit)
+                releaseRelink.await()
+                db.dao().saveMessagingBinding(
+                    requireNotNull(db.dao().messagingBinding(other)).copy(clientId = "c2"),
+                )
+            }
+        }
+        relinkEntered.await()
+        val relinkCaller = launch(Dispatchers.Default) {
+            relinkResult.complete(withCallbacks.blockIfOwnedBy(other, "c3"))
+        }
+        delay(150L)
+        assertFalse("blockIfOwnedBy precisa aguardar processingMutex durante religação", relinkResult.isCompleted)
+        releaseRelink.complete(Unit)
+        relinkHolder.join()
+        relinkCaller.join()
+        assertEquals(BlockResult.RELINKED, relinkResult.await())
+        assertFalse("não pode bloquear conversa religada para outro cliente", requireNotNull(withCallbacks.get(other)).blocked)
+        assertTrue("onLeftWaiting não deve disparar quando bloqueio foi recusado", leftWaiting.isEmpty())
     }
 }

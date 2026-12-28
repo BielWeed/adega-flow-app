@@ -9,6 +9,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.unit.dp
 import com.barberflow.app.adega.data.OrderItemEntity
+import com.barberflow.app.data.ClientEntity
 import com.barberflow.app.data.MessagingBindingEntity
 import com.barberflow.app.testOrderEntity
 import com.barberflow.app.ui.ClientesSheetHarness
@@ -33,6 +34,7 @@ class OrderDetailSheetBindingsFailureTest : ClientesSheetHarness() {
         val pedido = testOrderEntity(
             id = orderId,
             orderNumber = 1,
+            clientId = if (conversationId != null) "cli-ana" else null,
             status = "NEW",
             createdAt = agora - 120_000L,
         ).copy(
@@ -69,6 +71,17 @@ class OrderDetailSheetBindingsFailureTest : ClientesSheetHarness() {
             depositLineTotalCents = 0L,
         )
         runBlocking {
+            if (conversationId != null) {
+                db.dao().saveClient(
+                    ClientEntity(
+                        id = "cli-ana",
+                        name = "Ana Paula",
+                        phone = "34999990000",
+                        nameConfirmed = true,
+                        createdAt = agora - 600_000L,
+                    ),
+                )
+            }
             db.orders().insertOrder(pedido)
             db.orders().insertItems(listOf(item))
         }

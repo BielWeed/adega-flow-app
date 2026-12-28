@@ -51,6 +51,7 @@ class BlindWindowMaintenanceRaceTest {
     private val originalLicense = robotLicenseProvider
     private val originalKeepAliveEnabled = KeepAlive.enabled
     private val originalKeepAliveStarter = KeepAlive.starter
+    private val originalBlindWindowBackground = BlindWindowNotice.background
     private val originalRebinder = AppStartup.listenerRebinder
 
     private fun watchState() = RobotWatchState(context, now = { clock })
@@ -87,6 +88,7 @@ class BlindWindowMaintenanceRaceTest {
         context.getSharedPreferences("robot_diary", Context.MODE_PRIVATE).edit().clear().commit()
         context.getSharedPreferences(BlindWindowNotice.PREFS_FILE, Context.MODE_PRIVATE).edit().clear().commit()
         BlindWindowNotice(context).clear()
+        BlindWindowNotice.background = { it.run() }
         KeepAlive.resetPendingForTest()
         KeepAlive.enabled = { false }
         KeepAlive.starter = { _, _ -> }
@@ -113,6 +115,7 @@ class BlindWindowMaintenanceRaceTest {
         AppStartup.listenerRebinder = originalRebinder
         MessagingSettings(context).setListenerConnected(false)
         BlindWindowNotice(context).clear()
+        BlindWindowNotice.background = originalBlindWindowBackground
         manager.deleteNotificationChannel(BlindWindowNotice.CHANNEL_ID)
         context.getSharedPreferences("robot_watch", Context.MODE_PRIVATE).edit().clear().commit()
         context.getSharedPreferences("robot_diary", Context.MODE_PRIVATE).edit().clear().commit()

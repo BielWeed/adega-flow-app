@@ -63,9 +63,17 @@ fun UpdatePanel() {
     var updateAlertsEnabled by remember(context) {
         mutableStateOf(UpdateNotification.areAlertsEnabled(context))
     }
-    val enableAlerts = rememberEnableAlerts {
-        updateAlertsEnabled = UpdateNotification.areAlertsEnabled(context)
+    var alertsSettingsUnavailable by remember(context) {
+        mutableStateOf(false)
     }
+    val enableAlerts = rememberEnableAlerts(
+        onOpenSettingsFailed = { alertsSettingsUnavailable = true },
+        onAnswered = {
+            val enabled = UpdateNotification.areAlertsEnabled(context)
+            updateAlertsEnabled = enabled
+            if (enabled) alertsSettingsUnavailable = false
+        },
+    )
 
     LaunchedEffect(Unit) {
         try {
@@ -81,7 +89,9 @@ fun UpdatePanel() {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_RESUME -> {
-                    updateAlertsEnabled = UpdateNotification.areAlertsEnabled(context)
+                    val enabled = UpdateNotification.areAlertsEnabled(context)
+                    updateAlertsEnabled = enabled
+                    if (enabled) alertsSettingsUnavailable = false
                     UpdateRuntime.onResumeInUpdatePanel(context)
                 }
                 Lifecycle.Event.ON_PAUSE -> UpdateRuntime.onPauseInUpdatePanel()
@@ -107,6 +117,7 @@ fun UpdatePanel() {
             presentation = presentation,
             statusLiveRegion = statusLiveRegion(state),
             showAlertsOffNotice = showUpdateAlertsOffNotice(updateAlertsEnabled),
+            alertsSettingsUnavailable = alertsSettingsUnavailable,
             onEnableAlerts = enableAlerts,
         )
 
@@ -172,6 +183,7 @@ private fun UpdateVersionCard(
     presentation: UpdatePresentation,
     statusLiveRegion: LiveRegionMode?,
     showAlertsOffNotice: Boolean,
+    alertsSettingsUnavailable: Boolean,
     onEnableAlerts: () -> Unit,
 ) {
     val dotColor = statusDotColor(presentation.statusTone)
@@ -268,6 +280,16 @@ private fun UpdateVersionCard(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    if (alertsSettingsUnavailable) {
+                        Text(
+                            text = UPDATE_ALERTS_SETTINGS_UNAVAILABLE_TEXT,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier
+                                .padding(top = 6.dp)
+                                .semantics { liveRegion = LiveRegionMode.Assertive },
+                        )
+                    }
                     TextButton(
                         onClick = onEnableAlerts,
                         modifier = Modifier.heightIn(min = 48.dp),

@@ -23,6 +23,8 @@ import org.junit.Test
  * conversa para a próxima compra). [withoutOrderLocationMark] exige ambos nesses seis casos e desfaz antes de comparar;
  * em qualquer outro a marca não pode aparecer. Desde a 0.4.33 a resposta desses seis diz que a localização ficou para o
  * entregador, em vez de "Vou usar na hora do endereço."; [withoutOrderLocationText] exige a frase nova e a desfaz.
+ * [withoutBottleReturnFlag] cobre a 0.4.49: o campo novo `returnToPaymentAfterBottle` entra no `toString` do estado; ele só é retirado do texto
+ * quando vale `false` (o valor que a 0.3.4 teria). Se algum caso devolver `true`, o texto muda e a comparação com a 0.3.4 falha.
  */
 class ClosedStoreMediaAsIn034Test {
     @Test
@@ -83,6 +85,10 @@ class ClosedStoreMediaAsIn034Test {
         private fun sha256(text: String): String =
             java.security.MessageDigest.getInstance("SHA-256").digest(text.replace("\r\n", "\n").toByteArray(Charsets.UTF_8))
                 .joinToString("") { "%02x".format(it) }
+
+        /** Tira só `returnToPaymentAfterBottle=false` (campo da 0.4.49); `=true` fica no texto e quebra a comparação. */
+        private fun withoutBottleReturnFlag(decision: String): String =
+            decision.replace(", returnToPaymentAfterBottle=false", "")
 
         private fun withOldPrivacyMark(label: String, decision: String): String {
             assertTrue("$label: a mídia não mostra o aviso e não pode anotá-lo", "MarkLgpdNoticeShown" !in decision)
@@ -172,7 +178,7 @@ class ClosedStoreMediaAsIn034Test {
                             } else {
                                 // Desde a 0.4.5 o campo `rebuiltOutboxId` da referência se chama `screenOutboxId`; o resto
                                 // do texto tem de ser igual.
-                                case.append(withOldPrivacyMark(label, withoutOrderLocationMark(label, decision.toString())).replace("screenOutboxId=", "rebuiltOutboxId="))
+                                case.append(withOldPrivacyMark(label, withoutOrderLocationMark(label, withoutBottleReturnFlag(decision.toString()))).replace("screenOutboxId=", "rebuiltOutboxId="))
                                     .append('\n')
                                 val reply = (decision as? OrderDecision.Reply)?.reply
                                 if (reply != null) {

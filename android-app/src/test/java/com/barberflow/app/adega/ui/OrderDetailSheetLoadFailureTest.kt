@@ -15,7 +15,9 @@ import com.barberflow.app.ui.ClientesSheetHarness
 import com.barberflow.app.ui.FreshSandboxRunner
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
@@ -217,5 +219,104 @@ class OrderDetailSheetLoadFailureTest : ClientesSheetHarness() {
         }
         assertNull(nodeWithTextOrNull("Tentar de novo"))
         assertEquals(0, dismissed)
+    }
+
+    @Test
+    fun `moving status after initial load failure with liveOrder does not poison loadedOrder with empty items`() {
+        val (pedido, item) = semearPedido()
+        val schemaSql = readOrderItemsSchemaSql()
+        var dismissed = 0
+        db.openHelper.writableDatabase.execSQL("DROP TABLE order_items")
+
+        mostrar {
+            OrderDetailSheet(
+                db = db,
+                host = hostAgora(),
+                orderId = "p1",
+                liveOrder = pedido.toDomain(),
+                nowEpochMs = agora,
+                zone = zone,
+                onDismiss = { dismissed += 1 },
+            )
+        }
+
+        esperar("esperava falha inicial com liveOrder") {
+            nodeWithTextOrNull(ORDER_LOAD_FAILED_MESSAGE) != null &&
+                nodeWithTextOrNull("Aceitar") != null
+        }
+
+        // Aceitar move NEW -> ACCEPTED sem fechar a folha; a recarga segue falhando porque order_items não existe.
+        clicar("Aceitar")
+        esperar("esperava pedido aceito no banco e aviso ainda de carga inicial") {
+            runBlocking { db.orders().order("p1")?.status == "ACCEPTED" } &&
+                nodeWithTextOrNull("Tentar de novo") != null
+        }
+        repeat(4) { settle() }
+
+        val noticeTexts = texts().filter { it.startsWith(ORDER_LOAD_FAILED_MESSAGE) || it.startsWith(ORDER_RELOAD_FAILED_MESSAGE) }
+        assertTrue(
+            "sem nunca carregar itens, erro não pode virar ORDER_RELOAD_FAILED_MESSAGE; veio=$noticeTexts",
+            noticeTexts.any { it.startsWith(ORDER_LOAD_FAILED_MESSAGE) } &&
+                noticeTexts.none { it.startsWith(ORDER_RELOAD_FAILED_MESSAGE) },
+        )
+        assertEquals(0, dismissed)
+
+        restoreOrderItems(schemaSql, item)
+        clicar("Tentar de novo")
+        esperar("esperava itens carregados após restaurar tabela e tentar de novo") {
+            texts().any { it.contains("Gelo 5 kg") } &&
+                texts().none { it.startsWith(ORDER_LOAD_FAILED_MESSAGE) }
+        }
+    }
+
+    @Test
+    fun `repeated load failure alternates zero-width space for TalkBack re-announcement`() {
+        val (_, item) = semearPedido()
+        val schemaSql = readOrderItemsSchemaSql()
+        db.openHelper.writableDatabase.execSQL("DROP TABLE order_items")
+
+        mostrar {
+            OrderDetailSheet(
+                db = db,
+                host = hostAgora(),
+                orderId = "p1",
+                liveOrder = null,
+                nowEpochMs = agora,
+                zone = zone,
+                onDismiss = {},
+            )
+        }
+
+        esperar("esperava primeira falha da folha") {
+            nodeWithTextOrNull(ORDER_LOAD_FAILED_MESSAGE) != null &&
+                nodeWithTextOrNull("Tentar de novo") != null
+        }
+        val firstText = nodeWithText(ORDER_LOAD_FAILED_MESSAGE).config[SemanticsProperties.Text].single().text
+        assertEquals(ORDER_LOAD_FAILED_MESSAGE, firstText)
+
+        // 2ª falha deve alternar com \u200B mantendo o liveRegion Polite.
+        clicar("Tentar de novo")
+        esperar("esperava 2ª falha com texto alternado e botão reabilitado") {
+            nodeWithTextOrNull("Tentar de novo") != null &&
+                texts().any { it == "$ORDER_LOAD_FAILED_MESSAGE\u200B" }
+        }
+        val secondNode = nodeWithText("$ORDER_LOAD_FAILED_MESSAGE\u200B")
+        val secondText = secondNode.config[SemanticsProperties.Text].single().text
+        assertNotEquals(firstText, secondText)
+        assertEquals(LiveRegionMode.Polite, secondNode.config.getOrNull(SemanticsProperties.LiveRegion))
+
+        // 3ª falha deve voltar ao texto sem \u200B.
+        clicar("Tentar de novo")
+        esperar("esperava 3ª falha sem zero-width space") {
+            nodeWithTextOrNull("Tentar de novo") != null &&
+                nodeWithTextOrNull(ORDER_LOAD_FAILED_MESSAGE) != null
+        }
+
+        restoreOrderItems(schemaSql, item)
+        clicar("Tentar de novo")
+        esperar("esperava recuperação dos itens") {
+            texts().any { it.contains("Gelo 5 kg") } &&
+                texts().none { it.startsWith(ORDER_LOAD_FAILED_MESSAGE) }
+        }
     }
 }

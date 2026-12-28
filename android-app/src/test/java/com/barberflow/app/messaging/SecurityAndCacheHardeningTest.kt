@@ -82,6 +82,8 @@ class SecurityAndCacheHardeningTest {
         }
     }
 
+    private val originalBlindWindowBackground = BlindWindowNotice.background
+
     @Before
     fun setUp() {
         safetyPrefs.edit().clear().commit()
@@ -90,6 +92,7 @@ class SecurityAndCacheHardeningTest {
         context.getSharedPreferences(PaidReminder.PREFS_FILE, Context.MODE_PRIVATE).edit().clear().commit()
         context.getSharedPreferences(TrialReminder.PREFS_FILE, Context.MODE_PRIVATE).edit().clear().commit()
         BlindWindowNotice(context).clear()
+        BlindWindowNotice.background = { it.run() }
         manager.cancelAll()
         shadowOf(ApplicationProvider.getApplicationContext<Application>())
             .grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
@@ -103,6 +106,7 @@ class SecurityAndCacheHardeningTest {
     fun tearDown() {
         ActivationRuntime.resetForTest()
         BlindWindowNotice(context).clear()
+        BlindWindowNotice.background = originalBlindWindowBackground
         safetyPrefs.edit().clear().commit()
         blindPrefs.edit().clear().commit()
         context.getSharedPreferences("robot_watch", Context.MODE_PRIVATE).edit().clear().commit()

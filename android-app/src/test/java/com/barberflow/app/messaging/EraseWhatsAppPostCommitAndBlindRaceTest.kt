@@ -120,6 +120,8 @@ class EraseWhatsAppPostCommitAndBlindRaceTest {
         deliveredAt = if (status == "DELIVERED") clock - 10 * minute else null,
     )
 
+    private val originalBlindWindowBackground = BlindWindowNotice.background
+
     @Before
     fun setUp() {
         clock = baseClock
@@ -127,6 +129,7 @@ class EraseWhatsAppPostCommitAndBlindRaceTest {
         context.getSharedPreferences("robot_watch", Context.MODE_PRIVATE).edit().clear().commit()
         context.getSharedPreferences(BlindWindowNotice.PREFS_FILE, Context.MODE_PRIVATE).edit().clear().commit()
         BlindWindowNotice(context).clear()
+        BlindWindowNotice.background = { it.run() }
         shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
         db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
             .allowMainThreadQueries()
@@ -139,6 +142,7 @@ class EraseWhatsAppPostCommitAndBlindRaceTest {
     @After
     fun tearDown() {
         BlindWindowNotice(context).clear()
+        BlindWindowNotice.background = originalBlindWindowBackground
         db.close()
     }
 

@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -16,7 +17,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
@@ -44,16 +44,20 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewModelScope
+import com.barberflow.app.ui.AoLadoOuEmbaixo
 import com.barberflow.app.ui.TelaCheiaDialog
+import com.barberflow.app.ui.estiloSemPartirPalavra
 import com.barberflow.app.ui.ladosLivres
 import com.barberflow.app.ui.theme.BarberColors
 import java.util.concurrent.CancellationException
@@ -268,81 +272,137 @@ private fun Cabecalho(recibo: ReciboImportacao, feito: ResultadoDesfazer.Desfeit
 @Composable
 private fun LinhaDoResultado(linha: LinhaImportacao, primeiro: Boolean, ultimo: Boolean) {
     val cores = MaterialTheme.colorScheme
-    Row(
+    val densidade = LocalDensity.current
+    val medidor = rememberTextMeasurer()
+    val estiloBaseNome = MaterialTheme.typography.titleMedium.copy(fontSize = 17.sp, lineHeight = 22.sp, fontWeight = FontWeight.Medium)
+    val estiloBaseDetalhe = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp, lineHeight = 20.sp)
+    val estiloBaseDetalheMedio = estiloBaseDetalhe.copy(fontWeight = FontWeight.Medium)
+    val estiloBaseStatus = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp, lineHeight = 20.sp)
+    val statusADireita = when {
+        linha !is LinhaImportacao.ClienteNovo -> null
+        linha.conversa == ConversaDoNovo.NAO_LIGADA -> null
+        linha.conversa == ConversaDoNovo.LIGADA && linha.conversaNoWhatsApp != null -> null
+        linha.conversa == ConversaDoNovo.LIGADA -> ContatosTextos.CONVERSA_LIGADA
+        else -> ContatosTextos.AINDA_NAO_ESCREVEU
+    }
+    BoxWithConstraints(
         modifier = Modifier.fillMaxWidth().heightIn(min = 60.dp)
             .cartaoDaLinha(primeiro, ultimo, cores.surface, cores.outlineVariant)
             .padding(horizontal = 16.dp, vertical = 8.dp)
             .semantics(mergeDescendants = true) {},
-        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column(Modifier.weight(1f).padding(end = 8.dp)) {
-            Text(
-                text = linha.nome,
-                style = MaterialTheme.typography.titleMedium.copy(fontSize = 17.sp, lineHeight = 22.sp, fontWeight = FontWeight.Medium),
-                color = cores.onSurface,
-            )
-            when (linha) {
-                is LinhaImportacao.ClienteNovo -> {
-                    Detalhe(ContatosTextos.CLIENTE_NOVO, cores.onSurfaceVariant)
-                    when {
-                        linha.conversa == ConversaDoNovo.NAO_LIGADA ->
-                            Detalhe(ContatosTextos.CONVERSA_NAO_LIGADA, BarberColors.WaitingText)
-                        linha.conversa == ConversaDoNovo.LIGADA && linha.conversaNoWhatsApp != null ->
-                            Detalhe(ContatosTextos.conversaLigadaDeOutro(linha.conversaNoWhatsApp), cores.onSurfaceVariant)
+        val larguraPx = constraints.maxWidth
+        val larguraComIconePx = (larguraPx - with(densidade) { 24.dp.roundToPx() }).coerceAtLeast(0)
+        val estiloNome = remember(linha.nome, estiloBaseNome, larguraPx, densidade, medidor) {
+            estiloSemPartirPalavra(linha.nome, estiloBaseNome, larguraPx, medidor)
+        }
+        val estiloStatus = remember(statusADireita, estiloBaseStatus, larguraPx, densidade, medidor) {
+            statusADireita?.let { estiloSemPartirPalavra(it, estiloBaseStatus, larguraPx, medidor) } ?: estiloBaseStatus
+        }
+        AoLadoOuEmbaixo(
+            principal = {
+                Column {
+                    Text(
+                        text = linha.nome,
+                        style = estiloNome,
+                        color = cores.onSurface,
+                    )
+                    when (linha) {
+                        is LinhaImportacao.ClienteNovo -> {
+                            val estiloClienteNovo = remember(estiloBaseDetalhe, larguraPx, densidade, medidor) {
+                                estiloSemPartirPalavra(ContatosTextos.CLIENTE_NOVO, estiloBaseDetalhe, larguraPx, medidor)
+                            }
+                            Detalhe(ContatosTextos.CLIENTE_NOVO, cores.onSurfaceVariant, estiloClienteNovo)
+                            when {
+                                linha.conversa == ConversaDoNovo.NAO_LIGADA -> {
+                                    val estiloAviso = remember(estiloBaseDetalhe, larguraPx, densidade, medidor) {
+                                        estiloSemPartirPalavra(ContatosTextos.CONVERSA_NAO_LIGADA, estiloBaseDetalhe, larguraPx, medidor)
+                                    }
+                                    Detalhe(ContatosTextos.CONVERSA_NAO_LIGADA, BarberColors.WaitingText, estiloAviso)
+                                }
+                                linha.conversa == ConversaDoNovo.LIGADA && linha.conversaNoWhatsApp != null -> {
+                                    val texto = ContatosTextos.conversaLigadaDeOutro(linha.conversaNoWhatsApp)
+                                    val estiloAviso = remember(texto, estiloBaseDetalhe, larguraPx, densidade, medidor) {
+                                        estiloSemPartirPalavra(texto, estiloBaseDetalhe, larguraPx, medidor)
+                                    }
+                                    Detalhe(texto, cores.onSurfaceVariant, estiloAviso)
+                                }
+                            }
+                        }
+                        is LinhaImportacao.TelefoneCompletado -> {
+                            val estiloDet = remember(estiloBaseDetalheMedio, larguraComIconePx, densidade, medidor) {
+                                estiloSemPartirPalavra(ContatosTextos.TELEFONE_COMPLETADO, estiloBaseDetalheMedio, larguraComIconePx, medidor)
+                            }
+                            DetalheComIcone(Icons.Outlined.Check, BarberColors.Ok, ContatosTextos.TELEFONE_COMPLETADO, BarberColors.OkText, estiloDet)
+                        }
+                        is LinhaImportacao.Bloqueado -> {
+                            val temAviso = !linha.jaEstava && linha.outrosQueEscreveram.isNotEmpty()
+                            val texto = ContatosTextos.bloqueadoDetalhe(linha.jaEstava, linha.outrosQueEscreveram)
+                            val estiloDet = remember(texto, estiloBaseDetalheMedio, larguraComIconePx, densidade, medidor) {
+                                estiloSemPartirPalavra(texto, estiloBaseDetalheMedio, larguraComIconePx, medidor)
+                            }
+                            DetalheComIcone(
+                                icone = if (temAviso) Icons.Outlined.WarningAmber else Icons.Outlined.Block,
+                                corDoIcone = if (temAviso) BarberColors.WaitingDot else cores.onSurfaceVariant,
+                                texto = texto,
+                                corDoTexto = if (temAviso) BarberColors.WaitingText else cores.onSurfaceVariant,
+                                estilo = estiloDet,
+                            )
+                        }
+                        is LinhaImportacao.Pulado -> {
+                            val texto = ContatosTextos.motivoDoPulo(linha.motivo)
+                            val estiloDet = remember(texto, estiloBaseDetalheMedio, larguraComIconePx, densidade, medidor) {
+                                estiloSemPartirPalavra(texto, estiloBaseDetalheMedio, larguraComIconePx, medidor)
+                            }
+                            DetalheComIcone(Icons.Outlined.WarningAmber, BarberColors.WaitingDot, texto, BarberColors.WaitingText, estiloDet)
+                        }
                     }
                 }
-                is LinhaImportacao.TelefoneCompletado ->
-                    DetalheComIcone(Icons.Outlined.Check, BarberColors.Ok, ContatosTextos.TELEFONE_COMPLETADO, BarberColors.OkText)
-                is LinhaImportacao.Bloqueado -> {
-                    val temAviso = !linha.jaEstava && linha.outrosQueEscreveram.isNotEmpty()
-                    DetalheComIcone(
-                        icone = if (temAviso) Icons.Outlined.WarningAmber else Icons.Outlined.Block,
-                        corDoIcone = if (temAviso) BarberColors.WaitingDot else cores.onSurfaceVariant,
-                        texto = ContatosTextos.bloqueadoDetalhe(linha.jaEstava, linha.outrosQueEscreveram),
-                        corDoTexto = if (temAviso) BarberColors.WaitingText else cores.onSurfaceVariant,
+            },
+            lateral = {
+                if (statusADireita != null) {
+                    Text(
+                        text = statusADireita,
+                        style = estiloStatus,
+                        color = cores.onSurfaceVariant,
                     )
                 }
-                is LinhaImportacao.Pulado ->
-                    DetalheComIcone(Icons.Outlined.WarningAmber, BarberColors.WaitingDot, ContatosTextos.motivoDoPulo(linha.motivo), BarberColors.WaitingText)
-            }
-        }
-        val statusADireita = when {
-            linha !is LinhaImportacao.ClienteNovo -> null
-            linha.conversa == ConversaDoNovo.NAO_LIGADA -> null
-            linha.conversa == ConversaDoNovo.LIGADA && linha.conversaNoWhatsApp != null -> null
-            linha.conversa == ConversaDoNovo.LIGADA -> ContatosTextos.CONVERSA_LIGADA
-            else -> ContatosTextos.AINDA_NAO_ESCREVEU
-        }
-        if (statusADireita != null) {
-            Text(
-                text = statusADireita,
-                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp, lineHeight = 20.sp),
-                color = cores.onSurfaceVariant,
-                textAlign = TextAlign.End,
-                modifier = Modifier.widthIn(max = 132.dp),
-            )
-        }
+            },
+            modifier = Modifier.fillMaxWidth(),
+            vao = 8.dp,
+            vaoEmbaixo = 2.dp,
+        )
     }
 }
 
 @Composable
-private fun Detalhe(texto: String, cor: Color) {
+private fun Detalhe(
+    texto: String,
+    cor: Color,
+    estilo: TextStyle = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp, lineHeight = 20.sp),
+) {
     Text(
         text = texto,
-        style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp, lineHeight = 20.sp),
+        style = estilo,
         color = cor,
         modifier = Modifier.padding(top = 2.dp),
     )
 }
 
 @Composable
-private fun DetalheComIcone(icone: ImageVector, corDoIcone: Color, texto: String, corDoTexto: Color) {
+private fun DetalheComIcone(
+    icone: ImageVector,
+    corDoIcone: Color,
+    texto: String,
+    corDoTexto: Color,
+    estilo: TextStyle = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium),
+) {
     Row(Modifier.padding(top = 2.dp), verticalAlignment = Alignment.Top) {
         Icon(icone, contentDescription = null, tint = corDoIcone, modifier = Modifier.padding(top = 2.dp).size(18.dp))
         Spacer(Modifier.width(6.dp))
         Text(
             text = texto,
-            style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium),
+            style = estilo,
             color = corDoTexto,
         )
     }

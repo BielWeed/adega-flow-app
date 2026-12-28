@@ -267,11 +267,15 @@ internal object RobotWatchdog {
                     }
                 }
             }
+            val hasPermanentKeepAliveFailure =
+                !watchState.keepAliveStartRefused && watchState.keepAliveFailure != null
             if (!KeepAlive.enabled()) {
                 watchState.keepAliveStartRefused = false
-            } else if (!triedKeepAlive && watchState.keepAliveStartRefused &&
+            } else if (!triedKeepAlive &&
                 !watchState.keepAliveStoppedForLicense &&
-                !RobotAlerts.isActivationKind(watchState.activeAlertKind)
+                !RobotAlerts.isActivationKind(watchState.activeAlertKind) &&
+                (watchState.keepAliveStartRefused ||
+                    (licensed && !hasPermanentKeepAliveFailure && !KeepAlive.isRunning() && !KeepAlive.isStartPending()))
             ) {
                 KeepAlive.start(app)
             }
@@ -419,7 +423,11 @@ internal object RobotWatchdog {
      * do app, o sistema cancela as notificações do pacote (REASON_PACKAGE_CHANGED), mesmo com EXTRA_REPLACING. Então o
      * "já avisei" gravado não vale mais e o vigia precisa poder avisar de novo.
      */
-    fun onBootOrUpdate(context: Context, trayCleared: Boolean = true) {
+    fun onBootOrUpdate(
+        context: Context,
+        trayCleared: Boolean = true,
+        packageReplaced: Boolean = false,
+    ) {
         val app = context.applicationContext
         try {
             UpdateNotification.clearIfInstalled(app)
@@ -428,7 +436,11 @@ internal object RobotWatchdog {
         }
         if (trayCleared) {
             try {
-                RobotAlerts(app).forgetAfterReboot()
+                if (packageReplaced) {
+                    RobotAlerts(app).forgetAfterReboot()
+                } else {
+                    RobotAlerts(app).forgetAfterRebootOnce()
+                }
             } catch (error: Exception) {
                 Log.w(TAG, "não consegui esquecer o aviso de antes do boot: ${error.javaClass.simpleName}")
             }
@@ -589,11 +601,11 @@ class RobotWatchdogReceiver : BroadcastReceiver() {
             }
             Intent.ACTION_BOOT_COMPLETED -> {
                 fastLane = true
-                { RobotWatchdog.onBootOrUpdate(context) }
+                { RobotWatchdog.onBootOrUpdate(context, packageReplaced = false) }
             }
             Intent.ACTION_MY_PACKAGE_REPLACED -> {
                 fastLane = true
-                { RobotWatchdog.onBootOrUpdate(context) }
+                { RobotWatchdog.onBootOrUpdate(context, packageReplaced = true) }
             }
             Intent.ACTION_TIME_CHANGED -> {
                 fastLane = true

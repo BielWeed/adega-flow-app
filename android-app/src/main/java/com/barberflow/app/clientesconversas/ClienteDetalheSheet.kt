@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -49,13 +50,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.barberflow.app.LocalOperationalExecutionState
@@ -81,10 +85,13 @@ import com.barberflow.app.messaging.sharedClientIds
 import com.barberflow.app.screens.ScreenHost
 import com.barberflow.app.screens.canDismissClientesSheet
 import com.barberflow.app.screens.clientesNowEpochMs
+import com.barberflow.app.ui.AoLadoOuEmbaixo
 import com.barberflow.app.ui.FeedbackNotice
 import com.barberflow.app.ui.FolhaSemVoltarProprio
 import com.barberflow.app.ui.VoltarDaFolha
+import com.barberflow.app.ui.estiloSemPartirPalavra
 import com.barberflow.app.ui.finishDespiteRotation
+import com.barberflow.app.ui.ladosLivres
 import com.barberflow.app.ui.rememberFechamentoDaFolha
 import com.barberflow.app.ui.runInsideOverlayOrHost
 import com.barberflow.app.ui.topoLivreDaFolha
@@ -535,6 +542,7 @@ internal fun ClienteDetalheSheet(
                 modifier = Modifier
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
+                    .ladosLivres()
                     .navigationBarsPadding()
                     .padding(start = 24.dp, end = 24.dp, bottom = 24.dp),
             ) {
@@ -555,6 +563,7 @@ internal fun ClienteDetalheSheet(
                                     ClientesTextos.DEVOLVIDA
                                 }
                                 ReturnToRobotResult.CLIENT_LINKED_ELSEWHERE -> throw FeedbackNotice(CLIENT_LINKED_ELSEWHERE_MESSAGE)
+                                ReturnToRobotResult.MAINTENANCE -> throw FeedbackNotice(ClientesTextos.AGUARDE_COPIA)
                                 else -> throw FeedbackNotice(ClientesTextos.DEVOLVER_FALHOU)
                             }
                         }
@@ -580,6 +589,7 @@ internal fun ClienteDetalheSheet(
                 modifier = Modifier
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
+                    .ladosLivres()
                     .navigationBarsPadding()
                     .padding(start = 24.dp, end = 24.dp, bottom = 24.dp),
             ) {
@@ -720,18 +730,33 @@ private fun DetalheConteudo(
     onCorrigir: (String) -> Unit,
 ) {
     val cores = MaterialTheme.colorScheme
-    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 8.dp)) {
-        Text(
-            text = detalhe.nome,
-            style = MaterialTheme.typography.headlineSmall,
-            color = cores.onSurface,
-            maxLines = 3,
-            modifier = Modifier.weight(1f).semantics { heading() },
-        )
-        if (detalhe.podeEditar) {
-            Spacer(Modifier.width(12.dp))
-            BotaoEditar(enabled = !ocupado, onClick = onEditar)
+    val densidade = LocalDensity.current
+    val medidor = rememberTextMeasurer()
+    val estiloBaseNome = MaterialTheme.typography.headlineSmall
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
+        val estiloNome = remember(detalhe.nome, estiloBaseNome, constraints.maxWidth, densidade, medidor) {
+            estiloSemPartirPalavra(detalhe.nome, estiloBaseNome, constraints.maxWidth, medidor)
         }
+        AoLadoOuEmbaixo(
+            principal = {
+                Text(
+                    text = detalhe.nome,
+                    style = estiloNome,
+                    color = cores.onSurface,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.semantics { heading() },
+                )
+            },
+            lateral = {
+                if (detalhe.podeEditar) {
+                    BotaoEditar(enabled = !ocupado, onClick = onEditar)
+                }
+            },
+            modifier = Modifier.fillMaxWidth(),
+            vao = 12.dp,
+            vaoEmbaixo = 8.dp,
+        )
     }
     Column(Modifier.padding(top = 4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         detalhe.subtitulos.forEach {
@@ -843,15 +868,27 @@ private fun SecaoWhatsApp() {
 @Composable
 private fun LinhaNome(rotulo: String, valor: String) {
     val cores = MaterialTheme.colorScheme
-    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().heightIn(min = 28.dp)) {
-        Text(text = rotulo, style = MaterialTheme.typography.bodySmall, color = cores.onSurfaceVariant, modifier = Modifier.weight(1f))
-        Spacer(Modifier.width(12.dp))
-        Text(
-            text = valor,
-            style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp, fontWeight = FontWeight.Medium),
-            color = cores.onSurface,
-            textAlign = TextAlign.End,
-            modifier = Modifier.weight(1.4f),
+    val densidade = LocalDensity.current
+    val medidor = rememberTextMeasurer()
+    val estiloBaseRotulo = MaterialTheme.typography.bodySmall
+    val estiloBaseValor = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp, fontWeight = FontWeight.Medium)
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth().heightIn(min = 28.dp)) {
+        val estiloRotulo = remember(rotulo, estiloBaseRotulo, constraints.maxWidth, densidade, medidor) {
+            estiloSemPartirPalavra(rotulo, estiloBaseRotulo, constraints.maxWidth, medidor)
+        }
+        val estiloValor = remember(valor, estiloBaseValor, constraints.maxWidth, densidade, medidor) {
+            estiloSemPartirPalavra(valor, estiloBaseValor, constraints.maxWidth, medidor)
+        }
+        AoLadoOuEmbaixo(
+            principal = {
+                Text(text = rotulo, style = estiloRotulo, color = cores.onSurfaceVariant)
+            },
+            lateral = {
+                Text(text = valor, style = estiloValor, color = cores.onSurface)
+            },
+            modifier = Modifier.fillMaxWidth(),
+            vao = 12.dp,
+            vaoEmbaixo = 2.dp,
         )
     }
 }
@@ -911,6 +948,7 @@ private fun BotaoEditar(enabled: Boolean, onClick: () -> Unit) {
                     style = MaterialTheme.typography.labelLarge,
                     color = cores.onSurface,
                     maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }

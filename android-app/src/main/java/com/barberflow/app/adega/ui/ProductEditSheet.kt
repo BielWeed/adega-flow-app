@@ -72,6 +72,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -97,7 +98,9 @@ import com.barberflow.app.ui.FeedbackNotice
 import com.barberflow.app.ui.FolhaSemVoltarProprio
 import com.barberflow.app.ui.RapidTapGuard
 import com.barberflow.app.ui.VoltarDaFolha
+import com.barberflow.app.ui.estiloSemPartirPalavra
 import com.barberflow.app.ui.finishDespiteRotation
+import com.barberflow.app.ui.ladosLivres
 import com.barberflow.app.ui.rememberFechamentoDaFolha
 import com.barberflow.app.ui.runInsideOverlay
 import com.barberflow.app.ui.topoLivreDaFolha
@@ -792,6 +795,7 @@ internal fun ProductEditSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .verticalScroll(scrollState)
+                .ladosLivres()
                 .navigationBarsPadding()
                 .imePadding()
                 .padding(horizontal = 24.dp, vertical = SHEET_VERTICAL_PADDING),
@@ -1382,7 +1386,12 @@ internal fun ProductEditSheet(
             },
             title = { Text("Tirar do cardápio?") },
             text = {
-                Text("${existing.name} deixa de aparecer no cardápio e no robô. Pedidos antigos continuam salvos.")
+                Text(
+                    text = "${existing.name} deixa de aparecer no cardápio e no robô. Pedidos antigos continuam salvos.",
+                    modifier = Modifier
+                        .heightIn(max = 320.dp)
+                        .verticalScroll(rememberScrollState()),
+                )
             },
             confirmButton = {
                 TextButton(
@@ -2005,6 +2014,7 @@ private fun VariantSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
+                .ladosLivres()
                 .navigationBarsPadding()
                 .imePadding()
                 .padding(horizontal = 24.dp, vertical = 8.dp),
@@ -2399,6 +2409,101 @@ private fun VariantStockCounterSection(
         focused -> MaterialTheme.colorScheme.primary
         else -> MaterialTheme.colorScheme.outlineVariant
     }
+    val density = LocalDensity.current
+    val measurer = rememberTextMeasurer()
+    val baseFieldStyle = MaterialTheme.typography.headlineSmall.copy(
+        fontSize = 24.sp,
+        lineHeight = 30.sp,
+        fontWeight = FontWeight.Bold,
+        fontFeatureSettings = "tnum",
+        textAlign = TextAlign.Center,
+        color = MaterialTheme.colorScheme.onSurface,
+    )
+    val buttonTextStyle = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold)
+    val sampleDigits = remember { "9".repeat(STOCK_COUNT_MAX_DIGITS) }
+    val sampleDigitsWidthPx = remember(baseFieldStyle, density, measurer) {
+        measurer.measure(sampleDigits, baseFieldStyle, softWrap = false, maxLines = 1).size.width
+    }
+    val minStepperWidthPx = remember(buttonTextStyle, density, measurer) {
+        val glyphPx = maxOf(
+            measurer.measure("−", buttonTextStyle, softWrap = false, maxLines = 1).size.width,
+            measurer.measure("+", buttonTextStyle, softWrap = false, maxLines = 1).size.width,
+        )
+        maxOf(
+            with(density) { 48.dp.roundToPx() },
+            glyphPx + with(density) { 24.dp.roundToPx() },
+        )
+    }
+    val decrementButton: @Composable (Modifier) -> Unit = { buttonModifier ->
+        StockStepperButton(
+            symbol = "−",
+            contentDescription = "Diminuir estoque da embalagem ${index + 1}",
+            enabled = canDecrement,
+            modifier = buttonModifier,
+            onClick = {
+                val next = ((parsedCurrent ?: 0) - 1).coerceAtLeast(0)
+                onValueChange(next.toString())
+            },
+        )
+    }
+    val incrementButton: @Composable (Modifier) -> Unit = { buttonModifier ->
+        StockStepperButton(
+            symbol = "+",
+            contentDescription = "Aumentar estoque da embalagem ${index + 1}",
+            enabled = canIncrement,
+            modifier = buttonModifier,
+            onClick = {
+                val next = ((parsedCurrent ?: 0) + 1).coerceAtMost(ProductVariant.MAX_STOCK_COUNT)
+                onValueChange(next.toString())
+            },
+        )
+    }
+    val stockField: @Composable (Modifier, TextStyle) -> Unit = { fieldModifier, fieldStyle ->
+        BasicTextField(
+            value = stockCountText,
+            // Só dígitos: o teclado numérico não impede colar letra, e o teto tem 5 dígitos.
+            onValueChange = { typed -> onValueChange(typed.filter(Char::isDigit).take(STOCK_COUNT_MAX_DIGITS)) },
+            enabled = enabled,
+            singleLine = true,
+            textStyle = fieldStyle,
+            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+            keyboardOptions = KeyboardOptions(
+                keyboardType = KeyboardType.Number,
+                imeAction = ImeAction.Done,
+            ),
+            interactionSource = interactionSource,
+            modifier = fieldModifier.semantics {
+                contentDescription = "Quantas ainda tem da embalagem ${index + 1}"
+            },
+            decorationBox = { innerTextField ->
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(if (focused) 1.5.dp else 1.dp, fieldBorderColor),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (stockCountText.isEmpty()) {
+                            Text(
+                                text = "—",
+                                style = fieldStyle,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                                maxLines = 1,
+                            )
+                        }
+                        innerTextField()
+                    }
+                }
+            },
+        )
+    }
 
     Surface(
         modifier = Modifier.fillMaxWidth(),
@@ -2421,89 +2526,42 @@ private fun VariantStockCounterSection(
                 color = MaterialTheme.colorScheme.onSurface,
             )
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                StockStepperButton(
-                    symbol = "−",
-                    contentDescription = "Diminuir estoque da embalagem ${index + 1}",
-                    enabled = canDecrement,
-                    onClick = {
-                        val next = ((parsedCurrent ?: 0) - 1).coerceAtLeast(0)
-                        onValueChange(next.toString())
-                    },
-                )
-
-                BasicTextField(
-                    value = stockCountText,
-                    // Só dígitos: o teclado numérico não impede colar letra, e o teto tem 5 dígitos.
-                    onValueChange = { typed -> onValueChange(typed.filter(Char::isDigit).take(STOCK_COUNT_MAX_DIGITS)) },
-                    enabled = enabled,
-                    singleLine = true,
-                    textStyle = MaterialTheme.typography.headlineSmall.copy(
-                        fontSize = 24.sp,
-                        lineHeight = 30.sp,
-                        fontWeight = FontWeight.Bold,
-                        fontFeatureSettings = "tnum",
-                        textAlign = TextAlign.Center,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    ),
-                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                    keyboardOptions = KeyboardOptions(
-                        keyboardType = KeyboardType.Number,
-                        imeAction = ImeAction.Done,
-                    ),
-                    interactionSource = interactionSource,
-                    modifier = Modifier
-                        .weight(1f)
-                        .semantics {
-                            contentDescription = "Quantas ainda tem da embalagem ${index + 1}"
-                        },
-                    decorationBox = { innerTextField ->
-                        Surface(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp),
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.surface,
-                            border = BorderStroke(if (focused) 1.5.dp else 1.dp, fieldBorderColor),
+            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                val gapPx = with(density) { 10.dp.roundToPx() }
+                // 24 dp do padding horizontal interno + 4 dp de margem para a borda em foco.
+                val fieldPadPx = with(density) { 28.dp.roundToPx() }
+                val inlineInnerPx = constraints.maxWidth - (minStepperWidthPx * 2) - (gapPx * 2) - fieldPadPx
+                if (sampleDigitsWidthPx > inlineInnerPx) {
+                    val stackedInnerPx = (constraints.maxWidth - fieldPadPx).coerceAtLeast(0)
+                    val stackedStyle = remember(baseFieldStyle, stockCountText, sampleDigits, stackedInnerPx, measurer) {
+                        val probe = if (stockCountText.length >= sampleDigits.length) stockCountText else sampleDigits
+                        estiloSemPartirPalavra(probe, baseFieldStyle, stackedInnerPx, measurer)
+                    }
+                    // Em tela estreita com letra grande, o campo usa a largura inteira para não apertar 5–6 dígitos.
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        stockField(Modifier.fillMaxWidth(), stackedStyle)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                if (stockCountText.isEmpty()) {
-                                    Text(
-                                        text = "—",
-                                        style = MaterialTheme.typography.headlineSmall.copy(
-                                            fontSize = 24.sp,
-                                            lineHeight = 30.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            textAlign = TextAlign.Center,
-                                        ),
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
-                                        maxLines = 1,
-                                    )
-                                }
-                                innerTextField()
-                            }
+                            decrementButton(Modifier.weight(1f))
+                            incrementButton(Modifier.weight(1f))
                         }
-                    },
-                )
-
-                StockStepperButton(
-                    symbol = "+",
-                    contentDescription = "Aumentar estoque da embalagem ${index + 1}",
-                    enabled = canIncrement,
-                    onClick = {
-                        val next = ((parsedCurrent ?: 0) + 1).coerceAtMost(ProductVariant.MAX_STOCK_COUNT)
-                        onValueChange(next.toString())
-                    },
-                )
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        decrementButton(Modifier)
+                        stockField(Modifier.weight(1f), baseFieldStyle)
+                        incrementButton(Modifier)
+                    }
+                }
             }
 
             error?.let { message ->
@@ -2530,6 +2588,7 @@ private fun StockStepperButton(
     contentDescription: String,
     enabled: Boolean,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     Surface(
         onClick = onClick,
@@ -2548,7 +2607,7 @@ private fun StockStepperButton(
                 MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
             },
         ),
-        modifier = Modifier
+        modifier = modifier
             .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
             .semantics { this.contentDescription = contentDescription },
     ) {

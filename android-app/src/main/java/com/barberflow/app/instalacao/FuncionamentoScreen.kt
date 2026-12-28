@@ -51,6 +51,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import com.barberflow.app.HealthPanel
+import com.barberflow.app.LocalOperationalExecutionState
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.DataMaintenanceLock
 import com.barberflow.app.messaging.DismissedConfirmationWarning
@@ -318,8 +319,63 @@ internal fun FuncionamentoPanel(
         }
     }
 
+    val executionState = LocalOperationalExecutionState.current
+    val executionFailureSeq = executionState?.failureSeq ?: 0
+    val executionCommitSeq = executionState?.commitSeq ?: 0
     var timezoneTouched by rememberSaveable { mutableStateOf(false) }
     var selectedZoneId by rememberSaveable { mutableStateOf(zone.id) }
+    var savingZoneId by rememberSaveable { mutableStateOf<String?>(null) }
+    var zoneIdAtSaveStart by rememberSaveable { mutableStateOf("") }
+    var timezoneFailureSeq by rememberSaveable { mutableIntStateOf(0) }
+    var timezoneCommitSeq by rememberSaveable { mutableIntStateOf(0) }
+
+    LaunchedEffect(executionState, busy, savingZoneId, zone.id, timezoneFailureSeq, executionFailureSeq) {
+        val alvo = savingZoneId ?: return@LaunchedEffect
+        if (executionState == null || busy) return@LaunchedEffect
+        if (executionFailureSeq < timezoneFailureSeq) {
+            timezoneFailureSeq = executionFailureSeq
+            savingZoneId = null
+            if (zone.id == alvo) {
+                timezoneTouched = false
+                selectedZoneId = zone.id
+            }
+        } else if (executionFailureSeq != timezoneFailureSeq) {
+            savingZoneId = null
+        }
+    }
+    LaunchedEffect(
+        executionState,
+        busy,
+        savingZoneId,
+        zoneIdAtSaveStart,
+        zone.id,
+        timezoneFailureSeq,
+        executionFailureSeq,
+        timezoneCommitSeq,
+        executionCommitSeq,
+    ) {
+        val alvo = savingZoneId ?: return@LaunchedEffect
+        if (busy) return@LaunchedEffect
+        if (executionState != null) {
+            if (executionFailureSeq != timezoneFailureSeq) return@LaunchedEffect
+            if (executionCommitSeq < timezoneCommitSeq) {
+                timezoneCommitSeq = executionCommitSeq
+                savingZoneId = null
+                if (zone.id == alvo) {
+                    timezoneTouched = false
+                    selectedZoneId = zone.id
+                }
+            } else if (executionCommitSeq != timezoneCommitSeq || zone.id == alvo) {
+                savingZoneId = null
+                timezoneTouched = false
+                selectedZoneId = if (zone.id != zoneIdAtSaveStart && zone.id != alvo) zone.id else alvo
+            }
+        } else if (zone.id == alvo) {
+            savingZoneId = null
+            timezoneTouched = false
+            selectedZoneId = zone.id
+        }
+    }
     LaunchedEffect(zone.id) {
         if (!timezoneTouched) {
             selectedZoneId = zone.id
@@ -368,6 +424,7 @@ internal fun FuncionamentoPanel(
                         selected = selectedZoneId == option.id,
                         enabled = !busy,
                         onSelect = {
+                            savingZoneId = null
                             timezoneTouched = true
                             selectedZoneId = option.id
                         },
@@ -379,12 +436,19 @@ internal fun FuncionamentoPanel(
                 label = "Salvar horário",
                 // Antes de ler o banco, a tela mostra o fuso padrão: salvar aqui trocaria Manaus por São Paulo.
                 enabled = !busy && zoneLoaded,
-                onClick = {
+                onClick = save@{
+                    if (busy || executionState?.inFlight?.get() == true) return@save
                     val chosenZoneId = selectedZoneId.trim()
+                    zoneIdAtSaveStart = zone.id
+                    timezoneFailureSeq = executionState?.failureSeq ?: 0
+                    timezoneCommitSeq = executionState?.commitSeq ?: 0
+                    savingZoneId = chosenZoneId
                     execute {
                         val validZone = ZoneId.of(chosenZoneId)
                         finishDespiteRotation { saveBusinessTimezone(db, validZone) }
+                        executionState?.markCommitted()
                         updateScreenAfterSave {
+                            savingZoneId = null
                             timezoneTouched = false
                             selectedZoneId = validZone.id
                         }

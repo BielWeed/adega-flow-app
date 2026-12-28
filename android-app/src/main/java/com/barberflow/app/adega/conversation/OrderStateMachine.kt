@@ -490,6 +490,7 @@ class OrderStateMachine(
                     hasLocationPin = true,
                     address = LOCATION_PLACEHOLDER,
                     addressLocked = false,
+                    returnToPaymentAfterBottle = false,
                     reviewedTotalCents = null,
                     menu = emptyList(),
                     page = 0,
@@ -505,6 +506,7 @@ class OrderStateMachine(
                     hasLocationPin = true,
                     address = LOCATION_PLACEHOLDER,
                     addressLocked = false,
+                    returnToPaymentAfterBottle = false,
                     reviewedTotalCents = null,
                 ),
                 ctx,
@@ -2468,6 +2470,7 @@ internal fun openCart(
         next = state.copy(
             step = OrderStep.CART,
             cart = refreshedCart,
+            returnToPaymentAfterBottle = false,
             priceUpdatePending = priceUpdatePending,
             reviewedTotalCents = null,
             menu = catPage.tokens,

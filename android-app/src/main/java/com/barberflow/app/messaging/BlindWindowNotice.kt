@@ -8,10 +8,12 @@ import android.content.Context
 import android.content.Intent
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import com.barberflow.app.MainActivity
 import com.barberflow.app.R
+import java.util.concurrent.Executors
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -94,7 +96,7 @@ internal class BlindWindowNotice internal constructor(
                 if (tooOld || tooFarInFuture) {
                     cancelScheduledPostLocked()
                     deliveryGeneration += 1L
-                    preferences.edit().putBoolean(KEY_POST_PENDING, false).apply()
+                    persistPendingFlag(false)
                     return@synchronized false
                 }
             }
@@ -112,7 +114,7 @@ internal class BlindWindowNotice internal constructor(
         clearGeneration += 1L
         cancelNotification()
         try {
-            preferences.edit().clear().apply()
+            persistClear()
         } catch (error: Exception) {
             Log.w(TAG, "não consegui limpar estado do aviso de clientes sem resposta: ${error.javaClass.simpleName}")
         }
@@ -194,7 +196,7 @@ internal class BlindWindowNotice internal constructor(
         if (scheduledPost != null) return false
         if (!preferences.getBoolean(KEY_POST_PENDING, false)) return false
         if (readEntries().isEmpty()) {
-            preferences.edit().putBoolean(KEY_POST_PENDING, false).apply()
+            persistPendingFlag(false)
             return false
         }
         if (!RobotAlerts.canPost(context)) return false
@@ -208,7 +210,7 @@ internal class BlindWindowNotice internal constructor(
         val handler = Handler(Looper.getMainLooper())
         val runnable = object : Runnable {
             override fun run() {
-                postPending(this)
+                dispatchPost(this)
             }
         }
         scheduledHandler = handler
@@ -221,9 +223,37 @@ internal class BlindWindowNotice internal constructor(
         return true
     }
 
+    private fun dispatchPost(self: Runnable) {
+        // Confere antes de adquirir WakeLock / acordar o executor se este agendamento já foi cancelado ou trocado.
+        synchronized(LOCK) {
+            if (scheduledPost !== self) return
+        }
+        val wakeLock = acquireWakeLock(context)
+        try {
+            background(
+                Runnable {
+                    try {
+                        postPending(self)
+                    } finally {
+                        releaseWakeLock(wakeLock)
+                    }
+                },
+            )
+        } catch (error: Exception) {
+            releaseWakeLock(wakeLock)
+            synchronized(LOCK) {
+                if (scheduledPost === self) {
+                    scheduledPost = null
+                    scheduledHandler = null
+                }
+            }
+            Log.w(TAG, "não consegui despachar aviso de clientes sem resposta: ${error.javaClass.simpleName}")
+        }
+    }
+
     private fun postPending(self: Runnable) {
         // Fase 1 (sob LOCK): apenas valida o agendamento e tira um retrato leve das preferências.
-        // Mantido no MainLooper por causa do contrato de consolidação do Handler; parse JSON e IPCs saem do LOCK.
+        // Roda no executor de fundo sob WakeLock curto; decifra AndroidKeyStore, parse JSON e IPCs ficam fora do LOCK e da Main Thread.
         val snapshot: Triple<String?, Long, Long> = synchronized(LOCK) {
             if (scheduledPost !== self) return
             scheduledPost = null
@@ -238,7 +268,7 @@ internal class BlindWindowNotice internal constructor(
             if (entries.isEmpty()) {
                 synchronized(LOCK) {
                     if (deliveryGeneration == expectedGeneration) {
-                        preferences.edit().putBoolean(KEY_POST_PENDING, false).apply()
+                        preferences.edit().putBoolean(KEY_POST_PENDING, false).commit()
                     }
                 }
                 return
@@ -256,7 +286,7 @@ internal class BlindWindowNotice internal constructor(
                 if (clearGeneration != expectedClearGeneration) {
                     cancelNotification()
                 } else if (deliveryGeneration == expectedGeneration) {
-                    preferences.edit().putBoolean(KEY_POST_PENDING, false).apply()
+                    preferences.edit().putBoolean(KEY_POST_PENDING, false).commit()
                 }
             }
         } catch (error: Exception) {
@@ -387,6 +417,16 @@ internal class BlindWindowNotice internal constructor(
         }
     }
 
+    private fun persistPendingFlag(value: Boolean) {
+        val editor = preferences.edit().putBoolean(KEY_POST_PENDING, value)
+        if (Looper.myLooper() == Looper.getMainLooper()) editor.apply() else editor.commit()
+    }
+
+    private fun persistClear() {
+        val editor = preferences.edit().clear()
+        if (Looper.myLooper() == Looper.getMainLooper()) editor.apply() else editor.commit()
+    }
+
     private fun saveEntries(windowFrom: Long, entries: List<Pair<String, String>>): Boolean =
         saveEntriesEditor(windowFrom, entries)?.commit() ?: false
 
@@ -426,6 +466,15 @@ internal class BlindWindowNotice internal constructor(
         private var clearGeneration: Long = 0L
         private var scheduledHandler: Handler? = null
         private var scheduledPost: Runnable? = null
+        private val worker = Executors.newSingleThreadExecutor { task ->
+            Thread(task, "blind-window-notice").apply { isDaemon = true }
+        }
+
+        /** Costura de teste: por padrão entrega em thread de fundo sob WakeLock curto. */
+        @Volatile internal var background: (Runnable) -> Unit = { task -> worker.execute(task) }
+
+        internal const val WAKE_LOCK_TAG = "AdegaFlow:BlindWindowNotice"
+        internal const val WAKE_LOCK_TIMEOUT_MS = 5_000L
         const val CHANNEL_ID = "clientes_sem_resposta"
         const val CHANNEL_NAME = "Clientes sem resposta"
         /** Próximo id livre após 7110 (PaidReminder). */
@@ -440,6 +489,25 @@ internal class BlindWindowNotice internal constructor(
         internal const val POST_DELAY_MS = 1_000L
         internal const val PENDING_MAX_AGE_MS = 24 * 60 * 60_000L
         private const val MAX_ENTRIES = 200
+
+        private fun acquireWakeLock(context: Context): PowerManager.WakeLock? = try {
+            val powerManager = context.getSystemService(PowerManager::class.java)
+            val lock = powerManager?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, WAKE_LOCK_TAG)
+            if (lock != null) {
+                lock.setReferenceCounted(false)
+                lock.acquire(WAKE_LOCK_TIMEOUT_MS)
+            }
+            lock
+        } catch (_: RuntimeException) {
+            null
+        }
+
+        private fun releaseWakeLock(wakeLock: PowerManager.WakeLock?) {
+            if (wakeLock == null) return
+            runCatching {
+                if (wakeLock.isHeld) wakeLock.release()
+            }
+        }
 
         private fun cancelScheduledPostLocked() {
             val runnable = scheduledPost

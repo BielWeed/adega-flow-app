@@ -49,6 +49,7 @@ import com.barberflow.app.instalacao.GuiaPrimaryStepButton
 import com.barberflow.app.messaging.MessagingSettings
 import com.barberflow.app.messaging.clearLocalDataAndStopRobotExtras
 import com.barberflow.app.ui.ladosLivres
+import com.barberflow.app.ui.rememberFilePickerGuard
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -92,7 +93,7 @@ internal fun DadosDanificadosTela(
     db: AppDatabase,
     dano: DanoNoBanco,
     restaurar: suspend (Context, Uri) -> RestoreCompletion = { context, uri -> restaurarCopia(context, db, uri) },
-    zerar: suspend (Context) -> RestoreCompletion = { context -> comecarDoZero(context, db, dano) },
+    zerar: (suspend (Context) -> RestoreCompletion)? = null,
 ) {
     val activityContext = LocalContext.current
     val context = activityContext.let { it.applicationContext ?: it }
@@ -110,18 +111,27 @@ internal fun DadosDanificadosTela(
         } else {
             null
         }
-    var confirmar by rememberSaveable { mutableStateOf(false) }
-    var horaDoAviso by rememberSaveable { mutableStateOf(dano.hora) }
+    var confirmarParaArquivo by rememberSaveable { mutableStateOf<String?>(null) }
+    var confirmarParaHora by rememberSaveable { mutableStateOf<Long?>(null) }
+    val confirmar = confirmarParaArquivo == dano.arquivo && confirmarParaHora == dano.hora
 
-    LaunchedEffect(dano.hora) {
-        if (dano.hora != horaDoAviso) {
-            horaDoAviso = dano.hora
-            confirmar = false
+    LaunchedEffect(ocupado) {
+        if (ocupado && (confirmarParaArquivo != null || confirmarParaHora != null)) {
+            confirmarParaArquivo = null
+            confirmarParaHora = null
+        }
+    }
+    LaunchedEffect(dano.hora, dano.arquivo) {
+        if (confirmarParaArquivo != null && (confirmarParaArquivo != dano.arquivo || confirmarParaHora != dano.hora)) {
+            confirmarParaArquivo = null
+            confirmarParaHora = null
         }
     }
 
     fun concluirSaida(vista: DanoNoBanco) {
         if (EstadoSaidaDoDano.emCurso) return
+        confirmarParaArquivo = null
+        confirmarParaHora = null
         EstadoSaidaDoDano.emCurso = true
         EstadoSaidaDoDano.falha = null
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
@@ -162,36 +172,46 @@ internal fun DadosDanificadosTela(
         }
     }
 
-    // [trabalho] devolve se terminou com limpeza completa ou pendente; a marca só sai se ainda for a que estava na tela.
+    // [trabalho] devolve se terminou com limpeza completa ou pendente; a marca só sai se ainda for a que estava na tela
+    // (atualizada se prepararRecuperacao concluiu uma guarda pendente).
     fun sair(
-        trabalho: suspend () -> RestoreCompletion,
+        trabalho: suspend (DanoNoBanco) -> RestoreCompletion,
         tituloLimpeza: String,
         textoLimpeza: String,
         falha: (Throwable?) -> String,
     ) {
         if (EstadoSaidaDoDano.emCurso) return
+        confirmarParaArquivo = null
+        confirmarParaHora = null
         EstadoSaidaDoDano.emCurso = true
         EstadoSaidaDoDano.falha = null
         val vista = dano
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            var vistaAtual = vista
             var limparPendencia = false
             var novaLimpeza: LimpezaPendenteDoDano? = null
             var atualizarFalha = false
             var falhaFinal: Pair<DanoNoBanco, String>? = null
             try {
                 withContext(NonCancellable + Dispatchers.IO) {
-                    when (trabalho()) {
+                    vistaAtual = BancoDanificado.prepararRecuperacao(context, db, vista)
+                    val mesmaOuRenomeada = BancoDanificado.mesmaMarca(vistaAtual, vista) ||
+                        (vistaAtual.hora == vista.hora && vistaAtual.guardado)
+                    if (!mesmaOuRenomeada) {
+                        return@withContext
+                    }
+                    when (trabalho(vistaAtual)) {
                         RestoreCompletion.COMPLETE -> {
-                            when (BancoDanificado.tirar(context, vista)) {
+                            when (BancoDanificado.tirar(context, vistaAtual)) {
                                 SaidaDoDano.LIBERADO -> {
                                     atualizarFalha = true
                                     falhaFinal = null
                                     limparPendencia = true
                                 }
                                 SaidaDoDano.MARCA_MANTIDA -> {
-                                    if (BancoDanificado.aindaNaMesmaMarca(context, vista)) {
+                                    if (BancoDanificado.aindaNaMesmaMarca(context, vistaAtual)) {
                                         atualizarFalha = true
-                                        falhaFinal = vista to MENSAGEM_FALHA_CONCLUIR
+                                        falhaFinal = vistaAtual to MENSAGEM_FALHA_CONCLUIR
                                     }
                                 }
                             }
@@ -199,16 +219,16 @@ internal fun DadosDanificadosTela(
                         RestoreCompletion.PREFERENCES_CLEANUP_PENDING -> {
                             val marcada = BancoDanificado.marcarLimpezaPendente(
                                 context = context,
-                                vista = vista,
+                                vista = vistaAtual,
                                 titulo = tituloLimpeza,
                                 texto = textoLimpeza,
                             )
                             if (marcada != null) {
                                 novaLimpeza = LimpezaPendenteDoDano(marcada, tituloLimpeza, textoLimpeza)
-                            } else if (BancoDanificado.aindaNaMesmaMarca(context, vista)) {
-                                novaLimpeza = LimpezaPendenteDoDano(vista, tituloLimpeza, textoLimpeza)
+                            } else if (BancoDanificado.aindaNaMesmaMarca(context, vistaAtual)) {
+                                novaLimpeza = LimpezaPendenteDoDano(vistaAtual, tituloLimpeza, textoLimpeza)
                                 atualizarFalha = true
-                                falhaFinal = vista to MENSAGEM_FALHA_SALVAR_AVISO_LIMPEZA
+                                falhaFinal = vistaAtual to MENSAGEM_FALHA_SALVAR_AVISO_LIMPEZA
                             } else {
                                 limparPendencia = true
                             }
@@ -218,8 +238,9 @@ internal fun DadosDanificadosTela(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (erro: Throwable) {
+                val marcaDaFalha = BancoDanificado.observar(context).value?.takeIf { it.hora == vista.hora } ?: vistaAtual
                 atualizarFalha = true
-                falhaFinal = vista to falha(erro)
+                falhaFinal = marcaDaFalha to falha(erro)
             } finally {
                 // MutableState do Compose só é escrito na Main Thread (mesmo após rotação).
                 withContext(NonCancellable + Dispatchers.Main.immediate) {
@@ -237,14 +258,19 @@ internal fun DadosDanificadosTela(
         }
     }
 
+    val filePickerGuard = rememberFilePickerGuard()
     val escolherCopia = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) {
-            sair(
-                trabalho = { restaurar(context, uri) },
-                tituloLimpeza = "Dados restaurados",
-                textoLimpeza = TEXTO_LIMPEZA_PENDENTE_RESTAURACAO,
-                falha = ::falhaAoRestaurar,
-            )
+        try {
+            if (uri != null) {
+                sair(
+                    trabalho = { _ -> restaurar(context, uri) },
+                    tituloLimpeza = "Dados restaurados",
+                    textoLimpeza = TEXTO_LIMPEZA_PENDENTE_RESTAURACAO,
+                    falha = ::falhaAoRestaurar,
+                )
+            }
+        } finally {
+            filePickerGuard.release()
         }
     }
 
@@ -342,21 +368,36 @@ internal fun DadosDanificadosTela(
                 GuiaPrimaryStepButton(
                     label = "Restaurar uma cópia",
                     onClick = {
-                        val abriu = launchDocumentPickerSafely(
-                            onUnavailable = {
-                                EstadoSaidaDoDano.falha = dano to RESTORE_PICKER_UNAVAILABLE_MESSAGE
-                            },
-                        ) {
-                            escolherCopia.launch(arrayOf("application/json", "text/plain", "application/octet-stream"))
-                        }
-                        if (abriu && EstadoSaidaDoDano.falha?.second == RESTORE_PICKER_UNAVAILABLE_MESSAGE) {
-                            EstadoSaidaDoDano.falha = null
+                        if (!ocupado) {
+                            var abriu = false
+                            filePickerGuard.launch(
+                                onFailure = {
+                                    EstadoSaidaDoDano.falha = dano to RESTORE_PICKER_UNAVAILABLE_MESSAGE
+                                },
+                            ) {
+                                abriu = launchDocumentPickerSafely(
+                                    onUnavailable = {
+                                        EstadoSaidaDoDano.falha = dano to RESTORE_PICKER_UNAVAILABLE_MESSAGE
+                                    },
+                                ) {
+                                    escolherCopia.launch(arrayOf("application/json", "text/plain", "application/octet-stream"))
+                                }
+                                if (!abriu) filePickerGuard.release()
+                            }
+                            if (abriu && EstadoSaidaDoDano.falha?.second == RESTORE_PICKER_UNAVAILABLE_MESSAGE) {
+                                EstadoSaidaDoDano.falha = null
+                            }
                         }
                     },
                     enabled = !ocupado,
                 )
                 OutlinedButton(
-                    onClick = { confirmar = true },
+                    onClick = {
+                        if (!ocupado && !filePickerGuard.isInFlight) {
+                            confirmarParaArquivo = dano.arquivo
+                            confirmarParaHora = dano.hora
+                        }
+                    },
                     enabled = !ocupado,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -373,30 +414,48 @@ internal fun DadosDanificadosTela(
             "Os pedidos, o cardápio, os clientes, as configurações da adega e os contatos bloqueados começam vazios. Se já houver espaço livre, o arquivo danificado será guardado antes."
         }
         AlertDialog(
-            onDismissRequest = { if (!ocupado) confirmar = false },
+            onDismissRequest = {
+                if (!ocupado) {
+                    confirmarParaArquivo = null
+                    confirmarParaHora = null
+                }
+            },
             title = { Text("Começar do zero?") },
             text = {
                 Text(
                     text = textoConfirmacao,
-                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    modifier = Modifier
+                        .heightIn(max = 320.dp)
+                        .verticalScroll(rememberScrollState()),
                 )
             },
             confirmButton = {
                 TextButton(
                     enabled = !ocupado,
                     onClick = {
-                        confirmar = false
-                        sair(
-                            trabalho = { zerar(context) },
-                            tituloLimpeza = "Dados apagados",
-                            textoLimpeza = TEXTO_LIMPEZA_PENDENTE_ZERAR,
-                            falha = { "Não deu para começar do zero. Tente de novo." },
-                        )
+                        confirmarParaArquivo = null
+                        confirmarParaHora = null
+                        if (!ocupado) {
+                            sair(
+                                trabalho = { vistaAtual ->
+                                    if (zerar != null) zerar(context) else comecarDoZero(context, db, vistaAtual)
+                                },
+                                tituloLimpeza = "Dados apagados",
+                                textoLimpeza = TEXTO_LIMPEZA_PENDENTE_ZERAR,
+                                falha = { "Não deu para começar do zero. Tente de novo." },
+                            )
+                        }
                     },
                 ) { Text("Sim, começar do zero") }
             },
             dismissButton = {
-                TextButton(enabled = !ocupado, onClick = { confirmar = false }) { Text("Voltar") }
+                TextButton(
+                    enabled = !ocupado,
+                    onClick = {
+                        confirmarParaArquivo = null
+                        confirmarParaHora = null
+                    },
+                ) { Text("Voltar") }
             },
         )
     }

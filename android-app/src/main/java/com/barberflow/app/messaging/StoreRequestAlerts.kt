@@ -43,8 +43,8 @@ internal class StoreRequestAlerts(
      * Devolve `true` só se a notificação saiu de verdade. Nunca lança.
      * [silent]: fica na bandeja (o dono sempre vê quem espera) mas sem som nem vibração, para o celular não tocar de novo.
      * [notUnderstoodReturnsAt]: o robô parou porque não entendeu (o cliente NÃO pediu ninguém) e volta sozinho nessa hora ("11:12").
-     * [onPosted]: só dispara quando o aviso saiu com som ([silent] == false e canal audível), para canal silenciado
-     * (`IMPORTANCE_LOW`/`IMPORTANCE_MIN`) não queimar a janela de 30 min do throttle.
+     * [onPosted]: só dispara quando o aviso saiu com som ([silent] == false, canal audível e sem bloqueio por notificação
+     * já ativa com `FLAG_ONLY_ALERT_ONCE` cuja remoção falhou), para não queimar a janela de 30 min do throttle sem tocar.
      */
     fun raise(
         conversationId: String,
@@ -62,9 +62,22 @@ internal class StoreRequestAlerts(
             if (RobotAlerts.isChannelBlocked(context, CHANNEL_ID)) {
                 false
             } else {
-                deliver(conversationId, build(conversationId, displayName, silent, notUnderstoodReturnsAt))
-                // Canal silenciado (IMPORTANCE_LOW/MIN) ou aviso silencioso: posta na bandeja, mas não queima a guarda de som.
-                if (!silent && RobotAlerts.isChannelAudible(context, CHANNEL_ID)) {
+                val shouldRing = !silent && RobotAlerts.isChannelAudible(context, CHANNEL_ID)
+                // Se já havia aviso desta conversa na bandeja (ex.: postado silencioso antes dos 30 min ou com canal
+                // mudo), cancela antes de repor para garantir novo toque em qualquer Android/OEM; se o cancelamento
+                // falhar, entrega mesmo assim mas não queima a guarda de som de 30 min.
+                val existingCleared = if (shouldRing && hasActiveNotification(conversationId)) {
+                    cancelForRealert(conversationId)
+                } else {
+                    true
+                }
+                deliver(
+                    conversationId,
+                    build(conversationId, displayName, silent, notUnderstoodReturnsAt, onlyAlertOnce = !shouldRing),
+                )
+                // Canal silenciado (IMPORTANCE_LOW/MIN), aviso silencioso ou falha ao substituir aviso ativo:
+                // posta na bandeja, mas não queima a guarda de som.
+                if (shouldRing && existingCleared) {
                     onPosted()
                 }
                 true
@@ -109,7 +122,34 @@ internal class StoreRequestAlerts(
         }
     }
 
-    private fun build(conversationId: String, displayName: String, silent: Boolean, notUnderstoodReturnsAt: String?): Notification {
+    private fun hasActiveNotification(conversationId: String): Boolean = try {
+        context.getSystemService(NotificationManager::class.java)
+            ?.activeNotifications
+            ?.any { it.tag == conversationId && it.id == NOTIFICATION_ID } == true
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        false
+    }
+
+    private fun cancelForRealert(conversationId: String): Boolean = try {
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return false
+        realertCanceller(manager, conversationId, NOTIFICATION_ID)
+        true
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (error: Exception) {
+        Log.w(TAG, "não consegui substituir o aviso ativo de pedido da loja: ${error.javaClass.simpleName}")
+        false
+    }
+
+    private fun build(
+        conversationId: String,
+        displayName: String,
+        silent: Boolean,
+        notUnderstoodReturnsAt: String?,
+        onlyAlertOnce: Boolean,
+    ): Notification {
         // Sem nome de verdade (rótulo que o próprio app inventa, ou vazio): título genérico e "essa pessoa" no corpo.
         val named = !isPlaceholderName(displayName)
         val publicTitle = if (notUnderstoodReturnsAt != null) ClientesTextos.ROBO_NAO_ENTENDEU else PUBLIC_TITLE
@@ -148,7 +188,7 @@ internal class StoreRequestAlerts(
             .setContentIntent(open)
             .addAction(NotificationCompat.Action.Builder(0, ACTION_VIEW, open).build())
             .setAutoCancel(true)
-            .setOnlyAlertOnce(true)
+            .setOnlyAlertOnce(onlyAlertOnce)
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setPublicVersion(generic)
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
@@ -182,6 +222,11 @@ internal class StoreRequestAlerts(
         const val PUBLIC_TITLE = "Um cliente quer falar com a loja"
         const val ACTION_VIEW = "Ver conversa"
         const val ACTION_GIVE_BACK = "Já atendi, devolver ao robô"
+
+        /** Costura de teste: executa o cancelamento antes de repostar um aviso ativo com som. */
+        @Volatile internal var realertCanceller: (NotificationManager, String, Int) -> Unit = { manager, tag, id ->
+            manager.cancel(tag, id)
+        }
 
         fun title(name: String): String = "$name quer falar com a loja"
 

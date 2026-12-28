@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.Button
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -32,6 +33,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -245,8 +248,7 @@ fun ActivationPanel(
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         val state = view
         if (state == null || !state.initialized) {
-            LinearProgressIndicator(Modifier.fillMaxWidth())
-            Text("Lendo a ativação deste aparelho…")
+            ActivationLoadingIndicator()
             return@Column
         }
         val activeLicenseKey = state.activeLicenseKey()
@@ -288,21 +290,27 @@ fun ActivationPanel(
         } else {
             Text(deviceCode, style = MaterialTheme.typography.titleMedium, fontFamily = FontFamily.Monospace)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = {
-                    clipboard.setText(AnnotatedString(deviceCode))
-                    feedback = "Código do aparelho copiado."
-                    feedbackIsError = false
-                }) { Text("Copiar") }
+                OutlinedButton(
+                    modifier = Modifier.heightIn(min = 48.dp),
+                    onClick = {
+                        clipboard.setText(AnnotatedString(deviceCode))
+                        feedback = "Código do aparelho copiado."
+                        feedbackIsError = false
+                    },
+                ) { Text("Copiar") }
                 // Versão Play: sem botão que leva à compra fora da loja (regra do Google); fica só o Copiar + o texto.
                 if (!playDistribution) {
-                    OutlinedButton(onClick = {
-                        if (tryAcquireTapWindow(whatsappTapGuard, SystemClock.elapsedRealtime())) {
-                            if (!shareDeviceCode(context, deviceCode)) {
-                                feedback = "Nenhum aplicativo disponível para enviar. Use o botão Copiar."
-                                feedbackIsError = true
+                    OutlinedButton(
+                        modifier = Modifier.heightIn(min = 48.dp),
+                        onClick = {
+                            if (tryAcquireTapWindow(whatsappTapGuard, SystemClock.elapsedRealtime())) {
+                                if (!shareDeviceCode(context, deviceCode)) {
+                                    feedback = "Nenhum aplicativo disponível para enviar. Use o botão Copiar."
+                                    feedbackIsError = true
+                                }
                             }
-                        }
-                    }) { Text("Enviar pelo WhatsApp") }
+                        },
+                    ) { Text("Enviar pelo WhatsApp") }
                 }
             }
             Text(activationDeviceCodeHint(playDistribution))
@@ -340,18 +348,25 @@ fun ActivationPanel(
                 ),
             )
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(enabled = !busy, onClick = {
-                    val pasted = clipboard.getText()?.text.orEmpty()
-                    if (!hasVisibleActivationChars(pasted)) {
-                        feedback = "Nada para colar. Copie o código de ativação primeiro."
-                        feedbackIsError = true
-                    } else {
-                        input = pasted
-                        feedback = ""
-                        feedbackIsError = false
-                    }
-                }) { Text("Colar") }
-                Button(enabled = !busy && hasVisibleActivationChars(input), onClick = ativar@{
+                OutlinedButton(
+                    enabled = !busy,
+                    modifier = Modifier.heightIn(min = 48.dp),
+                    onClick = {
+                        val pasted = clipboard.getText()?.text.orEmpty()
+                        if (!hasVisibleActivationChars(pasted)) {
+                            feedback = "Nada para colar. Copie o código de ativação primeiro."
+                            feedbackIsError = true
+                        } else {
+                            input = pasted
+                            feedback = ""
+                            feedbackIsError = false
+                        }
+                    },
+                ) { Text("Colar") }
+                Button(
+                    enabled = !busy && hasVisibleActivationChars(input),
+                    modifier = Modifier.heightIn(min = 48.dp),
+                    onClick = ativar@{
                     val active = controller ?: return@ativar
                     val candidate = input
                     if (busy || !hasVisibleActivationChars(candidate)) return@ativar
@@ -412,7 +427,16 @@ fun ActivationPanel(
                 }) { Text("Ativar") }
             }
         }
-        if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+        if (busy) {
+            LinearProgressIndicator(
+                Modifier
+                    .fillMaxWidth()
+                    .semantics {
+                        contentDescription = "Ativando este aparelho…"
+                        liveRegion = LiveRegionMode.Polite
+                    },
+            )
+        }
         if (feedback.isNotBlank()) {
             Text(
                 text = feedback,
@@ -589,4 +613,21 @@ internal sealed interface ActivationAttemptPollResult {
     data class Completed(val snapshot: ActivationAttemptSnapshot) : ActivationAttemptPollResult
     data object InFlight : ActivationAttemptPollResult
     data object Missing : ActivationAttemptPollResult
+}
+
+/** Enquanto a leitura inicial não termina: anuncia a leitura uma vez (o texto visual fica fora da acessibilidade). */
+@Composable
+internal fun ActivationLoadingIndicator() {
+    LinearProgressIndicator(
+        Modifier
+            .fillMaxWidth()
+            .semantics {
+                contentDescription = "Lendo a ativação deste aparelho…"
+                liveRegion = LiveRegionMode.Polite
+            },
+    )
+    Text(
+        text = "Lendo a ativação deste aparelho…",
+        modifier = Modifier.clearAndSetSemantics {},
+    )
 }

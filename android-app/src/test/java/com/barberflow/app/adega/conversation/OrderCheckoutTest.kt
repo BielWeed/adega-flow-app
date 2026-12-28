@@ -1321,9 +1321,12 @@ class OrderCheckoutTest {
         val askedNoSaved = machine.handle(inPaymentNoSaved, OrderInput("1"), noSavedCtx) as OrderDecision.Reply
         assertEquals(OrderStep.RETURNABLE_BOTTLE, askedNoSaved.next.step)
         assertTrue(askedNoSaved.menuRebuilt)
-        assertTrue(askedNoSaved.next.addressLocked)
+        assertFalse(askedNoSaved.next.addressLocked)
+        assertTrue(askedNoSaved.next.returnToPaymentAfterBottle)
         val afterBottleCharge = machine.handle(askedNoSaved.next, OrderInput("2"), noSavedCtx) as OrderDecision.Reply
         assertEquals(OrderStep.PAYMENT, afterBottleCharge.next.step)
+        assertFalse(afterBottleCharge.next.addressLocked)
+        assertFalse(afterBottleCharge.next.returnToPaymentAfterBottle)
         assertEquals("Rua das Flores, 120", afterBottleCharge.next.address)
         assertEquals(AdegaTestFixture.nbCentro.id, afterBottleCharge.next.neighborhoodId)
         assertEquals(false, afterBottleCharge.next.customerBringsDeposit)
@@ -1334,9 +1337,12 @@ class OrderCheckoutTest {
         // (b) openReview com outro endereço salvo: não descarta o digitado para ADDRESS_CHOICE ("1" traz casco).
         val askedWithSaved = machine.handle(inPaymentNoSaved, OrderInput("1"), withOtherSavedCtx) as OrderDecision.Reply
         assertEquals(OrderStep.RETURNABLE_BOTTLE, askedWithSaved.next.step)
-        assertTrue(askedWithSaved.next.addressLocked)
+        assertFalse(askedWithSaved.next.addressLocked)
+        assertTrue(askedWithSaved.next.returnToPaymentAfterBottle)
         val afterBottleExchange = machine.handle(askedWithSaved.next, OrderInput("1"), withOtherSavedCtx) as OrderDecision.Reply
         assertEquals(OrderStep.PAYMENT, afterBottleExchange.next.step)
+        assertFalse(afterBottleExchange.next.addressLocked)
+        assertFalse(afterBottleExchange.next.returnToPaymentAfterBottle)
         assertEquals("Rua das Flores, 120", afterBottleExchange.next.address)
         assertEquals(AdegaTestFixture.nbCentro.id, afterBottleExchange.next.neighborhoodId)
         assertEquals(true, afterBottleExchange.next.customerBringsDeposit)
@@ -1354,9 +1360,12 @@ class OrderCheckoutTest {
         val askedFromReview = machine.handle(inReview, OrderInput("1"), withOtherSavedCtx) as OrderDecision.Reply
         assertEquals(OrderStep.RETURNABLE_BOTTLE, askedFromReview.next.step)
         assertTrue(askedFromReview.menuRebuilt)
-        assertTrue(askedFromReview.next.addressLocked)
+        assertFalse(askedFromReview.next.addressLocked)
+        assertTrue(askedFromReview.next.returnToPaymentAfterBottle)
         val afterReviewBottle = machine.handle(askedFromReview.next, OrderInput("2"), withOtherSavedCtx) as OrderDecision.Reply
         assertEquals(OrderStep.PAYMENT, afterReviewBottle.next.step)
+        assertFalse(afterReviewBottle.next.addressLocked)
+        assertFalse(afterReviewBottle.next.returnToPaymentAfterBottle)
         assertEquals("Rua das Flores, 120", afterReviewBottle.next.address)
         assertEquals(AdegaTestFixture.nbCentro.id, afterReviewBottle.next.neighborhoodId)
         assertEquals(false, afterReviewBottle.next.customerBringsDeposit)
@@ -1372,9 +1381,12 @@ class OrderCheckoutTest {
         )
         val askedPin = machine.handle(inPaymentWithPin, OrderInput("1"), noSavedCtx) as OrderDecision.Reply
         assertEquals(OrderStep.RETURNABLE_BOTTLE, askedPin.next.step)
-        assertTrue(askedPin.next.addressLocked)
+        assertFalse(askedPin.next.addressLocked)
+        assertTrue(askedPin.next.returnToPaymentAfterBottle)
         val afterPinBottle = machine.handle(askedPin.next, OrderInput("2"), noSavedCtx) as OrderDecision.Reply
         assertEquals(OrderStep.PAYMENT, afterPinBottle.next.step)
+        assertFalse(afterPinBottle.next.addressLocked)
+        assertFalse(afterPinBottle.next.returnToPaymentAfterBottle)
         assertTrue(afterPinBottle.next.hasLocationPin)
         assertEquals("$LOCATION_PLACEHOLDER — Casa 48", afterPinBottle.next.address)
         assertEquals(AdegaTestFixture.nbCentro.id, afterPinBottle.next.neighborhoodId)
@@ -1389,9 +1401,12 @@ class OrderCheckoutTest {
         )
         val askedPaused = machine.handle(inReview, OrderInput("1"), pausedDepositCtx) as OrderDecision.Reply
         assertEquals(OrderStep.RETURNABLE_BOTTLE, askedPaused.next.step)
-        assertTrue(askedPaused.next.addressLocked)
+        assertFalse(askedPaused.next.addressLocked)
+        assertTrue(askedPaused.next.returnToPaymentAfterBottle)
         val afterPausedBottle = machine.handle(askedPaused.next, OrderInput("1"), pausedDepositCtx) as OrderDecision.Reply
         assertEquals(OrderStep.NEIGHBORHOOD, afterPausedBottle.next.step)
+        assertFalse(afterPausedBottle.next.addressLocked)
+        assertFalse(afterPausedBottle.next.returnToPaymentAfterBottle)
     }
 
     @Test
@@ -1827,5 +1842,167 @@ class OrderCheckoutTest {
             ),
             "handleStockShortage",
         )
+    }
+
+    @Test
+    fun `typed new address with bottle deposit goes back to typed address instead of old saved address`() {
+        val withSavedCtx = AdegaTestFixture.context(
+            customer = AdegaTestFixture.confirmedCustomer(
+                name = "Mariana",
+                savedAddress = "Av. Brasil, 450, ap 32",
+                savedNeighborhoodId = AdegaTestFixture.nbVilaNova.id,
+            ),
+        )
+        val typedAddressState = OrderConversationState(
+            step = OrderStep.ADDRESS_TEXT,
+            orderKey = "m1-typed",
+            // 3 litrões (R$ 32,70) passam do pedido mínimo do cenário (R$ 30,00); com 1 só o resumo cairia no carrinho.
+            cart = listOf(litraoLine(qty = 3)),
+            neighborhoodId = AdegaTestFixture.nbCentro.id,
+            addressLocked = false,
+            customerBringsDeposit = null,
+        )
+        val askedBottle = machine.handle(typedAddressState, OrderInput("Rua das Flores, 120"), withSavedCtx) as OrderDecision.Reply
+        assertEquals(OrderStep.RETURNABLE_BOTTLE, askedBottle.next.step)
+        assertFalse(askedBottle.next.addressLocked)
+        assertTrue(askedBottle.next.returnToPaymentAfterBottle)
+
+        // "voltar" na pergunta do casco limpa returnToPaymentAfterBottle.
+        val backToCart = machine.handle(askedBottle.next, OrderInput("voltar"), withSavedCtx) as OrderDecision.Reply
+        assertEquals(OrderStep.CART, backToCart.next.step)
+        assertFalse(backToCart.next.returnToPaymentAfterBottle)
+
+        // Respondendo o casco, vai ao PAYMENT sem travar addressLocked no endereço salvo.
+        val toPayment = machine.handle(askedBottle.next, OrderInput("1"), withSavedCtx) as OrderDecision.Reply
+        assertEquals(OrderStep.PAYMENT, toPayment.next.step)
+        assertEquals("Rua das Flores, 120", toPayment.next.address)
+        assertEquals(AdegaTestFixture.nbCentro.id, toPayment.next.neighborhoodId)
+        assertFalse(toPayment.next.addressLocked)
+        assertFalse(toPayment.next.returnToPaymentAfterBottle)
+
+        val backFromPayment = machine.handle(toPayment.next, OrderInput("voltar"), withSavedCtx) as OrderDecision.Reply
+        assertEquals(OrderStep.ADDRESS_TEXT, backFromPayment.next.step)
+        assertEquals(AdegaTestFixture.nbCentro.id, backFromPayment.next.neighborhoodId)
+
+        // REVIEW -> 3 (Alterar pagamento) -> voltar também volta ao endereço digitado, preservando menuRebuilt.
+        val toReview = machine.handle(toPayment.next, OrderInput("1"), withSavedCtx) as OrderDecision.Reply
+        assertEquals(OrderStep.REVIEW, toReview.next.step)
+        val alterPayment = machine.handle(toReview.next, OrderInput("3"), withSavedCtx) as OrderDecision.Reply
+        assertEquals(OrderStep.PAYMENT, alterPayment.next.step)
+        assertTrue(alterPayment.menuRebuilt)
+        assertFalse(alterPayment.next.addressLocked)
+        val backAfterAlterPayment = machine.handle(alterPayment.next, OrderInput("voltar"), withSavedCtx) as OrderDecision.Reply
+        assertEquals(OrderStep.ADDRESS_TEXT, backAfterAlterPayment.next.step)
+        assertEquals(AdegaTestFixture.nbCentro.id, backAfterAlterPayment.next.neighborhoodId)
+
+        // Mesmo caminho para pino de localização + complemento.
+        val pinComplementState = typedAddressState.copy(
+            step = OrderStep.ADDRESS_LOCATION_COMPLEMENT,
+            orderKey = "m1-pin",
+            hasLocationPin = true,
+            address = LOCATION_PLACEHOLDER,
+        )
+        val askedBottlePin = machine.handle(pinComplementState, OrderInput("Casa 48"), withSavedCtx) as OrderDecision.Reply
+        assertEquals(OrderStep.RETURNABLE_BOTTLE, askedBottlePin.next.step)
+        assertFalse(askedBottlePin.next.addressLocked)
+        assertTrue(askedBottlePin.next.returnToPaymentAfterBottle)
+        val toPaymentPin = machine.handle(askedBottlePin.next, OrderInput("2"), withSavedCtx) as OrderDecision.Reply
+        assertEquals(OrderStep.PAYMENT, toPaymentPin.next.step)
+        val backPin = machine.handle(toPaymentPin.next, OrderInput("voltar"), withSavedCtx) as OrderDecision.Reply
+        assertEquals(OrderStep.ADDRESS_LOCATION_COMPLEMENT, backPin.next.step)
+        assertTrue(backPin.next.hasLocationPin)
+
+        // Controle: endereço salvo com casco ligado no openReview continua voltando para ADDRESS_CHOICE.
+        val depositCatalog = AdegaTestFixture.catalog.copy(
+            variants = AdegaTestFixture.catalog.variants.map {
+                if (it.id == "v-heineken-fardo") it.copy(hasReturnableDeposit = true, depositPriceCents = 500L) else it
+            },
+        )
+        val depositSavedCtx = withSavedCtx.copy(catalog = depositCatalog)
+        val savedInPayment = OrderConversationState(
+            step = OrderStep.PAYMENT,
+            orderKey = "m1-saved",
+            cart = listOf(heinekenLine(priceCents = 6490L)),
+            menu = listOf("pay:PIX", "pay:CARD", "pay:CASH", "pay:CASH_CHANGE"),
+            neighborhoodId = AdegaTestFixture.nbVilaNova.id,
+            address = "Av. Brasil, 450, ap 32",
+            addressLocked = true,
+            customerBringsDeposit = null,
+        )
+        val savedAskedBottle = machine.handle(savedInPayment, OrderInput("1"), depositSavedCtx) as OrderDecision.Reply
+        assertEquals(OrderStep.RETURNABLE_BOTTLE, savedAskedBottle.next.step)
+        assertTrue(savedAskedBottle.next.addressLocked)
+        assertTrue(savedAskedBottle.next.returnToPaymentAfterBottle)
+        val savedBackToPay = machine.handle(savedAskedBottle.next, OrderInput("1"), depositSavedCtx) as OrderDecision.Reply
+        assertEquals(OrderStep.PAYMENT, savedBackToPay.next.step)
+        assertTrue(savedBackToPay.next.addressLocked)
+        assertFalse(savedBackToPay.next.returnToPaymentAfterBottle)
+        val savedBackToChoice = machine.handle(savedBackToPay.next, OrderInput("voltar"), depositSavedCtx) as OrderDecision.Reply
+        assertEquals(OrderStep.ADDRESS_CHOICE, savedBackToChoice.next.step)
+    }
+
+    @Test
+    fun `alcohol cutoff and age not confirmed rejections refresh cart lines before filtering`() {
+        val staleGelo = geloLine().copy(isAlcoholic = false, unitPriceCents = 1000L)
+        val staleHeineken = heinekenLine(priceCents = 6490L).copy(isAlcoholic = true)
+        val staleCart = listOf(staleGelo, staleHeineken)
+        // No catálogo atual: gelo virou alcoólico e Heineken deixou de ser alcoólica e mudou de preço.
+        val flippedCatalog = AdegaTestFixture.catalog.copy(
+            products = AdegaTestFixture.catalog.products.map { product ->
+                when (product.id) {
+                    "p-gelo-filtrado" -> product.copy(isAlcoholic = true, name = "Gelo Alcoólico")
+                    "p-heineken" -> product.copy(isAlcoholic = false)
+                    else -> product
+                }
+            },
+            variants = AdegaTestFixture.catalog.variants.map { variant ->
+                if (variant.id == "v-heineken-fardo") variant.copy(coldPriceCents = 7100L) else variant
+            },
+        )
+        val ctx = AdegaTestFixture.context(catalog = flippedCatalog)
+        val state = reviewState(cart = staleCart, orderKey = "b1-cutoff").copy(returnToPaymentAfterBottle = true)
+        val draft = OrderDraft(
+            orderKey = "b1-cutoff",
+            clientId = ctx.customer.clientId,
+            conversationId = null,
+            items = emptyList(),
+            customerBringsDeposit = null,
+            neighborhoodId = AdegaTestFixture.nbCentro.id,
+            deliveryAddress = "Rua das Flores, 120",
+            paymentMethod = PaymentMethod.PIX,
+            cashChangeForCents = null,
+            expectedTotalCents = 7990L,
+        )
+
+        val cutoff = machine.afterOrder(
+            state,
+            draft,
+            CreateOrderResult.Rejected(OrderRejection.AlcoholCutoff),
+            ctx,
+        )
+        val cutoffReply = cutoff.reply as OrderReply.AlcoholCutoffMidOrder
+        assertEquals(listOf("Gelo Alcoólico 5 kg"), cutoffReply.removed)
+        assertEquals(1, cutoff.next.cart.size)
+        assertEquals("p-heineken", cutoff.next.cart.single().productId)
+        assertEquals(7100L, cutoff.next.cart.single().unitPriceCents)
+        assertFalse(cutoff.next.cart.single().isAlcoholic)
+        assertFalse(cutoff.next.returnToPaymentAfterBottle)
+
+        val unconfirmedCtx = ctx.copy(
+            customer = AdegaTestFixture.newCustomer(clientId = "c-unconfirmed")
+                .copy(name = "Rafael", nameConfirmed = true, age18ConfirmedAt = null, lgpdNoticeShownAt = AdegaTestFixture.NOW),
+        )
+        val age = machine.afterOrder(
+            state.copy(orderKey = "b1-age"),
+            draft.copy(orderKey = "b1-age"),
+            CreateOrderResult.Rejected(OrderRejection.AgeNotConfirmed),
+            unconfirmedCtx,
+        )
+        assertEquals(OrderStep.ASK_AGE_18, age.next.step)
+        assertEquals(1, age.next.cart.size)
+        assertEquals("p-heineken", age.next.cart.single().productId)
+        assertEquals(7100L, age.next.cart.single().unitPriceCents)
+        assertFalse(age.next.cart.single().isAlcoholic)
+        assertFalse(age.next.returnToPaymentAfterBottle)
     }
 }

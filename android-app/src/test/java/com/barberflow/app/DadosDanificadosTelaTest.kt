@@ -1,6 +1,7 @@
 package com.barberflow.app
 
 import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.database.sqlite.SQLiteAccessPermException
@@ -12,11 +13,20 @@ import android.provider.Settings
 import android.view.View
 import android.view.ViewGroup
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.LocalActivityResultRegistryOwner
 import androidx.activity.compose.setContent
+import androidx.activity.result.ActivityResultRegistry
+import androidx.activity.result.ActivityResultRegistryOwner
+import androidx.activity.result.contract.ActivityResultContract
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.core.app.ActivityOptionsCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleRegistry
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.node.RootForTest
@@ -31,6 +41,7 @@ import com.barberflow.app.data.AppMigrations
 import com.barberflow.app.data.BancoDanificado
 import com.barberflow.app.data.BotSettingsEntity
 import com.barberflow.app.data.ClientEntity
+import com.barberflow.app.data.DanoNoBanco
 import com.barberflow.app.data.DataMaintenanceLock
 import com.barberflow.app.messaging.BrokenDisk
 import com.barberflow.app.messaging.MessagingSettings
@@ -686,6 +697,270 @@ class DadosDanificadosTelaTest {
             assertTrue(marca.all.isEmpty())
             assertTrue(arquivosGuardados().isEmpty())
             destruirTela()
+        }
+    }
+
+    @Test fun `restaurar bloqueia comecar do zero enquanto seletor esta em voo e fecha dialogo quando ocupado vira true`() {
+        semear()
+        estragarCabecalho()
+        val db = abrir()
+        clientes(db)
+        val solta = CompletableDeferred<Unit>()
+        val tela = telaComSaidas(db, restaurar = { solta.await(); error("cópia ruim") })
+
+        tela.tocar("Restaurar uma cópia")
+        val pedido = requireNotNull(shadowOf(tela).nextStartedActivityForResult)
+
+        // Segundo toque no seletor não abre outra Activity antes de ON_RESUME/callback.
+        tela.tocar("Restaurar uma cópia")
+        assertNull(shadowOf(tela).nextStartedActivityForResult)
+
+        // Enquanto o seletor está em voo antes do ON_RESUME, "Começar do zero" não abre.
+        tela.tocar("Começar do zero")
+        assentar()
+        assertFalse("Começar do zero? não pode abrir com seletor em voo", textos().contains("Começar do zero?"))
+
+        // ON_PAUSE -> ON_RESUME libera a guarda antes do resultado atrasado do SAF chegar.
+        val ciclo = tela.lifecycle as LifecycleRegistry
+        ciclo.handleLifecycleEvent(Lifecycle.Event.ON_PAUSE)
+        ciclo.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
+        assentar()
+
+        tela.tocar("Começar do zero")
+        tela.mostra("Começar do zero?")
+
+        try {
+            shadowOf(tela).receiveResult(
+                pedido.intent,
+                Activity.RESULT_OK,
+                Intent().setData(Uri.parse("content://teste/copia-atrasada.json")),
+            )
+            assentar()
+            esperar({ "diálogo Começar do zero? deve fechar assim que ocupado virar true" }) {
+                !textos().contains("Começar do zero?") && EstadoSaidaDoDano.emCurso
+            }
+        } finally {
+            solta.complete(Unit)
+        }
+        tela.mostra("Não deu para restaurar essa cópia")
+        esperar({ "esperava fim do estado ocupado" }) { !EstadoSaidaDoDano.emCurso }
+        assertFalse("diálogo não pode reabrir depois que ocupado voltar a false", textos().contains("Começar do zero?"))
+    }
+
+    @Test fun `dialogo comecar do zero fecha quando dano muda de arquivo ou de hora mesmo com arquivo vazio`() {
+        val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).build().also { bancoAvulso = it }
+        db.openHelper.writableDatabase
+        val danoState = mutableStateOf(DanoNoBanco(hora = 3_000L, arquivo = "", guardado = false))
+        val tela = montar { DadosDanificadosTela(db = db, dano = danoState.value) }
+
+        tela.tocar("Começar do zero")
+        tela.mostra("Começar do zero?")
+
+        // Mesmo com arquivo == "", hora diferente fecha o diálogo no mesmo frame.
+        danoState.value = DanoNoBanco(hora = 4_000L, arquivo = "", guardado = false)
+        assentar()
+        assertFalse("troca de hora com arquivo vazio deve fechar o diálogo", textos().contains("Começar do zero?"))
+
+        tela.tocar("Começar do zero")
+        tela.mostra("Começar do zero?")
+
+        // Mesma hora, mas arquivo ganhou novo nome livre: também fecha o diálogo.
+        danoState.value = DanoNoBanco(hora = 4_000L, arquivo = "adega.db.danificado-4000", guardado = true)
+        assentar()
+        assertFalse("troca de arquivo deve fechar o diálogo", textos().contains("Começar do zero?"))
+    }
+
+    @Test fun `falha ao abrir seletor libera FilePickerGuard e permite tentar de novo ou comecar do zero`() {
+        val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).build().also { bancoAvulso = it }
+        db.openHelper.writableDatabase
+        val dano = DanoNoBanco(hora = 5_000L, arquivo = "adega.db.danificado-5000", guardado = true)
+        var tentativas = 0
+        val owner = object : ActivityResultRegistryOwner {
+            override val activityResultRegistry = object : ActivityResultRegistry() {
+                override fun <I, O> onLaunch(
+                    requestCode: Int,
+                    contract: ActivityResultContract<I, O>,
+                    input: I,
+                    options: ActivityOptionsCompat?,
+                ) {
+                    tentativas++
+                    throw ActivityNotFoundException("sem seletor")
+                }
+            }
+        }
+        val tela = montar {
+            CompositionLocalProvider(LocalActivityResultRegistryOwner provides owner) {
+                DadosDanificadosTela(db = db, dano = dano)
+            }
+        }
+
+        tela.tocar("Restaurar uma cópia")
+        tela.mostra(RESTORE_PICKER_UNAVAILABLE_MESSAGE)
+        assertEquals(1, tentativas)
+
+        // Como a guarda foi liberada na falha, nova tentativa dispara e "Começar do zero" abre.
+        tela.tocar("Restaurar uma cópia")
+        assertEquals(2, tentativas)
+        tela.tocar("Começar do zero")
+        tela.mostra("Começar do zero?")
+    }
+
+    @Test fun `comecar do zero na tela conclui prepararRecuperacao antes de zerar e propaga novo nome livre`() {
+        semear()
+        val estragado = estragarCabecalho()
+        BancoDanificado.renomear = { _, para ->
+            File(para, "ocupado").apply { parentFile!!.mkdirs() }.createNewFile()
+            false
+        }
+        val db = abrir()
+        runCatching { runBlocking { db.dao().clients().first() } }
+        val vistaOriginal = requireNotNull(BancoDanificado.observar(context).value)
+        assertFalse(vistaOriginal.guardado)
+        assertEquals("", vistaOriginal.arquivo)
+        val walResidual = File(principal.path + "-wal").apply { writeText("wal-residual") }
+
+        BancoDanificado.renomear = { de, para -> de.renameTo(para) }
+        val tela = montar {
+            val dano by remember { BancoDanificado.observar(context) }.collectAsState()
+            dano?.let { DadosDanificadosTela(db = db, dano = it) }
+        }
+
+        tela.tocar("Começar do zero")
+        tela.tocar("Sim, começar do zero")
+
+        esperar({ "marca deveria sair após prepararRecuperacao e comecarDoZero" }) {
+            marca.all.isEmpty() && !EstadoSaidaDoDano.emCurso
+        }
+        // Depois de zerar, o banco novo reabre em WAL e cria o PRÓPRIO -wal no mesmo caminho; o que não pode sobrar ali é o
+        // conteúdo antigo (o residual tem de ter ido para o arquivo guardado junto com o principal).
+        assertFalse(
+            "wal residual foi guardado",
+            walResidual.exists() && walResidual.readBytes().contentEquals("wal-residual".toByteArray(Charsets.UTF_8)),
+        )
+        val guardados = arquivosGuardados()
+            .filterNot { it.endsWith("-wal") || it.endsWith("-shm") || it.endsWith("-journal") }
+            .filter { File(principal.parentFile, it).isFile }
+        assertEquals("precisa existir o arquivo danificado guardado em novo nome", 1, guardados.size)
+        assertArrayEquals(estragado, File(principal.parentFile, guardados.single()).readBytes())
+        assertTrue(clientes(db).isEmpty())
+    }
+
+    @Test fun `prepararRecuperacao falhando na tela mantem marca pendente e nao chama zerar`() {
+        semear()
+        val estragado = estragarCabecalho()
+        BancoDanificado.renomear = { _, para ->
+            File(para, "ocupado").apply { parentFile!!.mkdirs() }.createNewFile()
+            false
+        }
+        val db = abrir()
+        runCatching { runBlocking { db.dao().clients().first() } }
+        var chamouZerar = false
+        val tela = telaComSaidas(db, zerar = { chamouZerar = true; RestoreCompletion.COMPLETE })
+
+        tela.tocar("Começar do zero")
+        tela.tocar("Sim, começar do zero")
+
+        tela.mostra("Não deu para começar do zero. Tente de novo.")
+        assertFalse("zerar não pode rodar se prepararRecuperacao falhou", chamouZerar)
+        assertFalse(requireNotNull(BancoDanificado.observar(context).value).guardado)
+        assertArrayEquals(estragado, principal.readBytes())
+    }
+
+    @Test fun `prepararRecuperacao com outro dano mais novo nao executa restaurar nem tira a marca nova`() {
+        semear()
+        estragarCabecalho()
+        val db = abrir()
+        runCatching { runBlocking { db.dao().clients().first() } }
+        val antigo = DanoNoBanco(hora = 1_000L, arquivo = "", guardado = false)
+        val novo = requireNotNull(BancoDanificado.observar(context).value)
+        var chamouRestaurar = false
+        val tela = montar {
+            DadosDanificadosTela(
+                db = db,
+                dano = antigo,
+                restaurar = { _, _ ->
+                    chamouRestaurar = true
+                    RestoreCompletion.COMPLETE
+                },
+            )
+        }
+
+        tela.escolherArquivo(ByteArray(1))
+        esperar({ "tentativa deve terminar sem travar em emCurso" }) { !EstadoSaidaDoDano.emCurso }
+
+        assertFalse("restaurar não pode rodar quando outro dano assumiu", chamouRestaurar)
+        assertEquals(novo, BancoDanificado.observar(context).value)
+        assertEquals(novo.arquivo, marca.getString("arquivo", null))
+    }
+
+    @Test fun `prepararRecuperacao com guardado true e destino ausente ocupado propaga novo nome livre`() {
+        semear()
+        val estragado = estragarCabecalho()
+        val db = abrir()
+        runCatching { runBlocking { db.dao().clients().first() } }
+        val original = requireNotNull(BancoDanificado.observar(context).value)
+        val destinoOriginal = File(principal.parentFile, original.arquivo)
+        // Simula o arquivo original ausente com o lado -wal ocupado, forçando novo nome livre mantendo a mesma hora.
+        assertTrue(destinoOriginal.delete())
+        File(destinoOriginal.path + "-wal").writeText("ocupado")
+        principal.writeBytes(estragado)
+
+        var chamouRestaurar = false
+        val tela = telaComSaidas(
+            db,
+            restaurar = {
+                chamouRestaurar = true
+                RestoreCompletion.COMPLETE
+            },
+        )
+
+        tela.escolherArquivo(ByteArray(1))
+        esperar({ "restauração deve concluir e tirar a marca com novo nome livre" }) {
+            chamouRestaurar && marca.all.isEmpty() && !EstadoSaidaDoDano.emCurso
+        }
+        val guardadosPrincipais = arquivosGuardados().filterNot {
+            it.endsWith("-wal") || it.endsWith("-shm") || it.endsWith("-journal")
+        }
+        assertTrue("novo nome livre diferente do original deve existir", guardadosPrincipais.any { it != original.arquivo })
+    }
+
+    @Test fun `erro ao gravar danoFinal pos mover em prepararRecuperacao mantem aviso visivel na tela`() {
+        semear()
+        val estragado = estragarCabecalho()
+        BancoDanificado.renomear = { _, para ->
+            File(para, "ocupado").apply { parentFile!!.mkdirs() }.createNewFile()
+            false
+        }
+        val db = abrir()
+        runCatching { runBlocking { db.dao().clients().first() } }
+        val vistaOriginal = requireNotNull(BancoDanificado.observar(context).value)
+        assertFalse(vistaOriginal.guardado)
+        assertEquals("", vistaOriginal.arquivo)
+
+        val disco = BrokenDisk(marca)
+        var quebrou = false
+        BancoDanificado.renomear = { de, para ->
+            if (!quebrou) {
+                quebrou = true
+                disco.breakIt()
+            }
+            de.renameTo(para)
+        }
+        var chamouZerar = false
+        try {
+            val tela = telaComSaidas(db, zerar = { chamouZerar = true; RestoreCompletion.COMPLETE })
+            tela.tocar("Começar do zero")
+            tela.tocar("Sim, começar do zero")
+
+            tela.mostra("Não deu para começar do zero. Tente de novo.")
+            assertFalse("zerar não pode rodar quando gravar(danoFinal) falhou", chamouZerar)
+            val atual = requireNotNull(BancoDanificado.observar(context).value)
+            assertEquals("mesma hora preservada", vistaOriginal.hora, atual.hora)
+            assertTrue("estado ficou em danoPendente com nome preenchido", atual.arquivo.isNotEmpty())
+            assertFalse("guardado continua false enquanto disco recusar", atual.guardado)
+            assertArrayEquals(estragado, File(principal.parentFile, atual.arquivo).readBytes())
+        } finally {
+            disco.heal()
         }
     }
 }

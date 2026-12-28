@@ -97,6 +97,8 @@ data class OrderConversationState(
     val address: String? = null,
     val hasLocationPin: Boolean = false,
     val addressLocked: Boolean = false,
+    /** Desvio temporário para perguntar o casco após endereço digitado/confirmado: volta ao pagamento sem travar o endereço salvo. */
+    val returnToPaymentAfterBottle: Boolean = false,
     val paymentMethod: PaymentMethod? = null,
     val cashChangeForCents: Long? = null,
     val reviewedTotalCents: Long? = null,

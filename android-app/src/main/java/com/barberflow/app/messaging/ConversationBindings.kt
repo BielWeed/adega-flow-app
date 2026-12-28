@@ -103,6 +103,23 @@ internal fun pausedConversationReason(binding: ConversationBinding): String =
 internal const val CLIENT_LINKED_ELSEWHERE_MESSAGE =
     "Esse cliente já tem outra conversa ligada a ele, e o robô não assume duas: uma pessoa veria os pedidos da outra. Abra o cliente, toque em Corrigir e em \"Separar de …\" na conversa que não é dele."
 
+/** Resultado atômico de [ConversationBindings.blockIfOwnedBy]. */
+enum class BlockResult {
+    BLOCKED,
+
+    /** A conversa não existe mais em `messaging_bindings`. Nada mudou. */
+    NOT_FOUND,
+
+    /** A conversa foi religada a outro cliente (ou desvinculada com cliente ainda ativo). Nada mudou. */
+    RELINKED,
+
+    /** O cliente esperado foi apagado (LGPD, anonimizado) ou não existe mais. Nada mudou. */
+    CLIENT_ERASED,
+
+    /** Restaurar cópia ou apagar dados está em andamento. Nada mudou. */
+    MAINTENANCE,
+}
+
 /** Por que "Devolver ao robô" fez ou não fez efeito (ver [ConversationBindings.returnToRobot]). */
 enum class ReturnToRobotResult {
     RETURNED,
@@ -454,8 +471,7 @@ class ConversationBindings(
         id: String,
         requireWaitingForStore: Boolean = false,
         now: Long = System.currentTimeMillis(),
-    ): ReturnToRobotResult {
-        if (requireWaitingForStore && DataMaintenanceLock.isMaintenanceActive) return ReturnToRobotResult.MAINTENANCE
+    ): ReturnToRobotResult = DataMaintenanceLock.withProcessingIfIdle {
         val (result, cancelled) = db.withTransaction {
             val current = get(id)
             if (requireWaitingForStore) {
@@ -480,8 +496,8 @@ class ConversationBindings(
             onLeftWaiting(id)
             notifyCancelledConfirmations(cancelled.clientId, cancelled.confirmations)
         }
-        return result
-    }
+        result
+    } ?: ReturnToRobotResult.MAINTENANCE
 
     /**
      * Retoma a conversa DENTRO da transação do chamador se a pausa ou a parada por anti-laço já passou de 1 hora
@@ -545,6 +561,39 @@ class ConversationBindings(
         }
         return ResumeOutcome(resumed = true, clientId = clientId, cancelledConfirmations = pendingConfirmations)
     }
+    /**
+     * Bloqueia [id] somente se, na mesma transação e sob [DataMaintenanceLock.withProcessingIfIdle],
+     * o vínculo existir, ainda apontar para [expectedClientId] e esse cliente existir sem estar
+     * anonimizado (LGPD). Evita a janela TOCTOU entre leitura e bloqueio (ordem canônica:
+     * `processingMutex -> db -> prefs`).
+     */
+    suspend fun blockIfOwnedBy(id: String, expectedClientId: String): BlockResult =
+        DataMaintenanceLock.withProcessingIfIdle {
+            val (result, cancelled) = db.withTransaction {
+                val current = get(id)
+                    ?: return@withTransaction BlockResult.NOT_FOUND to CancelledConfirmations()
+                val client = db.dao().client(expectedClientId)
+                val clientErasedOrMissing = client == null || client.anonymizedAt != null
+                when {
+                    current.clientId != expectedClientId -> {
+                        val failure = if (current.clientId == null && clientErasedOrMissing) {
+                            BlockResult.CLIENT_ERASED
+                        } else {
+                            BlockResult.RELINKED
+                        }
+                        failure to CancelledConfirmations()
+                    }
+                    clientErasedOrMissing -> BlockResult.CLIENT_ERASED to CancelledConfirmations()
+                    else -> BlockResult.BLOCKED to blockRowInTransaction(current)
+                }
+            }
+            if (result == BlockResult.BLOCKED) {
+                onLeftWaiting(id)
+                notifyCancelledConfirmations(cancelled.clientId, cancelled.confirmations)
+            }
+            result
+        } ?: BlockResult.MAINTENANCE
+
     /** Blocks this conversation without deleting the customer record or existing orders. */
     suspend fun block(id: String): Boolean {
         val cancelled = blockInTransaction(id) ?: return false
@@ -554,6 +603,10 @@ class ConversationBindings(
     }
     private suspend fun blockInTransaction(id: String): CancelledConfirmations? = db.withTransaction {
         val current = get(id) ?: return@withTransaction null
+        blockRowInTransaction(current)
+    }
+    private suspend fun blockRowInTransaction(current: ConversationBinding): CancelledConfirmations {
+        val id = current.conversationId
         val dao = db.dao()
         val pendingConfirmations = dao.pendingConfirmations(id)
         val clientId = current.clientId ?: dao.conversation(id)?.clientId
@@ -562,7 +615,7 @@ class ConversationBindings(
         dao.deleteConversation(id)
         db.menus().delete(id)
         dao.deleteInboundEvent(soltaEventKey(id))
-        CancelledConfirmations(clientId, pendingConfirmations)
+        return CancelledConfirmations(clientId, pendingConfirmations)
     }
     /** Unblocks this conversation so the next incoming message is handled again. */
     suspend fun unblock(id: String, now: Long = System.currentTimeMillis()): Boolean {

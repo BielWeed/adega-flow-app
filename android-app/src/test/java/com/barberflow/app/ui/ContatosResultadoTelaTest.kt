@@ -526,4 +526,35 @@ class ContatosResultadoTelaTest : ClientesHarness() {
             assertTrue("'$rotulo' cabe na largura", botao.boundsInRoot.right <= tela.right + 0.5f && botao.boundsInRoot.left >= -0.5f)
         }
     }
+
+    @Config(sdk = [34], qualifiers = "w320dp-h840dp-xhdpi")
+    @Test
+    fun `at 320dp 2x LinhaDoResultado stacks status below name and breaks no words`() {
+        val recibo = ReciboImportacao(
+            listOf(
+                LinhaImportacao.ClienteNovo("Carlos Mendes", "c1", ConversaDoNovo.NAO_ESCREVEU),
+                LinhaImportacao.ClienteNovo("Paulo Freitas", "c2", ConversaDoNovo.LIGADA),
+            ),
+        )
+        abrir(recibo = recibo, escala = 2f)
+        mostra("Carlos Mendes", "Ainda não escreveu", "Paulo Freitas", "Conversa ligada")
+
+        val carlosNode = textoSolto("Carlos Mendes")
+        val aindaNode = textoSolto("Ainda não escreveu")
+        val pauloNode = textoSolto("Paulo Freitas")
+        val ligadaNode = textoSolto("Conversa ligada")
+
+        confereInteiro(carlosNode, "nome Carlos Mendes 320dp 2x")
+        confereInteiro(aindaNode, "status Ainda não escreveu 320dp 2x")
+        confereInteiro(pauloNode, "nome Paulo Freitas 320dp 2x")
+        confereInteiro(ligadaNode, "status Conversa ligada 320dp 2x")
+        assertTrue(
+            "em 320dp 2.0x 'Ainda não escreveu' deve descer abaixo de 'Carlos Mendes' (statusTop=${aindaNode.boundsInRoot.top}, nomeBottom=${carlosNode.boundsInRoot.bottom})",
+            aindaNode.boundsInRoot.top >= carlosNode.boundsInRoot.bottom - 1f,
+        )
+        assertTrue(
+            "em 320dp 2.0x 'Conversa ligada' deve descer abaixo de 'Paulo Freitas' (statusTop=${ligadaNode.boundsInRoot.top}, nomeBottom=${pauloNode.boundsInRoot.bottom})",
+            ligadaNode.boundsInRoot.top >= pauloNode.boundsInRoot.bottom - 1f,
+        )
+    }
 }

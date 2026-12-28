@@ -11,6 +11,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.activity.ComponentDialog
 import com.barberflow.app.clientesconversas.ClienteDetalheSheet
+import com.barberflow.app.clientesconversas.ClientesTextos
 import com.barberflow.app.clientesconversas.FotoBloqueio
 import com.barberflow.app.clientesconversas.candidatosDeCliente
 import com.barberflow.app.contatos.OrigemCliente
@@ -19,8 +20,13 @@ import com.barberflow.app.contatos.juntoEventKey
 import com.barberflow.app.contatos.preBlockId
 import com.barberflow.app.contatos.variosEventKey
 import com.barberflow.app.data.ConversationSessionEntity
+import com.barberflow.app.data.DataMaintenanceLock
 import com.barberflow.app.data.InboundEventEntity
 import com.barberflow.app.data.MessagingBindingEntity
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -589,5 +595,34 @@ class ClienteDetalheSheetTest : ClientesSheetHarness() {
         Snapshot.sendApplyNotifications()
         settle()
         assertFalse(desligado("Devolver ao robô"))
+    }
+
+    @Test
+    fun `devolver ao robo during maintenance shows aguarde copia instead of generic failure`() {
+        val conversaBruno = conversa("b1", "Bruno Lima", bruno, paused = true, pausedAt = at("08:58"))
+        semear(listOf(bruno), listOf(conversaBruno))
+        abrir("Bruno Lima")
+
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val holder = CoroutineScope(Dispatchers.Default).launch {
+            DataMaintenanceLock.withMaintenance {
+                entered.complete(Unit)
+                release.await()
+            }
+        }
+        try {
+            runBlocking { entered.await() }
+            clicar("Devolver ao robô")
+            esperar("aviso de manutenção aparece na folha") {
+                texts().any { it == ClientesTextos.AGUARDE_COPIA }
+            }
+        } finally {
+            release.complete(Unit)
+            runBlocking { holder.join() }
+        }
+        assertTrue("folha continua aberta sob manutenção", aberta)
+        assertTrue("conversa segue pausada", binding(conversaBruno.conversationId)!!.paused)
+        naoMostra(ClientesTextos.DEVOLVER_FALHOU)
     }
 }

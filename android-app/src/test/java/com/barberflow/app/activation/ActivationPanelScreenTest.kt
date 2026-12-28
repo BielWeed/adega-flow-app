@@ -19,6 +19,7 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.node.RootForTest
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -58,7 +59,7 @@ class ActivationPanelTestActivity : ComponentActivity() {
         setContent {
             BarberTheme {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
-                    ActivationPanel(playDistribution = playDistribution)
+                    if (onlyLoading) ActivationLoadingIndicator() else ActivationPanel(playDistribution = playDistribution)
                 }
             }
         }
@@ -68,6 +69,10 @@ class ActivationPanelTestActivity : ComponentActivity() {
         /** Versão Google Play na tela (sem o botão de enviar). Volta a `false` no fim de cada teste que liga. */
         @Volatile
         var playDistribution: Boolean = false
+
+        /** Mostra só o indicador de leitura inicial (teste do anúncio de acessibilidade). */
+        @Volatile
+        var onlyLoading: Boolean = false
     }
 }
 
@@ -571,5 +576,65 @@ class ActivationPanelScreenTest {
             assertTrue(activation.view().paidActive)
         }
     }
-}
 
+    @Test(timeout = 30_000)
+    fun `buttons meet 48dp touch target and loading progress indicator announces live region`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        Settings.Secure.putString(context.contentResolver, Settings.Secure.ANDROID_ID, "0123456789abcdef")
+        // O indicador de leitura é uma animação infinita: sem isso o relógio do Robolectric nunca termina de assentar.
+        Settings.Global.putFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 0f)
+
+        // 1) Indicador de leitura inicial: o composable de produção, isolado, para não depender de uma corrida contra o disco.
+        ActivationPanelTestActivity.onlyLoading = true
+        try {
+            checkLoadingAnnouncement()
+        } finally {
+            ActivationPanelTestActivity.onlyLoading = false
+            controller?.let { runCatching { it.pause().stop().destroy() } }
+            controller = null
+        }
+
+        // 2) Painel inteiro carregado: botões com no mínimo 48dp.
+        checkTouchTargets()
+    }
+
+    private fun checkLoadingAnnouncement() {
+        val activity = launch()
+        val nodes = roots(activity).flatMap { it.walk().toList() }
+        val loadingBar = nodes.firstOrNull { node ->
+            node.config.getOrNull(SemanticsProperties.ContentDescription)
+                .orEmpty()
+                .any { it == "Lendo a ativação deste aparelho…" }
+        }
+        assertNotNull("LinearProgressIndicator inicial precisa expor contentDescription", loadingBar)
+        assertEquals(
+            LiveRegionMode.Polite,
+            loadingBar!!.config.getOrNull(SemanticsProperties.LiveRegion),
+        )
+        val loadingTextNodes = nodes.filter { node ->
+            node.config.getOrNull(SemanticsProperties.Text)
+                .orEmpty()
+                .any { it.text == "Lendo a ativação deste aparelho…" }
+        }
+        assertTrue(
+            "texto visual de carregamento inicial deve ficar oculto da acessibilidade para evitar anúncio duplicado",
+            loadingTextNodes.isEmpty(),
+        )
+    }
+
+    private fun checkTouchTargets() {
+        val activity = launch()
+        awaitLoaded(activity)
+        val density = activity.resources.displayMetrics.density
+        for (label in listOf("Copiar", "Enviar pelo WhatsApp", "Colar", "Ativar")) {
+            val button = roots(activity).asReversed().flatMap { it.walk().toList() }.firstOrNull { node ->
+                node.config.contains(SemanticsActions.OnClick) &&
+                    node.walk().any { child ->
+                        child.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == label }
+                    }
+            } ?: error("botão '$label' não encontrado")
+            val heightDp = button.boundsInRoot.height / density
+            assertTrue("botão '$label' deve ter ao menos 48dp de altura (atual=${heightDp}dp)", heightDp >= 47.5f)
+        }
+    }
+}
