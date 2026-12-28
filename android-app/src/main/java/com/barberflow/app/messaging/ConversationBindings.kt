@@ -373,9 +373,40 @@ class ConversationBindings(
      * grava `0`: quando a loja responder, a fala dela grava a hora. Limite sobre conversa já pausada mantém a hora que ela tinha,
      * e sobre conversa parada por anti-laço não muda nada além de esvaziar a fila (ver [quotaKeepsLoopStop]).
      */
-    suspend fun pause(id: String, needsAttention: Boolean = false, now: Long = System.currentTimeMillis()): Boolean = db.withTransaction {
+    suspend fun pause(id: String, needsAttention: Boolean = false, now: Long = System.currentTimeMillis()): Boolean =
+        pauseInTransaction(id = id, needsAttention = needsAttention, now = now)
+
+    /**
+     * Pausa a conversa somente se ela ainda pertence à mesma geração/vínculo observado antes do estouro de cota
+     * e não foi bloqueada concorrentemente (evita sobrescrever block/resume/relink/separate/unlink).
+     */
+    internal suspend fun pauseIfCurrent(
+        expected: ConversationBinding,
+        needsAttention: Boolean = false,
+        now: Long = System.currentTimeMillis(),
+    ): Boolean = pauseInTransaction(
+        id = expected.conversationId,
+        needsAttention = needsAttention,
+        now = now,
+        expected = expected,
+    )
+
+    private suspend fun pauseInTransaction(
+        id: String,
+        needsAttention: Boolean,
+        now: Long,
+        expected: ConversationBinding? = null,
+    ): Boolean = db.withTransaction {
         require(now >= 0)
         val current = get(id) ?: return@withTransaction false
+        if (expected != null && (
+                current.blocked ||
+                    current.automationSince != expected.automationSince ||
+                    current.clientId != expected.clientId
+                )
+        ) {
+            return@withTransaction false
+        }
         if (needsAttention && quotaKeepsLoopStop(current, db.dao().conversation(id))) {
             db.dao().cancelPendingOutbox(id)
             return@withTransaction true

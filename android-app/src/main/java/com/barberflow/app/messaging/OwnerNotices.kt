@@ -115,13 +115,15 @@ internal object OwnerNoticeDelivery {
         // conversa a cada 30 min. Dentro da janela ele continua aparecendo na bandeja, só que sem som nem vibração.
         val throttle = StoreRequestThrottle(context)
         val rings = throttle.allows(conversationId, at)
-        val posted = StoreRequestAlerts(context).raise(
+        StoreRequestAlerts(context).raise(
             conversationId,
             safeConversationName(binding, client),
             silent = !rings,
             notUnderstoodReturnsAt = notUnderstoodReturnsAt,
+            onPosted = {
+                if (rings) throttle.record(conversationId, at)
+            },
         )
-        if (posted && rings) throttle.record(conversationId, at)
     }
 
     private suspend fun deliverOrder(context: Context, db: AppDatabase, orderId: String, kind: OrderNoticeKind) {

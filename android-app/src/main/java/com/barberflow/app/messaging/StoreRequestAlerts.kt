@@ -43,12 +43,15 @@ internal class StoreRequestAlerts(
      * Devolve `true` só se a notificação saiu de verdade. Nunca lança.
      * [silent]: fica na bandeja (o dono sempre vê quem espera) mas sem som nem vibração, para o celular não tocar de novo.
      * [notUnderstoodReturnsAt]: o robô parou porque não entendeu (o cliente NÃO pediu ninguém) e volta sozinho nessa hora ("11:12").
+     * [onPosted]: só dispara quando o aviso saiu com som ([silent] == false e canal audível), para canal silenciado
+     * (`IMPORTANCE_LOW`/`IMPORTANCE_MIN`) não queimar a janela de 30 min do throttle.
      */
     fun raise(
         conversationId: String,
         displayName: String,
         silent: Boolean = false,
         notUnderstoodReturnsAt: String? = null,
+        onPosted: () -> Unit = {},
     ): Boolean = try {
         if (!RobotAlerts.canPost(context)) {
             false
@@ -60,6 +63,10 @@ internal class StoreRequestAlerts(
                 false
             } else {
                 deliver(conversationId, build(conversationId, displayName, silent, notUnderstoodReturnsAt))
+                // Canal silenciado (IMPORTANCE_LOW/MIN) ou aviso silencioso: posta na bandeja, mas não queima a guarda de som.
+                if (!silent && RobotAlerts.isChannelAudible(context, CHANNEL_ID)) {
+                    onPosted()
+                }
                 true
             }
         }
