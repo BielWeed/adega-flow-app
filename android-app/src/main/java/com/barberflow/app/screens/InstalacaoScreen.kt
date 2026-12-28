@@ -433,7 +433,12 @@ internal fun InstalacaoItemScreen(
     onProximoEtapa: ((EtapaInstalacao) -> Unit)? = null,
     backBlocked: Boolean = false,
 ) {
-    val effectiveBackBlocked = backBlocked || (item == InstallItem.COPIA && host.busy)
+    val effectiveBackBlocked = backBlocked || (
+        host.busy && (
+            item == InstallItem.COPIA ||
+                item == InstallItem.FUNCIONAMENTO
+            )
+        )
     val safeOnBack: () -> Unit = { if (!effectiveBackBlocked) onBack() }
     val backDispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
     val onHeaderBack: () -> Unit = {
