@@ -4,7 +4,6 @@ import java.io.File
 import java.nio.file.FileAlreadyExistsException
 import java.nio.file.Files
 import java.nio.file.Path
-import java.nio.file.StandardOpenOption
 import java.security.KeyFactory
 import java.security.KeyPairGenerator
 import java.security.SecureRandom
@@ -30,13 +29,7 @@ class UpdateKeyVault internal constructor(
     constructor(dir: File) : this(
         dir = dir,
         publicKeyWriter = { path, content ->
-            Files.writeString(
-                path,
-                content,
-                Charsets.UTF_8,
-                StandardOpenOption.CREATE_NEW,
-                StandardOpenOption.WRITE,
-            )
+            writeNewFileWithFsync(path, content.toByteArray(Charsets.UTF_8))
         },
     )
 
@@ -67,12 +60,7 @@ class UpdateKeyVault internal constructor(
         val publicBase64 = Base64.getEncoder().encodeToString(pair.public.encoded)
         val privateBytes = pair.private.encoded
         try {
-            Files.write(
-                privateKeyFile.toPath(),
-                privateBytes,
-                StandardOpenOption.CREATE_NEW,
-                StandardOpenOption.WRITE,
-            )
+            writeNewFileWithFsync(privateKeyFile.toPath(), privateBytes)
         } catch (_: FileAlreadyExistsException) {
             throw IllegalStateException(
                 "Já existe uma chave de atualização nesta pasta (${dir.absolutePath}). Por segurança, nada foi substituído.",

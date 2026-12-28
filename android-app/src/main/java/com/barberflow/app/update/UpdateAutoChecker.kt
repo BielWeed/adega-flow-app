@@ -17,30 +17,38 @@ class SharedPrefsUpdateCheckStore(context: Context) : UpdateCheckTimestampStore 
     private val prefs = (context.applicationContext ?: context)
         .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
-    override fun readLastCheckMs(): Long = prefs.getLong(KEY_LAST_CHECK_MS, 0L)
+    override fun readLastCheckMs(): Long = synchronized(STORE_LOCK) {
+        prefs.getLong(KEY_LAST_CHECK_MS, 0L)
+    }
 
     override fun writeLastCheckMs(timestampMs: Long) {
-        prefs.edit().putLong(KEY_LAST_CHECK_MS, timestampMs).apply()
+        synchronized(STORE_LOCK) {
+            prefs.edit().putLong(KEY_LAST_CHECK_MS, timestampMs).apply()
+        }
     }
 
-    override fun readLastFailureMs(): Long = prefs.getLong(KEY_LAST_FAILURE_MS, 0L)
+    override fun readLastFailureMs(): Long = synchronized(STORE_LOCK) {
+        prefs.getLong(KEY_LAST_FAILURE_MS, 0L)
+    }
 
     override fun writeLastFailureMs(timestampMs: Long) {
-        val editor = prefs.edit()
-        if (timestampMs <= 0L) editor.remove(KEY_LAST_FAILURE_MS) else editor.putLong(KEY_LAST_FAILURE_MS, timestampMs)
-        editor.apply()
+        synchronized(STORE_LOCK) {
+            val editor = prefs.edit()
+            if (timestampMs <= 0L) editor.remove(KEY_LAST_FAILURE_MS) else editor.putLong(KEY_LAST_FAILURE_MS, timestampMs)
+            editor.apply()
+        }
     }
 
-    override fun readCachedUpdate(): VerifiedUpdate? {
+    override fun readCachedUpdate(): VerifiedUpdate? = synchronized(STORE_LOCK) {
         val versionCode = prefs.getInt(KEY_CACHED_VERSION_CODE, -1)
-        val versionName = prefs.getString(KEY_CACHED_VERSION_NAME, null) ?: return null
-        val downloadUrl = prefs.getString(KEY_CACHED_DOWNLOAD_URL, null) ?: return null
-        val sha256 = prefs.getString(KEY_CACHED_SHA256, null) ?: return null
+        val versionName = prefs.getString(KEY_CACHED_VERSION_NAME, null) ?: return@synchronized null
+        val downloadUrl = prefs.getString(KEY_CACHED_DOWNLOAD_URL, null) ?: return@synchronized null
+        val sha256 = prefs.getString(KEY_CACHED_SHA256, null) ?: return@synchronized null
         val expiresAt = prefs.getLong(KEY_CACHED_EXPIRES_AT, -1L)
-        if (versionCode <= 0 || expiresAt <= 0L) return null
-        if (!VERSION_NAME_REGEX.matches(versionName) || !SHA256_REGEX.matches(sha256)) return null
-        if (runCatching { UpdateConfiguration.secureUri(downloadUrl) }.isFailure) return null
-        return VerifiedUpdate(
+        if (versionCode <= 0 || expiresAt <= 0L) return@synchronized null
+        if (!VERSION_NAME_REGEX.matches(versionName) || !SHA256_REGEX.matches(sha256)) return@synchronized null
+        if (runCatching { UpdateConfiguration.secureUri(downloadUrl) }.isFailure) return@synchronized null
+        VerifiedUpdate(
             versionCode = versionCode,
             versionName = versionName,
             downloadUrl = downloadUrl,
@@ -58,40 +66,44 @@ class SharedPrefsUpdateCheckStore(context: Context) : UpdateCheckTimestampStore 
      * recua: um CDN atrasado que ainda oferece a versão com um manifesto mais velho não rebaixa a prova que já se tem.
      */
     fun writeCachedUpdate(update: VerifiedUpdate?, manifestIssuedAt: Long) {
-        val editor = prefs.edit()
-        if (update == null) {
-            editor
-                .remove(KEY_CACHED_VERSION_CODE)
-                .remove(KEY_CACHED_VERSION_NAME)
-                .remove(KEY_CACHED_DOWNLOAD_URL)
-                .remove(KEY_CACHED_SHA256)
-                .remove(KEY_CACHED_EXPIRES_AT)
-                .remove(KEY_CACHED_ISSUED_AT)
-                .remove(KEY_CACHED_ISSUED_AT_VERSION)
-        } else {
-            val stamp = maxOf(readCachedOfferIssuedAt(update.versionCode), manifestIssuedAt.coerceAtLeast(ManifestReading.UNKNOWN_ISSUED_AT))
-            editor
-                .putInt(KEY_CACHED_VERSION_CODE, update.versionCode)
-                .putString(KEY_CACHED_VERSION_NAME, update.versionName)
-                .putString(KEY_CACHED_DOWNLOAD_URL, update.downloadUrl)
-                .putString(KEY_CACHED_SHA256, update.sha256)
-                .putLong(KEY_CACHED_EXPIRES_AT, update.expiresAt)
-            if (stamp > ManifestReading.UNKNOWN_ISSUED_AT) {
-                editor.putLong(KEY_CACHED_ISSUED_AT, stamp).putInt(KEY_CACHED_ISSUED_AT_VERSION, update.versionCode)
+        synchronized(STORE_LOCK) {
+            val editor = prefs.edit()
+            if (update == null) {
+                editor
+                    .remove(KEY_CACHED_VERSION_CODE)
+                    .remove(KEY_CACHED_VERSION_NAME)
+                    .remove(KEY_CACHED_DOWNLOAD_URL)
+                    .remove(KEY_CACHED_SHA256)
+                    .remove(KEY_CACHED_EXPIRES_AT)
+                    .remove(KEY_CACHED_ISSUED_AT)
+                    .remove(KEY_CACHED_ISSUED_AT_VERSION)
             } else {
-                editor.remove(KEY_CACHED_ISSUED_AT).remove(KEY_CACHED_ISSUED_AT_VERSION)
+                val stamp = maxOf(readCachedOfferIssuedAt(update.versionCode), manifestIssuedAt.coerceAtLeast(ManifestReading.UNKNOWN_ISSUED_AT))
+                editor
+                    .putInt(KEY_CACHED_VERSION_CODE, update.versionCode)
+                    .putString(KEY_CACHED_VERSION_NAME, update.versionName)
+                    .putString(KEY_CACHED_DOWNLOAD_URL, update.downloadUrl)
+                    .putString(KEY_CACHED_SHA256, update.sha256)
+                    .putLong(KEY_CACHED_EXPIRES_AT, update.expiresAt)
+                if (stamp > ManifestReading.UNKNOWN_ISSUED_AT) {
+                    editor.putLong(KEY_CACHED_ISSUED_AT, stamp).putInt(KEY_CACHED_ISSUED_AT_VERSION, update.versionCode)
+                } else {
+                    editor.remove(KEY_CACHED_ISSUED_AT).remove(KEY_CACHED_ISSUED_AT_VERSION)
+                }
             }
+            editor.apply()
         }
-        editor.apply()
     }
 
     /** `versionCode` da oferta guardada como está gravado (sem validar o resto do cache); -1 = nada guardado. */
-    fun readCachedVersionCode(): Int = prefs.getInt(KEY_CACHED_VERSION_CODE, -1)
+    fun readCachedVersionCode(): Int = synchronized(STORE_LOCK) {
+        prefs.getInt(KEY_CACHED_VERSION_CODE, -1)
+    }
 
     /** `issuedAt` do manifesto que trouxe a oferta guardada de [versionCode]; 0 = desconhecido (cache de versão anterior, ou outra versão). */
-    fun readCachedOfferIssuedAt(versionCode: Int): Long {
-        if (prefs.getInt(KEY_CACHED_ISSUED_AT_VERSION, -1) != versionCode) return ManifestReading.UNKNOWN_ISSUED_AT
-        return prefs.getLong(KEY_CACHED_ISSUED_AT, ManifestReading.UNKNOWN_ISSUED_AT).coerceAtLeast(ManifestReading.UNKNOWN_ISSUED_AT)
+    fun readCachedOfferIssuedAt(versionCode: Int): Long = synchronized(STORE_LOCK) {
+        if (prefs.getInt(KEY_CACHED_ISSUED_AT_VERSION, -1) != versionCode) return@synchronized ManifestReading.UNKNOWN_ISSUED_AT
+        prefs.getLong(KEY_CACHED_ISSUED_AT, ManifestReading.UNKNOWN_ISSUED_AT).coerceAtLeast(ManifestReading.UNKNOWN_ISSUED_AT)
     }
 
     /**
@@ -102,10 +114,10 @@ class SharedPrefsUpdateCheckStore(context: Context) : UpdateCheckTimestampStore 
      * leitura que a trouxe): errar para esse lado só torna a retirada um pouco mais fácil que com o carimbo exato, e segue melhor que
      * "sem carimbo", em que qualquer leitura retira. Aviso de outra versão, ou sem carimbo, não vale: 0 = desconhecido.
      */
-    fun readOfferIssuedAtOrNotice(versionCode: Int): Long {
+    fun readOfferIssuedAtOrNotice(versionCode: Int): Long = synchronized(STORE_LOCK) {
         val cached = readCachedOfferIssuedAt(versionCode)
-        if (cached > ManifestReading.UNKNOWN_ISSUED_AT) return cached
-        return if (readLastNotifiedVersionCode() == versionCode) readLastNotifiedManifestIssuedAt() else ManifestReading.UNKNOWN_ISSUED_AT
+        if (cached > ManifestReading.UNKNOWN_ISSUED_AT) return@synchronized cached
+        if (readLastNotifiedVersionCode() == versionCode) readLastNotifiedManifestIssuedAt() else ManifestReading.UNKNOWN_ISSUED_AT
     }
 
     /**
@@ -113,102 +125,136 @@ class SharedPrefsUpdateCheckStore(context: Context) : UpdateCheckTimestampStore 
      * oferta e o carimbo dela) e ao fim do processo. Sem a chave (quem vem da 0.4.2 ou antes), vale o maior carimbo que ficou
      * gravado: o do cache ou o do aviso. 0 = nenhum conhecido.
      */
-    fun readMaxManifestIssuedAt(): Long = prefs.getLong(
-        KEY_MAX_MANIFEST_ISSUED_AT,
-        maxOf(prefs.getLong(KEY_CACHED_ISSUED_AT, ManifestReading.UNKNOWN_ISSUED_AT), readLastNotifiedManifestIssuedAt()),
-    ).coerceAtLeast(ManifestReading.UNKNOWN_ISSUED_AT)
+    fun readMaxManifestIssuedAt(): Long = synchronized(STORE_LOCK) {
+        prefs.getLong(
+            KEY_MAX_MANIFEST_ISSUED_AT,
+            maxOf(prefs.getLong(KEY_CACHED_ISSUED_AT, ManifestReading.UNKNOWN_ISSUED_AT), readLastNotifiedManifestIssuedAt()),
+        ).coerceAtLeast(ManifestReading.UNKNOWN_ISSUED_AT)
+    }
 
     /**
      * A leitura de carimbo [issuedAt] entra? `false` só quando ela é MAIS VELHA que a marca d'água (igual entra). Quando entra, a marca
      * sobe junto. Carimbo desconhecido (0) entra e não grava nada, como antes da K5. Chamar com `UpdateRuntime.scopeLock`.
      */
-    fun admitManifestIssuedAt(issuedAt: Long): Boolean {
-        if (issuedAt <= ManifestReading.UNKNOWN_ISSUED_AT) return true
-        if (issuedAt < readMaxManifestIssuedAt()) return false
+    fun admitManifestIssuedAt(issuedAt: Long): Boolean = synchronized(STORE_LOCK) {
+        if (issuedAt <= ManifestReading.UNKNOWN_ISSUED_AT) return@synchronized true
+        if (issuedAt < readMaxManifestIssuedAt()) return@synchronized false
         if (prefs.getLong(KEY_MAX_MANIFEST_ISSUED_AT, ManifestReading.UNKNOWN_ISSUED_AT) != issuedAt) {
             prefs.edit().putLong(KEY_MAX_MANIFEST_ISSUED_AT, issuedAt).apply()
         }
-        return true
+        true
     }
 
     /** Instante da última checagem em segundo plano (carimbo próprio, independente da janela de 1 h da abertura). */
-    fun readLastBackgroundCheckMs(): Long = prefs.getLong(KEY_LAST_BACKGROUND_CHECK_MS, 0L)
+    fun readLastBackgroundCheckMs(): Long = synchronized(STORE_LOCK) {
+        prefs.getLong(KEY_LAST_BACKGROUND_CHECK_MS, 0L)
+    }
 
     fun writeLastBackgroundCheckMs(timestampMs: Long) {
-        prefs.edit().putLong(KEY_LAST_BACKGROUND_CHECK_MS, timestampMs).apply()
+        synchronized(STORE_LOCK) {
+            prefs.edit().putLong(KEY_LAST_BACKGROUND_CHECK_MS, timestampMs).apply()
+        }
     }
 
     /** Instante da última checagem em segundo plano que terminou com sucesso (usado pela abertura do app). */
-    fun readLastBackgroundSuccessMs(): Long = prefs.getLong(KEY_LAST_BACKGROUND_SUCCESS_MS, 0L)
+    fun readLastBackgroundSuccessMs(): Long = synchronized(STORE_LOCK) {
+        prefs.getLong(KEY_LAST_BACKGROUND_SUCCESS_MS, 0L)
+    }
 
     fun writeLastBackgroundSuccessMs(timestampMs: Long) {
-        prefs.edit().putLong(KEY_LAST_BACKGROUND_SUCCESS_MS, timestampMs).apply()
+        synchronized(STORE_LOCK) {
+            prefs.edit().putLong(KEY_LAST_BACKGROUND_SUCCESS_MS, timestampMs).apply()
+        }
     }
 
     /** Instante da última falha em segundo plano (janela curta de nova tentativa, sem queimar a janela de 1 h). */
-    fun readLastBackgroundFailureMs(): Long = prefs.getLong(KEY_LAST_BACKGROUND_FAILURE_MS, 0L)
+    fun readLastBackgroundFailureMs(): Long = synchronized(STORE_LOCK) {
+        prefs.getLong(KEY_LAST_BACKGROUND_FAILURE_MS, 0L)
+    }
 
     fun writeLastBackgroundFailureMs(timestampMs: Long) {
-        val editor = prefs.edit()
-        if (timestampMs <= 0L) {
-            editor.remove(KEY_LAST_BACKGROUND_FAILURE_MS)
-        } else {
-            editor.putLong(KEY_LAST_BACKGROUND_FAILURE_MS, timestampMs)
+        synchronized(STORE_LOCK) {
+            val editor = prefs.edit()
+            if (timestampMs <= 0L) {
+                editor.remove(KEY_LAST_BACKGROUND_FAILURE_MS)
+            } else {
+                editor.putLong(KEY_LAST_BACKGROUND_FAILURE_MS, timestampMs)
+            }
+            editor.apply()
         }
-        editor.apply()
     }
 
     /** Hora do próximo alarme de atualização, no relógio do próprio alarme (o que conta desde que o celular ligou). 0 = nenhum. */
-    fun readNextAlarmAt(): Long = prefs.getLong(KEY_NEXT_ALARM_AT, 0L)
+    fun readNextAlarmAt(): Long = synchronized(STORE_LOCK) {
+        prefs.getLong(KEY_NEXT_ALARM_AT, 0L)
+    }
 
-    fun writeNextAlarmAt(elapsedMs: Long) = prefs.edit().putLong(KEY_NEXT_ALARM_AT, elapsedMs).apply()
+    fun writeNextAlarmAt(elapsedMs: Long) {
+        synchronized(STORE_LOCK) {
+            prefs.edit().putLong(KEY_NEXT_ALARM_AT, elapsedMs).apply()
+        }
+    }
 
     /** Último `versionCode` para o qual uma notificação de nova versão foi entregue ao sistema. */
-    fun readLastNotifiedVersionCode(): Int = prefs.getInt(KEY_LAST_NOTIFIED_VERSION_CODE, 0)
+    fun readLastNotifiedVersionCode(): Int = synchronized(STORE_LOCK) {
+        prefs.getInt(KEY_LAST_NOTIFIED_VERSION_CODE, 0)
+    }
 
     /**
      * `issuedAt` do manifesto que gerou o último aviso: o único jeito de saber se uma leitura posterior do canal é mais nova ou mais
      * velha que ele. 0 = desconhecido (aviso gravado por versão anterior a este carimbo): nunca se prova que saiu.
      */
-    fun readLastNotifiedManifestIssuedAt(): Long = prefs.getLong(KEY_LAST_NOTIFIED_MANIFEST_ISSUED_AT, ManifestReading.UNKNOWN_ISSUED_AT)
+    fun readLastNotifiedManifestIssuedAt(): Long = synchronized(STORE_LOCK) {
+        prefs.getLong(KEY_LAST_NOTIFIED_MANIFEST_ISSUED_AT, ManifestReading.UNKNOWN_ISSUED_AT)
+    }
 
     /** Versão avisada e carimbo do manifesto dela vão na MESMA gravação: nunca um sem o outro. */
     fun writeLastNotifiedVersionCode(versionCode: Int, manifestIssuedAt: Long = ManifestReading.UNKNOWN_ISSUED_AT) {
-        prefs.edit()
-            .putInt(KEY_LAST_NOTIFIED_VERSION_CODE, versionCode)
-            .putLong(KEY_LAST_NOTIFIED_MANIFEST_ISSUED_AT, manifestIssuedAt.coerceAtLeast(ManifestReading.UNKNOWN_ISSUED_AT))
-            .putBoolean(KEY_NOTIFICATION_CLEARED, false)
-            .apply()
+        synchronized(STORE_LOCK) {
+            prefs.edit()
+                .putInt(KEY_LAST_NOTIFIED_VERSION_CODE, versionCode)
+                .putLong(KEY_LAST_NOTIFIED_MANIFEST_ISSUED_AT, manifestIssuedAt.coerceAtLeast(ManifestReading.UNKNOWN_ISSUED_AT))
+                .putBoolean(KEY_NOTIFICATION_CLEARED, false)
+                .apply()
+        }
     }
 
-    fun isNotificationCleared(): Boolean = prefs.getBoolean(KEY_NOTIFICATION_CLEARED, false)
+    fun isNotificationCleared(): Boolean = synchronized(STORE_LOCK) {
+        prefs.getBoolean(KEY_NOTIFICATION_CLEARED, false)
+    }
 
     fun markNotificationCleared() {
-        prefs.edit().putBoolean(KEY_NOTIFICATION_CLEARED, true).apply()
+        synchronized(STORE_LOCK) {
+            prefs.edit().putBoolean(KEY_NOTIFICATION_CLEARED, true).apply()
+        }
     }
 
-    fun readLastBackgroundDiagnostic(): String? = prefs.getString(KEY_LAST_BACKGROUND_DIAGNOSTIC, null)
+    fun readLastBackgroundDiagnostic(): String? = synchronized(STORE_LOCK) {
+        prefs.getString(KEY_LAST_BACKGROUND_DIAGNOSTIC, null)
+    }
 
     fun writeLastBackgroundDiagnostic(diagnostic: String?) {
-        val editor = prefs.edit()
-        if (diagnostic == null) {
-            editor.remove(KEY_LAST_BACKGROUND_DIAGNOSTIC)
-        } else {
-            editor.putString(KEY_LAST_BACKGROUND_DIAGNOSTIC, diagnostic.take(MAX_DIAGNOSTIC_LENGTH))
+        synchronized(STORE_LOCK) {
+            val editor = prefs.edit()
+            if (diagnostic == null) {
+                editor.remove(KEY_LAST_BACKGROUND_DIAGNOSTIC)
+            } else {
+                editor.putString(KEY_LAST_BACKGROUND_DIAGNOSTIC, diagnostic.take(MAX_DIAGNOSTIC_LENGTH))
+            }
+            editor.commit()
         }
-        editor.apply()
     }
 
     /**
      * Persiste a sessão ativa do `PackageInstaller` (antes de `session.commit()`) para que eventos
      * entregues após Process Death durante o diálogo do sistema não sejam descartados.
      */
-    internal fun writeActiveInstallSession(sessionId: Int, update: VerifiedUpdate): Boolean {
+    internal fun writeActiveInstallSession(sessionId: Int, update: VerifiedUpdate): Boolean = synchronized(STORE_LOCK) {
         if (sessionId < 0) {
             clearActiveInstallSession()
-            return false
+            return@synchronized false
         }
-        return prefs.edit()
+        prefs.edit()
             .putInt(KEY_ACTIVE_INSTALL_SESSION_ID, sessionId)
             .putInt(KEY_ACTIVE_INSTALL_VERSION_CODE, update.versionCode)
             .putString(KEY_ACTIVE_INSTALL_VERSION_NAME, update.versionName)
@@ -218,17 +264,17 @@ class SharedPrefsUpdateCheckStore(context: Context) : UpdateCheckTimestampStore 
             .commit()
     }
 
-    internal fun readActiveInstallSession(): PersistedInstallSession? {
+    internal fun readActiveInstallSession(): PersistedInstallSession? = synchronized(STORE_LOCK) {
         val sessionId = prefs.getInt(KEY_ACTIVE_INSTALL_SESSION_ID, -1)
         val versionCode = prefs.getInt(KEY_ACTIVE_INSTALL_VERSION_CODE, -1)
-        val versionName = prefs.getString(KEY_ACTIVE_INSTALL_VERSION_NAME, null) ?: return null
-        val downloadUrl = prefs.getString(KEY_ACTIVE_INSTALL_DOWNLOAD_URL, null) ?: return null
-        val sha256 = prefs.getString(KEY_ACTIVE_INSTALL_SHA256, null) ?: return null
+        val versionName = prefs.getString(KEY_ACTIVE_INSTALL_VERSION_NAME, null) ?: return@synchronized null
+        val downloadUrl = prefs.getString(KEY_ACTIVE_INSTALL_DOWNLOAD_URL, null) ?: return@synchronized null
+        val sha256 = prefs.getString(KEY_ACTIVE_INSTALL_SHA256, null) ?: return@synchronized null
         val expiresAt = prefs.getLong(KEY_ACTIVE_INSTALL_EXPIRES_AT, -1L)
-        if (sessionId < 0 || versionCode <= 0 || expiresAt <= 0L) return null
-        if (!VERSION_NAME_REGEX.matches(versionName) || !SHA256_REGEX.matches(sha256)) return null
-        if (runCatching { UpdateConfiguration.secureUri(downloadUrl) }.isFailure) return null
-        return PersistedInstallSession(
+        if (sessionId < 0 || versionCode <= 0 || expiresAt <= 0L) return@synchronized null
+        if (!VERSION_NAME_REGEX.matches(versionName) || !SHA256_REGEX.matches(sha256)) return@synchronized null
+        if (runCatching { UpdateConfiguration.secureUri(downloadUrl) }.isFailure) return@synchronized null
+        PersistedInstallSession(
             sessionId = sessionId,
             update = VerifiedUpdate(
                 versionCode = versionCode,
@@ -243,17 +289,21 @@ class SharedPrefsUpdateCheckStore(context: Context) : UpdateCheckTimestampStore 
     internal fun clearActiveInstallSession() {
         // Sem retorno antecipado parcial e com commit() síncrono para remover inclusive chaves órfãs
         // antes de o processo poder ser morto ou um evento atrasado ser reidratado.
-        prefs.edit()
-            .remove(KEY_ACTIVE_INSTALL_SESSION_ID)
-            .remove(KEY_ACTIVE_INSTALL_VERSION_CODE)
-            .remove(KEY_ACTIVE_INSTALL_VERSION_NAME)
-            .remove(KEY_ACTIVE_INSTALL_DOWNLOAD_URL)
-            .remove(KEY_ACTIVE_INSTALL_SHA256)
-            .remove(KEY_ACTIVE_INSTALL_EXPIRES_AT)
-            .commit()
+        synchronized(STORE_LOCK) {
+            prefs.edit()
+                .remove(KEY_ACTIVE_INSTALL_SESSION_ID)
+                .remove(KEY_ACTIVE_INSTALL_VERSION_CODE)
+                .remove(KEY_ACTIVE_INSTALL_VERSION_NAME)
+                .remove(KEY_ACTIVE_INSTALL_DOWNLOAD_URL)
+                .remove(KEY_ACTIVE_INSTALL_SHA256)
+                .remove(KEY_ACTIVE_INSTALL_EXPIRES_AT)
+                .commit()
+        }
     }
 
     companion object {
+        /** Lock folha único por arquivo [PREFS_NAME]: nunca adquirir `scopeLock` nem `UpdateNotification.LOCK` dentro. */
+        private val STORE_LOCK = Any()
         internal const val PREFS_NAME: String = "barber_flow_update_prefs"
         internal const val KEY_LAST_CHECK_MS: String = "last_auto_check_ms"
         internal const val KEY_LAST_FAILURE_MS: String = "last_auto_failure_ms"

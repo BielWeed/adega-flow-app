@@ -14,6 +14,7 @@ import android.provider.Settings
 import java.io.File
 import java.io.FileInputStream
 import java.io.IOException
+import kotlinx.coroutines.CancellationException
 
 /** Resultado assíncrono entregue pelo Android ao [UpdateInstallReceiver] após o commit da sessão. */
 sealed interface InstallCallbackEvent {
@@ -71,9 +72,12 @@ class UpdateInstallReceiver : BroadcastReceiver() {
                     UpdateInstaller.dispatchInstallEvent(
                         InstallCallbackEvent.Failed(sessionId, UpdateFailureReason.INSTALL_FAILED),
                     )
-                } catch (_: SecurityException) {
-                    // Em Android 10+ com o app em segundo plano, startActivity de BroadcastReceiver pode ser
-                    // bloqueado; guardamos o confirmIntent no UpdateRuntime para abrir no ON_RESUME do painel.
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: RuntimeException) {
+                    // Cobre SecurityException (BAL) e demais RuntimeException de binder/IPC (ex.:
+                    // IllegalStateException / AndroidRuntimeException) em Android 10+ com o app em
+                    // segundo plano; guardamos o confirmIntent no UpdateRuntime para abrir no ON_RESUME.
                     UpdateInstaller.dispatchInstallEvent(
                         InstallCallbackEvent.PendingUserAction(
                             sessionId = sessionId,
@@ -221,6 +225,10 @@ object UpdateInstaller {
             UpdateFailureReason.INSTALL_FAILED
         } catch (_: SecurityException) {
             UpdateFailureReason.INSTALL_BLOCKED
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: RuntimeException) {
+            UpdateFailureReason.INSTALL_FAILED
         }
     }
 

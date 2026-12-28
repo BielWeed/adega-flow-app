@@ -383,7 +383,7 @@ class UpdatePresentationTest {
         )
         val forbidden = listOf(
             "url", "chave", "assinatura", "sha", "manifesto", "apk", "bytes", "http", "navegador", "browser",
-            "barbearia", "barbeiro", "agendamento", "agenda",
+            "download", "barbearia", "barbeiro", "agendamento", "agenda",
         )
         val states = buildList<UpdateCheckState> {
             add(UpdateCheckState.NotConfigured)
@@ -425,5 +425,17 @@ class UpdatePresentationTest {
                 }
             }
         }
+        assertEquals(
+            "Não deu certo: a internet falhou ao baixar a atualização.",
+            formatInstallFailureMessage(UpdateFailureReason.DOWNLOAD_NETWORK),
+        )
+        assertEquals(
+            "Não deu certo: falta espaço livre no celular. Libere espaço e tente de novo.",
+            formatInstallFailureMessage(UpdateFailureReason.STORAGE_FULL),
+        )
+        assertEquals(
+            "Não deu certo: não foi possível abrir a tela de permissão. Abra Configurações › Apps › Adega Flow e ative 'Permitir desta fonte'.",
+            formatInstallFailureMessage(UpdateFailureReason.PERMISSION_SETTINGS_UNAVAILABLE),
+        )
     }
 }

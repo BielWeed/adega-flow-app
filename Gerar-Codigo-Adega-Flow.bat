@@ -24,6 +24,7 @@ rem ---- 1. Achar o Java: JAVA_HOME, depois o do Android Studio, depois o PATH -
 set "JAVA_EXE="
 if not defined JAVA_HOME goto :java_jbr
 set "JAVA_HOME=%JAVA_HOME:"=%"
+if not defined JAVA_HOME goto :java_jbr
 if exist "%JAVA_HOME%\bin\java.exe" set "JAVA_EXE=%JAVA_HOME%\bin\java.exe"
 if defined JAVA_EXE goto :java_ok
 
@@ -51,10 +52,21 @@ exit /b 1
 
 :java_ok
 
-rem ---- 2. Instalar a ferramenta em AdegaFlow-Licencas\bin; se o projeto tiver uma versao diferente, atualizar ----
+rem ---- 2. Instalar a ferramenta em AdegaFlow-Licencas\bin; se o projeto tiver codigo mais novo ou versao diferente, reconstruir e atualizar ----
 set "REPO_TOOL=%ROOT%license-tool\build\install\license-tool"
+set "FROM_BUILD="
 if not exist "%TOOL_LIB%\license-tool.jar" goto :tool_first
-rem Sem build no projeto: usa a que ja esta instalada.
+if not exist "%ROOT%gradlew.bat" goto :tool_check_dist
+if not exist "%REPO_TOOL%\lib\license-tool.jar" goto :tool_rebuild
+set "AF_ROOT=%ROOT%"
+set "AF_REPO_JAR=%REPO_TOOL%\lib\license-tool.jar"
+set "PS_EXE=%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe"
+if not exist "%PS_EXE%" set "PS_EXE=powershell"
+"%PS_EXE%" -NoProfile -NonInteractive -Command "$ErrorActionPreference='Stop'; $jar = (Get-Item -LiteralPath $env:AF_REPO_JAR).LastWriteTimeUtc; $targets = @('license-tool\src\main','license-tool\build.gradle.kts','licensing-core\src\main','licensing-core\build.gradle.kts'); foreach ($rel in $targets) { $p = Join-Path $env:AF_ROOT $rel; if (Test-Path -LiteralPath $p) { $it = Get-Item -LiteralPath $p; if ($it.PSIsContainer) { $newer = Get-ChildItem -LiteralPath $p -Recurse -File | Where-Object { $_.LastWriteTimeUtc -gt $jar } | Select-Object -First 1; if ($newer) { exit 10 } } elseif ($it.LastWriteTimeUtc -gt $jar) { exit 10 } } }; exit 0" >nul 2>&1
+if errorlevel 1 goto :tool_rebuild
+
+:tool_check_dist
+rem Sem build no projeto (modo standalone): usa a que ja esta instalada.
 if not exist "%REPO_TOOL%\lib\license-tool.jar" goto :tool_check_stale
 for %%F in ("%REPO_TOOL%\lib\*.jar") do (
     if not exist "%TOOL_LIB%\%%~nxF" goto :tool_update
@@ -64,7 +76,12 @@ for %%F in ("%REPO_TOOL%\lib\*.jar") do (
 for %%F in ("%TOOL_LIB%\*.jar") do (
     if not exist "%REPO_TOOL%\lib\%%~nxF" goto :tool_update
 )
+if exist "%ROOT%gradlew.bat" goto :tool_ok
 goto :tool_check_stale
+
+:tool_rebuild
+echo Reconstruindo a ferramenta a partir do projeto. Aguarde...
+goto :tool_build
 
 :tool_update
 echo Atualizando a ferramenta para a versao do projeto...
@@ -83,6 +100,8 @@ if exist "%TOOL_LIB%" (
 move /y "%TOOL_HOME%\lib.tmp" "%TOOL_LIB%" >nul 2>&1
 if errorlevel 1 goto :tool_update_restore
 if exist "%TOOL_HOME%\lib.bak" rmdir /s /q "%TOOL_HOME%\lib.bak" >nul 2>&1
+if defined FROM_BUILD goto :tool_ok
+if exist "%ROOT%gradlew.bat" goto :tool_ok
 goto :tool_check_stale
 
 :tool_update_restore
@@ -93,11 +112,11 @@ goto :tool_fail
 
 :tool_check_stale
 if not exist "%ROOT%license-tool\src\main" goto :tool_ok
-where powershell >nul 2>&1
-if errorlevel 1 goto :tool_ok
+set "PS_EXE=%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe"
+if not exist "%PS_EXE%" set "PS_EXE=powershell"
 set "BF_ROOT=%ROOT%"
 set "BF_REF=%TOOL_LIB%\license-tool.jar"
-powershell -NoProfile -Command "$jar=(Get-Item -LiteralPath $env:BF_REF).LastWriteTimeUtc; $dirs=@((Join-Path $env:BF_ROOT 'license-tool\src\main'),(Join-Path $env:BF_ROOT 'licensing-core\src\main')); $newer=$dirs | Where-Object { Test-Path -LiteralPath $_ } | ForEach-Object { Get-ChildItem -LiteralPath $_ -Recurse -File -Filter '*.kt' } | Where-Object { $_.LastWriteTimeUtc -gt $jar } | Select-Object -First 1; if ($newer) { exit 42 }" >nul 2>&1
+"%PS_EXE%" -NoProfile -NonInteractive -Command "$jar=(Get-Item -LiteralPath $env:BF_REF).LastWriteTimeUtc; $targets=@('license-tool\src\main','license-tool\build.gradle.kts','licensing-core\src\main','licensing-core\build.gradle.kts'); foreach ($rel in $targets) { $p=Join-Path $env:BF_ROOT $rel; if (Test-Path -LiteralPath $p) { $it=Get-Item -LiteralPath $p; if ($it.PSIsContainer) { $newer=Get-ChildItem -LiteralPath $p -Recurse -File | Where-Object { $_.LastWriteTimeUtc -gt $jar } | Select-Object -First 1; if ($newer) { exit 42 } } elseif ($it.LastWriteTimeUtc -gt $jar) { exit 42 } } }; exit 0" >nul 2>&1
 if errorlevel 42 if not errorlevel 43 (
     echo AVISO: os arquivos da ferramenta no projeto sao mais novos que o build instalado.
     echo Se houve mudanca, rode: gradlew.bat --no-daemon :license-tool:installDist
@@ -121,11 +140,16 @@ call "%ROOT%gradlew.bat" --no-daemon -q :license-tool:installDist
 set "BUILD_EXIT=%ERRORLEVEL%"
 popd
 if not "%BUILD_EXIT%"=="0" goto :tool_fail
-if not exist "%ROOT%license-tool\build\install\license-tool\lib\license-tool.jar" goto :tool_fail
-xcopy "%ROOT%license-tool\build\install\license-tool" "%TOOL_HOME%" /E /I /Y /Q >nul
+if not exist "%REPO_TOOL%\lib\license-tool.jar" goto :tool_fail
+if not exist "%REPO_TOOL%\lib\licensing-core.jar" goto :tool_fail
+if not exist "%TOOL_HOME%" mkdir "%TOOL_HOME%" >nul 2>&1
+if not exist "%TOOL_HOME%" goto :tool_fail
+if not exist "%REPO_TOOL%\bin" goto :tool_build_lib
+xcopy "%REPO_TOOL%\bin" "%TOOL_HOME%" /E /I /Y /Q >nul
 if errorlevel 1 goto :tool_fail
-if not exist "%TOOL_LIB%\license-tool.jar" goto :tool_fail
-goto :tool_ok
+:tool_build_lib
+set "FROM_BUILD=1"
+goto :tool_update
 
 :tool_fail
 echo.
