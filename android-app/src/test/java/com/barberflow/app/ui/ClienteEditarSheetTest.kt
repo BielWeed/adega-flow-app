@@ -549,4 +549,55 @@ class ClienteEditarSheetTest : ClientesSheetHarness() {
         assertEquals("Bruno Editado", valorDoCampo("Nome"))
         assertEquals("(34) 99111-2222", valorDoCampo("Telefone"))
     }
+
+    @Test
+    fun `duplicate phone warning disappears when the conflicting client is anonymized while sheet is open`() {
+        val maria = cliente("Maria Souza", "(34) 99811-2020")
+        semear(listOf(maria, bruno))
+        var listaAtual by mutableStateOf(listOf(maria, bruno))
+        aberta = true
+        mostrar {
+            if (aberta) {
+                ClienteEditarSheet(
+                    cliente = bruno,
+                    clientes = listaAtual,
+                    nomeNoWhatsApp = null,
+                    conversasDoCliente = emptyList(),
+                    remocao = PodeRemover.Pode,
+                    zone = zone,
+                    nomesDosBairros = emptyMap(),
+                    db = db,
+                    acoes = acoes,
+                    host = hostAgora(),
+                    onFechar = { aberta = false },
+                    onUsarCliente = { usouCliente += it },
+                )
+            }
+        }
+
+        digitar("Telefone", "(34) 99811-2020")
+        clicar("Salvar cliente")
+        mostra("Já existe um cliente com esse telefone: Maria Souza.", "Usar esse cliente", "Salvar mesmo assim")
+
+        // Outro fluxo apaga os dados de Maria (LGPD) enquanto a folha de edição continua aberta.
+        val mariaAnonimizada = maria.copy(name = "Cliente removido", phone = "", anonymizedAt = agora - 1)
+        runBlocking { db.dao().saveClient(mariaAnonimizada) }
+        listaAtual = listOf(mariaAnonimizada, bruno)
+        Snapshot.sendApplyNotifications()
+        settle()
+
+        naoMostra(
+            "Já existe um cliente com esse telefone: Cliente removido.",
+            "Já existe um cliente com esse telefone: Maria Souza.",
+            "Usar esse cliente",
+            "Salvar mesmo assim",
+        )
+        mostra("Salvar cliente")
+        clicar("Salvar cliente")
+        esperar("salvou o telefone de Bruno sem exigir Usar esse cliente") {
+            clienteNoBanco(bruno.id)?.phone == "(34) 99811-2020"
+        }
+        esperar("a folha fechou") { !aberta }
+        assertTrue("não deve buscar Cliente removido", usouCliente.isEmpty())
+    }
 }

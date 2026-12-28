@@ -46,6 +46,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.barberflow.app.clientes.formatPhone
 import com.barberflow.app.data.ClientEntity
+import com.barberflow.app.ui.ladosLivres
 
 // =====================================================================================================================
 // O CONTEÚDO DE "CORRIGIR CONVERSA" (06b) E DA ESCOLHA DE CLIENTE
@@ -164,6 +165,7 @@ internal fun EscolherClienteConteudo(
     Column(
         Modifier
             .fillMaxWidth()
+            .ladosLivres()
             .navigationBarsPadding()
             .padding(start = 24.dp, end = 24.dp, bottom = if (telaBaixa) 12.dp else 24.dp),
     ) {

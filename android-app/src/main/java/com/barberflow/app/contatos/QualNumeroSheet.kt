@@ -40,6 +40,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.barberflow.app.ui.ladosLivres
 import com.barberflow.app.ui.theme.BarberColors
 import com.barberflow.app.ui.topoLivreDaFolha
 
@@ -75,6 +76,7 @@ internal fun QualNumeroSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
+                .ladosLivres()
                 .navigationBarsPadding()
                 .padding(start = 24.dp, end = 24.dp, top = 4.dp, bottom = 16.dp),
         ) {

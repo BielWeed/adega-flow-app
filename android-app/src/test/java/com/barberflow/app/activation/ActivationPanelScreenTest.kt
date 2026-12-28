@@ -19,6 +19,7 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.node.RootForTest
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -569,6 +570,42 @@ class ActivationPanelScreenTest {
             click(activity, "Ativar")
             awaitText(activity, "Este aparelho já tem plano pago; o código de teste não é necessário.")
             assertTrue(activation.view().paidActive)
+        }
+    }
+
+    @Test(timeout = 30_000)
+    fun `buttons meet 48dp touch target and loading progress indicator announces live region`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        Settings.Secure.putString(context.contentResolver, Settings.Secure.ANDROID_ID, "0123456789abcdef")
+
+        val started = Robolectric.buildActivity(ActivationPanelTestActivity::class.java).setup()
+        controller = started
+        val activity = started.get()
+        flushPendingLayout()
+        // Logo após criar, enquanto state == null, o LinearProgressIndicator deve anunciar a leitura com liveRegion Polite.
+        val loadingBar = roots(activity).flatMap { it.walk().toList() }.firstOrNull { node ->
+            node.config.getOrNull(SemanticsProperties.ContentDescription)
+                .orEmpty()
+                .any { it == "Lendo a ativação deste aparelho…" }
+        }
+        assertNotNull("LinearProgressIndicator inicial precisa expor contentDescription", loadingBar)
+        assertEquals(
+            LiveRegionMode.Polite,
+            loadingBar!!.config.getOrNull(SemanticsProperties.LiveRegion),
+        )
+
+        settle()
+        awaitLoaded(activity)
+        val density = activity.resources.displayMetrics.density
+        for (label in listOf("Copiar", "Enviar pelo WhatsApp", "Colar", "Ativar")) {
+            val button = roots(activity).asReversed().flatMap { it.walk().toList() }.firstOrNull { node ->
+                node.config.contains(SemanticsActions.OnClick) &&
+                    node.walk().any { child ->
+                        child.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == label }
+                    }
+            } ?: error("botão '$label' não encontrado")
+            val heightDp = button.boundsInRoot.height / density
+            assertTrue("botão '$label' deve ter ao menos 48dp de altura (atual=${heightDp}dp)", heightDp >= 47.5f)
         }
     }
 }

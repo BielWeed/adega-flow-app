@@ -91,6 +91,7 @@ import com.barberflow.app.ui.FeedbackNotice
 import com.barberflow.app.ui.FolhaSemVoltarProprio
 import com.barberflow.app.ui.VoltarDaFolha
 import com.barberflow.app.ui.finishDespiteRotation
+import com.barberflow.app.ui.ladosLivres
 import com.barberflow.app.ui.rememberFechamentoDaFolha
 import com.barberflow.app.ui.runInsideOverlayOrHost
 import com.barberflow.app.ui.topoLivreDaFolha
@@ -163,7 +164,7 @@ internal fun ClienteEditarSheet(
     // O id do cliente novo nasce junto com a folha: tocar duas vezes em Adicionar grava o MESMO cliente, não dois.
     val idNovo = rememberSaveable { UUID.randomUUID().toString() }
     val editando = cliente != null
-    val duplicado = duplicadoId?.let { id -> clientes.firstOrNull { it.id == id } }
+    val duplicado = duplicadoId?.let { id -> clientes.firstOrNull { it.id == id && it.anonymizedAt == null } }
     // A recusa de agora (dentro da transação) vale mais que a que a folha calculou ao abrir.
     var recusaAgora by rememberSaveable { mutableStateOf<String?>(null) }
     val recusa = recusaAgora ?: textoRemocaoRecusada(remocao)
@@ -342,6 +343,7 @@ internal fun ClienteEditarSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
+                .ladosLivres()
                 .navigationBarsPadding()
                 .imePadding()
                 .padding(horizontal = 24.dp, vertical = 8.dp),
