@@ -1,6 +1,7 @@
 package com.barberflow.app.clientesconversas
 
 import androidx.room.withTransaction
+import com.barberflow.app.adega.domain.AttentionReason
 import com.barberflow.app.contatos.apagarMarcasDoMarcador
 import com.barberflow.app.contatos.contactDisplayName
 import com.barberflow.app.contatos.contactNameKey
@@ -21,6 +22,7 @@ import com.barberflow.app.data.ConversationSessionEntity
 import com.barberflow.app.data.MessagingBindingEntity
 import com.barberflow.app.data.OutboxEntity
 import com.barberflow.app.messaging.ConversationBindings
+import com.barberflow.app.messaging.FUTURE_GENERATION_TOLERANCE_MS
 import com.barberflow.app.messaging.nextGeneration
 import com.barberflow.app.ui.finishDespiteRotation
 
@@ -174,24 +176,40 @@ class ClientesAcoes(
     private suspend fun restaurar(foto: FotoBloqueio, now: Long) {
         val antes = foto.binding
         val atual = requireNotNull(dao.messagingBinding(antes.conversationId))
+        val sessao = foto.session
+        val sessaoAtual = dao.conversation(atual.conversationId)
+        // Nunca grava a sessão nem o menu de cliente apagado (anonimizado): carregam o pedido e o endereço que a LGPD mandou sumir.
+        val sessaoVale = sessao != null && dao.client(sessao.clientId).let { it != null && it.anonymizedAt == null }
+        val sessaoRestauravel = if (sessaoAtual == null && sessao != null && sessaoVale) sessao else null
+        val futureWindowOk = now <= Long.MAX_VALUE - FUTURE_GENERATION_TOLERANCE_MS
+        val futurePausedAt = antes.paused &&
+            antes.pausedAt > 0L &&
+            futureWindowOk &&
+            antes.pausedAt > now + FUTURE_GENERATION_TOLERANCE_MS
+        val restoredPausedAt = if (futurePausedAt) now.coerceAtLeast(1L) else antes.pausedAt
+        val attentionAt = atual.attentionAt
+        val futureLoopAt = atual.attentionReason == AttentionReason.LOOP.name &&
+            attentionAt != null &&
+            attentionAt > 0L &&
+            futureWindowOk &&
+            attentionAt > now + FUTURE_GENERATION_TOLERANCE_MS
+        val restoredAttentionAt = if (futureLoopAt) now.coerceAtLeast(1L) else attentionAt
         dao.saveMessagingBinding(
             atual.copy(
                 blocked = false,
                 paused = antes.paused,
                 invalidStreak = antes.invalidStreak,
-                pausedAt = antes.pausedAt,
+                pausedAt = restoredPausedAt,
                 automationSince = nextGeneration(atual.automationSince, now),
                 lastProcessedAt = atual.lastProcessedAt.coerceAtMost(now),
+                attentionAt = restoredAttentionAt,
             ),
         )
         foto.soltaEm?.let { gravarMarcaComHora(dao, soltaEventKey(antes.conversationId), it) }
-        val sessao = foto.session
-        // Nunca grava a sessão nem o menu de cliente apagado (anonimizado): carregam o pedido e o endereço que a LGPD mandou sumir.
-        val sessaoVale = sessao != null && dao.client(sessao.clientId).let { it != null && it.anonymizedAt == null }
-        if (sessao != null && sessaoVale && dao.conversation(atual.conversationId) == null) dao.saveConversation(sessao)
+        if (sessaoRestauravel != null) dao.saveConversation(sessaoRestauravel)
         // O menu volta com a mesma regra da sessão (só se não existir) e só junto de uma sessão: menu sem sessão não tem a que servir.
         val menu = foto.menu
-        if (menu != null && db.menus().get(atual.conversationId) == null && dao.conversation(atual.conversationId) != null) db.menus().save(menu)
+        if (menu != null && db.menus().get(atual.conversationId) == null && (sessaoAtual != null || sessaoRestauravel != null)) db.menus().save(menu)
     }
 
     /**

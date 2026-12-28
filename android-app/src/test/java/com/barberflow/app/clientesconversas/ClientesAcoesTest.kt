@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.room.Room
 import androidx.room.withTransaction
 import androidx.test.core.app.ApplicationProvider
+import com.barberflow.app.adega.domain.AttentionReason
 import com.barberflow.app.contatos.isContactPreBlock
 import com.barberflow.app.contatos.juntoEventKey
 import com.barberflow.app.contatos.marcadoEventKey
@@ -20,7 +21,9 @@ import com.barberflow.app.data.OutboxEntity
 import com.barberflow.app.testOrderEntity
 import com.barberflow.app.messaging.ConversationBindings
 import com.barberflow.app.messaging.ConversationDisplayState
+import com.barberflow.app.messaging.FUTURE_GENERATION_TOLERANCE_MS
 import com.barberflow.app.messaging.MessagingSettings
+import com.barberflow.app.messaging.OperationalMessageProcessor
 import com.barberflow.app.messaging.conversationDisplayState
 import com.barberflow.app.messaging.pauseExpired
 import com.barberflow.app.messaging.recordUnsentConfirmationWarning
@@ -1101,5 +1104,62 @@ class ClientesAcoesTest {
             "A resposta do pedido de Paulo Cesar já foi gravada, mas não foi enviada. Confira a conversa no WhatsApp.",
             settings.dismissedConfirmationWarnings.single().message,
         )
+    }
+
+    @Test(timeout = 30_000)
+    fun `desfazerBloqueios pulls back future pausedAt and loop attentionAt while keeping permanent pauses tolerance border and human attention`() = runBlocking {
+        val tol = FUTURE_GENERATION_TOLERANCE_MS
+        val futureBeyond = now + tol + 1L
+        val borderExact = now + tol
+        val idPuxa = "wa:" + "a".repeat(64)
+        val idBorda = "wa:" + "b".repeat(64)
+        val idPerm = "wa:" + "c".repeat(64)
+        val idLoop = "wa:" + "d".repeat(64)
+        val idHuman = "wa:" + "e".repeat(64)
+        val idNowZero = "wa:" + "f".repeat(64)
+
+        dao.saveMessagingBinding(conversa(idPuxa, "Puxa", null, paused = true, pausedAt = futureBeyond))
+        dao.saveMessagingBinding(conversa(idBorda, "Borda", null, paused = true, pausedAt = borderExact))
+        dao.saveMessagingBinding(conversa(idPerm, "Perm", null, paused = true, pausedAt = 0L))
+        dao.saveMessagingBinding(
+            conversa(
+                idLoop,
+                "Loop",
+                null,
+                paused = false,
+                invalidStreak = OperationalMessageProcessor.LOOP_BREAKER_LIMIT,
+                attentionReason = AttentionReason.LOOP.name,
+            ).copy(attentionAt = futureBeyond),
+        )
+        dao.saveMessagingBinding(
+            conversa(
+                idHuman,
+                "Human",
+                null,
+                paused = false,
+                attentionReason = AttentionReason.HUMAN.name,
+            ).copy(attentionAt = futureBeyond),
+        )
+        dao.saveMessagingBinding(conversa(idNowZero, "Zero", null, paused = true, pausedAt = tol + 60_000L))
+
+        val fotos = acoes.bloquearComFotos(listOf(idPuxa, idBorda, idPerm, idLoop, idHuman))
+        assertEquals(5, fotos.size)
+        assertTrue(acoes.desfazerBloqueios(fotos, now))
+
+        assertEquals(now, dao.messagingBinding(idPuxa)?.pausedAt)
+        assertEquals(borderExact, dao.messagingBinding(idBorda)?.pausedAt)
+        assertEquals(0L, dao.messagingBinding(idPerm)?.pausedAt)
+        assertEquals(now, dao.messagingBinding(idLoop)?.attentionAt)
+        assertEquals(futureBeyond, dao.messagingBinding(idHuman)?.attentionAt)
+
+        // Com now = 0, pausedAt futuro cai para 1L (nunca 0L, que viraria pausa permanente).
+        val fotoZero = acoes.bloquearComFotos(listOf(idNowZero))
+        assertTrue(acoes.desfazerBloqueios(fotoZero, 0L))
+        assertEquals(1L, dao.messagingBinding(idNowZero)?.pausedAt)
+
+        // Com now = Long.MAX_VALUE não há overflow nem pull-back indevido.
+        val fotoMax = acoes.bloquearComFotos(listOf(idBorda))
+        assertTrue(acoes.desfazerBloqueios(fotoMax, Long.MAX_VALUE))
+        assertEquals(borderExact, dao.messagingBinding(idBorda)?.pausedAt)
     }
 }

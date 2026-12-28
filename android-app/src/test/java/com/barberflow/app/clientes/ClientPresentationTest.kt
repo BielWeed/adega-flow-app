@@ -639,4 +639,55 @@ class ClientPresentationTest {
         assertEquals("0113245678912", normalizedPhoneDigits("011 3245-6789,12"))
         assertTrue(isValidClientPhone("011 3245-6789,12"))
     }
+
+    @Test(timeout = 30_000)
+    fun `normalizeSearchText strips controls C0 DEL C1 and invisible marks while collapsing NEL and Unicode spaces and preserving ZWJ`() {
+        assertEquals("joao silva", normalizeSearchText("\u0085João\u0085\u00A0\u2007\u202FSilva\u0085"))
+        assertEquals("maria souza", normalizeSearchText("\u0007\u001B\u200EMaría\u007F\u009B Souza\uFEFF"))
+        assertEquals("ana \uD83D\uDC69\u200D\uD83D\uDCBB", normalizeSearchText("Ana\u0085\uD83D\uDC69\u200D\uD83D\uDCBB"))
+        assertEquals("", normalizeSearchText("\u0000\u0007\u007F\u009B\u200B\u200E\u0085"))
+        assertEquals("a b", SEARCH_WHITESPACE.replace("a\u0085\u00A0\u2007\u202Fb", " "))
+    }
+
+    @Test(timeout = 30_000)
+    fun `sanitizeClientDisplayNameOrNull blocks technical masked names fillers tags and control-only values while keeping ZWJ emoji`() {
+        assertEquals("Maria Silva", sanitizeClientDisplayNameOrNull("\u200E\u0007Maria\u0085Silva\u009B"))
+        assertEquals("João Pedro", sanitizeClientDisplayNameOrNull("João\u2028Pedro\u2029"))
+        assertEquals("Ana \uD83D\uDC69\u200D\uD83D\uDCBB", sanitizeClientDisplayNameOrNull("Ana \uD83D\uDC69\u200D\uD83D\uDCBB"))
+
+        listOf(
+            "",
+            "   ",
+            "\u0085",
+            "\u2028 \u2029",
+            "\u0000\u0007\u007F\u009B",
+            "\u200D",
+            "\u115F\u1160\u17B4\u17B5\u180E\u2800\u3164\uFFA0\uFE0F\u2061\u2064\u034F\u20E3",
+            "\uDB40\uDC01\uDB40\uDC20",
+            "wa:123",
+            "\u200E\u00A0WA:abc",
+            "w\u200Da:123",
+            "w\uDB40\uDC01a:123",
+        ).forEach { raw ->
+            assertNull("deveria retornar null para '$raw'", sanitizeClientDisplayNameOrNull(raw))
+        }
+    }
+
+    @Test(timeout = 30_000)
+    fun `phone helpers strip controls C0 DEL C1 bidi marks and trim Unicode spaces`() {
+        assertTrue(isValidClientPhone("\u00A0\u202F"))
+        assertTrue(isValidClientPhone("\u200E\u0007+55\u00A034\u202F99999-1234\u009B\u202C"))
+        assertFalse(isValidClientPhone("\u0007+55\u00A099999-1234\u009B"))
+        assertEquals(
+            "Com +55, coloque o DDD: por exemplo +55 34 99999-9999.",
+            clientPhoneErrorText("\u200E\u0007+55\u00A099999-1234\u009B"),
+        )
+        assertEquals("(34) 99999-1234", formatPhone("\u00A0\u0007+55 34 99999-1234\u007F\u202F"))
+        assertTrue(phonesMatchForComparison("\u200E\u0007+55 34 99999-1234\u009B", "\u00A0(34) 99999-1234\u202F"))
+        assertEquals("JS", nameInitials("\u00A0João\u0085Silva\u202F"))
+
+        val clients = listOf(ClientEntity("c1", "João Silva", "(34) 99999-1234"))
+        assertEquals(listOf("c1"), filterClients(clients, "\u0085joao\u0007\u00A0silva\u202F").map { it.id })
+        assertEquals(listOf("c1"), filterClients(clients, "\u0007\u0085\u00A0").map { it.id })
+    }
 }

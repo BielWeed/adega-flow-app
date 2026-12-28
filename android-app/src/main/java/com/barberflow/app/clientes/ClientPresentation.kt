@@ -12,12 +12,147 @@ import java.util.Locale
 
 private val CLIENT_LOCALE_PT_BR: Locale = Locale.forLanguageTag("pt-BR")
 private val COMBINING_DIACRITICS = Regex("\\p{InCombiningDiacriticalMarks}+")
-private val WHITESPACE = Regex("\\s+")
+internal val SEARCH_WHITESPACE = Regex("[\\s\\u00A0\\u2007\\u202F\\u0085]+")
+private val DISPLAY_CONTROL_WHITESPACE = Regex("[\\t\\n\\u000B\\u000C\\r\\u0085\\u2028\\u2029]+")
 
-/** Remove acentos, espaços extras e diferenças de maiúsculas para busca em pt-BR. */
+/** Remove acentos, controles/marcas invisíveis, espaços extras e diferenças de maiúsculas para busca em pt-BR. */
 internal fun normalizeSearchText(value: String): String {
-    val decomposed = Normalizer.normalize(value.trim(), Normalizer.Form.NFD)
-    return COMBINING_DIACRITICS.replace(decomposed, "").lowercase(CLIENT_LOCALE_PT_BR)
+    val cleaned = stripControlAndInvisibleMarks(value, preserveZwj = true)
+    val collapsed = SEARCH_WHITESPACE.replace(cleaned, " ").trim()
+    val decomposed = Normalizer.normalize(collapsed, Normalizer.Form.NFD)
+    val stripped = COMBINING_DIACRITICS.replace(decomposed, "")
+    return SEARCH_WHITESPACE.replace(stripped, " ").trim().lowercase(CLIENT_LOCALE_PT_BR)
+}
+
+private fun isInvisibleFormatMark(ch: Char, preserveZwj: Boolean): Boolean =
+    ch == '\u00AD' ||
+        ch == '\u061C' ||
+        ch == '\u200B' ||
+        ch == '\u200C' ||
+        (!preserveZwj && ch == '\u200D') ||
+        ch == '\u200E' ||
+        ch == '\u200F' ||
+        ch in '\u202A'..'\u202E' ||
+        ch == '\u2060' ||
+        ch == '\u2063' ||
+        ch in '\u2066'..'\u2069' ||
+        ch == '\uFEFF'
+
+/** Controles C0/DEL/C1 proibidos em nomes/buscas (preserva `\t`, `\n`, `\u000B`, `\u000C`, `\r` e `\u0085` para colapso em espaço). */
+private fun isDisallowedControlChar(ch: Char): Boolean =
+    ch in '\u0000'..'\u0008' ||
+        ch in '\u000E'..'\u001F' ||
+        ch in '\u007F'..'\u0084' ||
+        ch in '\u0086'..'\u009F'
+
+/**
+ * Remove marcas invisíveis e controles bidi (`\u00AD`, `\u061C`, `\u200B-\u200F`, `\u202A-\u202E`,
+ * `\u2060`, `\u2063`, `\u2066-\u2069`, `\uFEFF`). Por padrão remove também ZWJ (`\u200D`, adequado
+ * para telefones); passe [preserveZwj] = true para preservar emojis compostos em nomes.
+ */
+internal fun stripInvisibleFormatMarks(raw: String, preserveZwj: Boolean = false): String {
+    var firstBad = -1
+    for (i in 0 until raw.length) {
+        if (isInvisibleFormatMark(raw[i], preserveZwj)) {
+            firstBad = i
+            break
+        }
+    }
+    if (firstBad < 0) return raw
+    return buildString(raw.length - 1) {
+        append(raw, 0, firstBad)
+        for (i in firstBad + 1 until raw.length) {
+            val ch = raw[i]
+            if (!isInvisibleFormatMark(ch, preserveZwj)) append(ch)
+        }
+    }
+}
+
+/** Remove marcas invisíveis/bidi e controles C0/DEL/C1 (preservando `\t`, `\n`, `\u000B`, `\u000C`, `\r` e `\u0085`). */
+internal fun stripControlAndInvisibleMarks(raw: String, preserveZwj: Boolean = false): String {
+    var firstBad = -1
+    for (i in 0 until raw.length) {
+        val ch = raw[i]
+        if (isInvisibleFormatMark(ch, preserveZwj) || isDisallowedControlChar(ch)) {
+            firstBad = i
+            break
+        }
+    }
+    if (firstBad < 0) return raw
+    return buildString(raw.length - 1) {
+        append(raw, 0, firstBad)
+        for (i in firstBad + 1 until raw.length) {
+            val ch = raw[i]
+            if (!isInvisibleFormatMark(ch, preserveZwj) && !isDisallowedControlChar(ch)) append(ch)
+        }
+    }
+}
+
+private fun isPhoneControlChar(ch: Char): Boolean = ch.isISOControl()
+
+private fun isPhoneWhitespace(ch: Char): Boolean =
+    ch.isWhitespace() || Character.isSpaceChar(ch)
+
+/** Remove marcas invisíveis/bidi (incluindo ZWJ) e controles C0/DEL/C1 de textos de telefone. */
+private fun stripPhoneInvisibleAndControls(raw: String): String {
+    var firstBad = -1
+    for (i in 0 until raw.length) {
+        val ch = raw[i]
+        if (isInvisibleFormatMark(ch, preserveZwj = false) || isPhoneControlChar(ch)) {
+            firstBad = i
+            break
+        }
+    }
+    if (firstBad < 0) return raw
+    return buildString(raw.length - 1) {
+        append(raw, 0, firstBad)
+        for (i in firstBad + 1 until raw.length) {
+            val ch = raw[i]
+            if (!isInvisibleFormatMark(ch, preserveZwj = false) && !isPhoneControlChar(ch)) append(ch)
+        }
+    }
+}
+
+private fun isTrimmedDisplaySpace(c: Char): Boolean =
+    c.isWhitespace() || Character.isSpaceChar(c) || c <= '\u0020' || c == '\u0085'
+
+private fun isIgnoredDisplayNameProbeCodePoint(cp: Int): Boolean =
+    cp == 0x200D ||
+        cp in 0xFE00..0xFE0F || // inclui \uFE0E e \uFE0F
+        cp == 0x20E3 ||
+        cp == 0x034F ||
+        cp in 0x115F..0x1160 ||
+        cp in 0x17B4..0x17B5 ||
+        cp == 0x180E ||
+        cp == 0x2800 ||
+        cp == 0x3164 ||
+        cp == 0xFFA0 ||
+        cp in 0x2061..0x2064 ||
+        Character.getType(cp) == Character.FORMAT.toInt() // inclui tags Unicode suplementares U+E0000..U+E007F e demais Cf
+
+private fun stripProbeInvisibleCodePoints(value: String): String = buildString(value.length) {
+    var i = 0
+    while (i < value.length) {
+        val cp = Character.codePointAt(value, i)
+        val count = Character.charCount(cp)
+        if (!isIgnoredDisplayNameProbeCodePoint(cp)) {
+            append(value, i, i + count)
+        }
+        i += count
+    }
+}
+
+/**
+ * Sanitiza um nome de exibição de cliente ou contato removendo marcas invisíveis/bidi e controles C0/DEL/C1
+ * (preservando ZWJ para emojis compostos) e convertendo quebras/separadores de controle (`\t`, `\n`, `\u000B`,
+ * `\u000C`, `\r`, `\u0085`, `\u2028`, `\u2029`) em espaço. Devolve `null` quando, ignorando marcas/fillers/tags
+ * invisíveis (`Cf`), o texto fica vazio ou começa com o código técnico `wa:`.
+ */
+internal fun sanitizeClientDisplayNameOrNull(raw: String): String? {
+    val sanitized = DISPLAY_CONTROL_WHITESPACE.replace(stripControlAndInvisibleMarks(raw, preserveZwj = true), " ")
+        .trim(::isTrimmedDisplaySpace)
+    val probe = stripProbeInvisibleCodePoints(sanitized).trim(::isTrimmedDisplaySpace)
+    return sanitized.takeUnless { probe.isEmpty() || probe.startsWith("wa:", ignoreCase = true) }
 }
 
 /** Mantém apenas dígitos ASCII (0-9). */
@@ -36,8 +171,10 @@ internal const val MAX_PHONE_DIGITS = 15
  * brasileiro (12–13 dígitos contando o `55`, ou 13–14 dígitos com `0` antes do DDD).
  */
 internal fun isValidClientPhone(raw: String): Boolean {
-    val trimmed = raw.trim()
-    if (trimmed.isEmpty()) return true
+    val rawTrimmed = raw.trim(::isPhoneWhitespace)
+    if (rawTrimmed.isEmpty()) return true
+    val trimmed = stripPhoneInvisibleAndControls(rawTrimmed).trim(::isPhoneWhitespace)
+    if (trimmed.isEmpty()) return false
     if (trimmed.any { it.isLetter() }) return false
     val digits = digitsOnly(trimmed)
     if (startsWithExplicitBrazilDdi(trimmed, digits)) {
@@ -48,7 +185,7 @@ internal fun isValidClientPhone(raw: String): Boolean {
 
 /** Texto de erro do campo Telefone: com +55 sem DDD, diz o que falta em vez de falar em quantidade de dígitos. */
 internal fun clientPhoneErrorText(raw: String): String {
-    val trimmed = raw.trim()
+    val trimmed = stripPhoneInvisibleAndControls(raw.trim(::isPhoneWhitespace)).trim(::isPhoneWhitespace)
     val digits = digitsOnly(trimmed)
     return if (trimmed.none { it.isLetter() } && startsWithExplicitBrazilDdi(trimmed, digits) && !hasValidExplicitBrazilDdiDigits(digits)) {
         "Com +55, coloque o DDD: por exemplo +55 34 99999-9999."
@@ -73,13 +210,15 @@ private fun isBrazilianDdd(digits: String, startIndex: Int = 0): Boolean =
 
 private fun isBrazilianMobileStart(ch: Char): Boolean = ch in '6'..'9'
 
-private fun isForeignPhone(trimmed: String, digits: String): Boolean =
-    trimmed.startsWith("+") && !digits.startsWith("55")
+private fun isForeignPhone(trimmed: String, digits: String): Boolean {
+    val clean = stripPhoneInvisibleAndControls(trimmed).trim(::isPhoneWhitespace)
+    return clean.startsWith("+") && !digits.startsWith("55")
+}
 
 private fun startsWithExplicitBrazilDdi(trimmed: String, digits: String): Boolean =
     trimmed.startsWith("+") &&
         digits.startsWith("55") &&
-        trimmed.drop(1).trimStart().startsWith("55")
+        trimmed.drop(1).trimStart { isPhoneWhitespace(it) || it == '(' }.startsWith("55")
 
 /**
  * Com `+55` explícito o DDD é obrigatório (12–13 dígitos contando o `55`, ou 13–14 dígitos com
@@ -171,10 +310,11 @@ private fun brazilianKeysMatchWithOptionalDdd(first: String, second: String): Bo
     }
 }
 
-/** Remove pausa/ramal a partir da primeira vírgula ou ponto e vírgula, só para comparação/busca. */
+/** Remove marcas invisíveis/bidi, controles C0/DEL/C1 e pausa/ramal a partir da primeira vírgula ou ponto e vírgula, só para comparação/busca. */
 private fun trimForComparison(raw: String): String {
-    val cut = raw.indexOfFirst { it == ',' || it == ';' }
-    return (if (cut >= 0) raw.substring(0, cut) else raw).trim()
+    val clean = stripPhoneInvisibleAndControls(raw)
+    val cut = clean.indexOfFirst { it == ',' || it == ';' }
+    return (if (cut >= 0) clean.substring(0, cut) else clean).trim(::isPhoneWhitespace)
 }
 
 /**
@@ -347,7 +487,7 @@ internal fun sortClientsForDisplay(clients: List<ClientEntity>): List<ClientEnti
 
 /** Filtra clientes por nome ou telefone sem diferenciar acento, maiúscula, máscara, DDI 55, zero de tronco ou 9º dígito. */
 internal fun filterClients(clients: List<ClientEntity>, query: String): List<ClientEntity> {
-    val trimmed = query.trim()
+    val trimmed = SEARCH_WHITESPACE.replace(stripControlAndInvisibleMarks(query, preserveZwj = true), " ").trim()
     if (trimmed.isEmpty()) return clients
     val normalizedQuery = normalizeSearchText(trimmed)
     val queryDigits = digitsOnly(trimmed)
@@ -361,7 +501,7 @@ internal fun filterClients(clients: List<ClientEntity>, query: String): List<Cli
 
 /** Formata telefones brasileiros mantendo números estrangeiros ou parciais sem destruir o texto salvo. */
 internal fun formatPhone(raw: String): String {
-    val trimmed = raw.trim()
+    val trimmed = stripPhoneInvisibleAndControls(raw).trim(::isPhoneWhitespace)
     if (trimmed.isEmpty()) return ""
     if (trimmed.any { it.isLetter() }) return trimmed
     val digits = digitsOnly(trimmed)
@@ -401,8 +541,8 @@ internal fun nameInitials(name: String, maxChars: Int = 2): String {
         return null
     }
 
-    val initials = name.trim()
-        .split(WHITESPACE)
+    val initials = name.trim(::isPhoneWhitespace)
+        .split(SEARCH_WHITESPACE)
         .mapNotNull { firstLetterOrDigit(it) }
     if (initials.isEmpty()) return "?"
     if (maxChars <= 1 || initials.size == 1) {

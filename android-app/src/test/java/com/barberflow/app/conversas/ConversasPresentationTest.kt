@@ -407,4 +407,39 @@ class ConversasPresentationTest {
             summarizeConversationStates(bindings, sessions, now = t0 + PAUSE_AUTO_RESUME_MS),
         )
     }
+
+    @Test(timeout = 30_000)
+    fun `safe names reject unicode separators invisible fillers tags bidi and masked wa codes while keeping emojis`() {
+        for (sep in listOf("\u2028", "\u2029", "\u0085")) {
+            val onlySepBinding = MessagingBindingEntity("wa:s", "$sep  $sep", "c1", paused = false, lastSeenAt = 100)
+            // ClientEntity exige name.isNotBlank() na JVM (onde U+2028/U+2029 são whitespace).
+            val onlySepClient = ClientEntity("c1", "\u0000$sep", "", nameConfirmed = true)
+            assertEquals("Contato", safeConversationName(onlySepBinding, onlySepClient))
+            assertEquals("Contato", safeContactName(onlySepBinding, onlySepClient))
+            assertEquals("atual", safeClientName(onlySepClient))
+
+            val withSep = MessagingBindingEntity("wa:w", "Ana${sep}Maria", null, paused = false, lastSeenAt = 100)
+            assertEquals("Ana Maria", safeConversationName(withSep, null))
+            assertEquals("Ana Maria", safeContactName(withSep, null))
+        }
+
+        val fillers = "\u115F\u1160\u17B4\u17B5\u180E\u2800\u3164\uFFA0\uFE0F\u2061\u2064\u034F\u20E3"
+        val tag = "\uDB40\uDC01"
+        val invisibleBinding = MessagingBindingEntity("wa:f", "$fillers$tag", "c2", paused = false, lastSeenAt = 100)
+        val invisibleClient = ClientEntity("c2", "$fillers$tag", "", nameConfirmed = true)
+        assertEquals("Contato", safeConversationName(invisibleBinding, invisibleClient))
+        assertEquals("Contato", safeContactName(invisibleBinding, invisibleClient))
+        assertEquals("atual", safeClientName(invisibleClient))
+
+        val maskedWa = MessagingBindingEntity("wa:m", "w${tag}\u200Da:123", "c3", paused = false, lastSeenAt = 100)
+        val maskedClient = ClientEntity("c3", "\u200Ew\u200Da:999", "", nameConfirmed = true)
+        assertEquals("Contato", safeConversationName(maskedWa, maskedClient))
+        assertEquals("Contato", safeContactName(maskedWa, maskedClient))
+        assertEquals("atual", safeClientName(maskedClient))
+
+        val emojiClient = ClientEntity("c4", "\u200E\u0007Ana \uD83D\uDC69\u200D\uD83D\uDCBB\u009B", "", nameConfirmed = true)
+        val emojiBinding = MessagingBindingEntity("wa:e", "fallback", "c4", paused = false, lastSeenAt = 100)
+        assertEquals("Ana \uD83D\uDC69\u200D\uD83D\uDCBB", safeConversationName(emojiBinding, emojiClient))
+        assertEquals("Ana \uD83D\uDC69\u200D\uD83D\uDCBB", safeClientName(emojiClient))
+    }
 }
