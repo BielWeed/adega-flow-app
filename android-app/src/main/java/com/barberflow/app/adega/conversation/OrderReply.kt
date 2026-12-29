@@ -264,6 +264,7 @@ sealed interface OrderReply {
         val totalCents: Long?,
         val methods: List<PaymentMethod>,
         val pixOnlyNewClient: Boolean = false,
+        val isPickup: Boolean = false,
     ) : OrderReply
 
     /** Pergunta do valor para troco em dinheiro (`ask_change`). */

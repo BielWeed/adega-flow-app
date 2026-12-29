@@ -251,11 +251,14 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
         )
 
         is OrderReply.ChoosePayment -> {
-            val totalLine = reply.totalCents?.let { "*Total com entrega:* ${Brl.format(it)}" }.orEmpty()
+            val totalLine = reply.totalCents?.let {
+                "*${if (reply.isPickup) "Total" else "Total com entrega"}:* ${Brl.format(it)}"
+            }.orEmpty()
             if (reply.pixOnlyNewClient) {
                 joinBlocks(
                     "${prefix("💳 ")}*Pagamento — primeiro pedido*",
-                    "Para novos clientes, o primeiro pedido é no *Pix* (a chave vai na confirmação e a loja confere no banco antes de sair).",
+                    "Para novos clientes, o primeiro pedido é no *Pix* (a chave vai na confirmação e a loja confere no banco " +
+                        "antes de ${if (reply.isPickup) "liberar a retirada" else "sair"}).",
                     totalLine,
                     options(reply),
                 )

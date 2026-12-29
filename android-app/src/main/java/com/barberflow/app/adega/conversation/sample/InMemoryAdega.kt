@@ -364,7 +364,7 @@ class InMemoryAdega(
         }
         if (stockChanged) refreshCatalog()
         // Mesma regra do banco de verdade: retirada não troca o endereço de casa salvo.
-        customersById[draft.clientId] = if (isPickupNeighborhood(priced.neighborhood)) {
+        customersById[draft.clientId] = if (order.isPickup || isPickupNeighborhood(priced.neighborhood)) {
             customerProfile.copy(lastOrderAt = now)
         } else {
             customerProfile.copy(

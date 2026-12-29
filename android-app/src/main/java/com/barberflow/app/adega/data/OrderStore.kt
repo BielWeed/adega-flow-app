@@ -201,7 +201,7 @@ class OrderStore(
                 occurredAt = now,
             ),
         )
-        if (isPickupNeighborhood(priced.neighborhood)) {
+        if (order.isPickup || isPickupNeighborhood(priced.neighborhood)) {
             customersDao.touchLastOrderAt(profile.clientId, now)
         } else {
             customersDao.rememberDelivery(

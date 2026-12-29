@@ -11,6 +11,7 @@ import com.barberflow.app.adega.domain.OrderDraft
 import com.barberflow.app.adega.domain.OrderDraftItem
 import com.barberflow.app.adega.domain.OrderRejection
 import com.barberflow.app.adega.domain.OrderStatus
+import com.barberflow.app.adega.domain.PICKUP_ADDRESS
 import com.barberflow.app.adega.domain.PaymentMethod
 import com.barberflow.app.adega.domain.Product
 import com.barberflow.app.adega.domain.ProductVariant
@@ -1158,6 +1159,25 @@ class OrderStoreTest {
         assertEquals("Portão azul", afterSecondPickup.savedReference)
         assertEquals(centro.id, afterSecondPickup.savedNeighborhoodId)
         assertEquals(baseNow + 26L * 60L * 60_000L, afterSecondPickup.lastOrderAt)
+
+        // Nome fora da lista: quem manda é a chave da dona; e sem a chave, o endereço "Retirada na loja" também não é casa.
+        for ((index, marked) in listOf(true, false).withIndex()) {
+            val counter = Neighborhood("b-balcao-$index", "Balcão $index", 0L, sortOrder = 4 + index, isPickup = marked)
+            storeRepo.saveNeighborhood(counter)
+            val byKey = orderStore.createOrder(
+                baseDraft(
+                    orderKey = "ord-pickup-key-$index",
+                    neighborhoodId = counter.id,
+                    deliveryAddress = PICKUP_ADDRESS,
+                    deliveryReference = "",
+                    expectedTotalCents = 7690L,
+                ),
+                baseNow + (39L + 13L * index) * 60L * 60_000L,
+            )
+            assertTrue("$byKey", byKey is CreateOrderResult.Created)
+            assertTrue((byKey as CreateOrderResult.Created).order.order.isPickup)
+            assertEquals("Rua das Flores, 120", requireNotNull(customerRepo.profile("cli-1")).savedAddress)
+        }
     }
 
     @Test

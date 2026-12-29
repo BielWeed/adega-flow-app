@@ -16,6 +16,7 @@ import com.barberflow.app.adega.domain.CustomerRepository
 import com.barberflow.app.adega.domain.OrderDraft
 import com.barberflow.app.adega.domain.OrderDraftItem
 import com.barberflow.app.adega.domain.OrderStatus
+import com.barberflow.app.adega.domain.PICKUP_ADDRESS
 import com.barberflow.app.adega.domain.PaymentMethod
 import com.barberflow.app.adega.domain.StoreSettings
 import com.barberflow.app.adega.domain.Temperature
@@ -447,6 +448,21 @@ class OrderConversationCoordinatorTest {
         assertEquals(1, pending.size)
         assertEquals("reply:addr-1", pending.single().id)
         assertNull(db.dao().outboxMessage("reply:addr-2"))
+    }
+
+    /** A dona ligou "É retirada na loja" enquanto o cliente digitava a rua: nada do que ele mandar vira endereço. */
+    @Test
+    fun `burst after the option became pickup is never joined to the address`() = runBlocking<Unit> {
+        seedClient()
+        val coord = coordinator()
+        advanceToAddressText(coord)
+        val chosen = requireNotNull(RoomOrderSessionStore(db).load(chat)?.state?.neighborhoodId)
+        val old = adega.neighborhoods().single { it.id == chosen }
+        adega.saveNeighborhood(old.copy(deliveryFeeCents = 0L, isPickup = true))
+        for ((index, part) in listOf("Rua das Flores", "2", "ap 3").withIndex()) {
+            coord.process(turn(part, eventId = "pick-$index", now = baseNow + index * 1_000L), preservePendingPrompt = true)
+            assertEquals(PICKUP_ADDRESS, RoomOrderSessionStore(db).load(chat)?.state?.address)
+        }
     }
 
     /** "Rua das Flores" e, em seguida, "2": é o número da casa, não a forma de pagamento que ele ainda nem viu. */

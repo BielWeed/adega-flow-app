@@ -49,6 +49,67 @@ class RetiradaNaLoja0454Test {
         assertEquals(OrderStep.PAYMENT, chosen.next.step)
         assertEquals(PICKUP_ADDRESS, chosen.next.address)
         assertEquals(pickup.id, chosen.next.neighborhoodId)
+        val text = formatter.format(chosen.reply!!)
+        assertTrue(text, text.contains("*Total:*"))
+        assertFalse(text, text.contains("entrega"))
+
+        val first = AdegaTestFixture.context(
+            neighborhoods = withPickup,
+            settings = AdegaTestFixture.settings.copy(newNumberPixFirst = true),
+            isNewCustomer = true,
+        )
+        val firstList = atNeighborhoods(first)
+        val pixOnly = formatter.format(reply(firstList.next, pickupNumber(firstList.next), first).reply!!)
+        assertTrue(pixOnly, pixOnly.contains("primeiro pedido") && pixOnly.contains("antes de liberar a retirada"))
+        assertFalse(pixOnly, pixOnly.contains("entrega"))
+    }
+
+    @Test
+    fun `option turned into paid delivery in the middle asks again instead of delivering to the store`() {
+        val on = AdegaTestFixture.context(neighborhoods = withPickup)
+        val off = AdegaTestFixture.context(
+            neighborhoods = AdegaTestFixture.neighborhoods + pickup.copy(isPickup = false, deliveryFeeCents = 700L),
+        )
+        val payment = atPayment(on)
+        val card = (payment.menu.indexOf("pay:CARD") + 1).toString()
+        val review = reply(payment, card, on)
+        for (again in listOf(reply(payment, card, off), reply(review.next, "1", off))) {
+            assertEquals(OrderStep.NEIGHBORHOOD, again.next.step)
+            assertNull(again.next.address)
+            assertNull(again.next.neighborhoodId)
+        }
+    }
+
+    @Test
+    fun `pickup with returnable bottle and change never mentions delivery after the choice`() {
+        val ctx = AdegaTestFixture.context(neighborhoods = withPickup)
+        val bottles = listOf(
+            toCartLine(AdegaTestFixture.catalog.offer("p-skol-litrao", "v-skol-1l", Temperature.COLD)!!, quantity = 6),
+        )
+        val asked = reply(OrderConversationState(step = OrderStep.CART, orderKey = "k", cart = bottles), "1", ctx)
+        val list = reply(asked.next, "1", ctx)
+        val payment = reply(list.next, pickupNumber(list.next), ctx).next
+        val change = reply(payment, (payment.menu.indexOf("pay:CASH_CHANGE") + 1).toString(), ctx)
+        assertEquals(OrderStep.CHANGE, change.next.step)
+        val review = reply(change.next, "500", ctx)
+        assertEquals(OrderStep.REVIEW, review.next.step)
+        val text = formatter.format(review.reply!!)
+        assertTrue(text, text.contains("na retirada"))
+        assertFalse(text, text.contains("entrega"))
+        val place = machine.handle(review.next, OrderInput("1"), ctx) as OrderDecision.PlaceOrder
+        assertEquals(PICKUP_ADDRESS, place.draft.deliveryAddress)
+    }
+
+    @Test
+    fun `location sent after a confirmed pickup is not marked for a courier`() {
+        fun effects(address: String, neighborhood: Neighborhood, fee: Long): List<OrderEffect> {
+            val order = AdegaTestFixture.sampleOrder(deliveryFeeCents = fee, neighborhood = neighborhood, address = address)
+            val ctx = AdegaTestFixture.context(neighborhoods = withPickup, openOrders = listOf(order))
+            val state = OrderConversationState(step = OrderStep.COMPLETE, orderKey = order.id)
+            return (machine.handle(state, OrderInput("", MediaKind.LOCATION), ctx) as OrderDecision.Reply).effects
+        }
+        assertTrue(effects(PICKUP_ADDRESS, pickup, 0L).none { it is OrderEffect.MarkOrderLocation })
+        assertTrue(effects("Rua A, 10", AdegaTestFixture.nbCentro, 500L).any { it is OrderEffect.MarkOrderLocation })
     }
 
     @Test

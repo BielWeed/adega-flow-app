@@ -531,7 +531,8 @@ class OrderStateMachine(
                 // Fora de uma compra (os mesmos passos do comprovante Pix), a localização é do pedido em andamento: sem a
                 // marca nele, o texto do entregador não diria que ela está na conversa. Pedido esquecido em aberto não conta.
                 if (state.step in setOf(OrderStep.START, OrderStep.MAIN_MENU, OrderStep.COMPLETE)) {
-                    OpenOrderPolicy.latestCounting(ctx.openOrders, ctx.now)?.let { effects += OrderEffect.MarkOrderLocation(it.id) }
+                    // Pedido de retirada não tem entregador: a localização fica para a próxima compra.
+                    OpenOrderPolicy.latestCounting(ctx.openOrders, ctx.now)?.takeUnless { it.isPickup }?.let { effects += OrderEffect.MarkOrderLocation(it.id) }
                 }
                 // Localização já aplicada ao pedido em andamento não fica guardada para a próxima compra.
                 val markedOrder = effects.isNotEmpty()
@@ -3107,6 +3108,7 @@ private fun promptForStep(state: OrderConversationState, ctx: OrderTurnContext):
             totalCents = total,
             methods = methods,
             pixOnlyNewClient = pixOnly,
+            isPickup = nb?.isPickup == true,
         )
     }
 

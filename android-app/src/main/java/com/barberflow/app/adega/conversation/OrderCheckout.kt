@@ -183,6 +183,31 @@ internal object OrderCheckout {
             this
         }
 
+    /**
+     * O cliente escolheu retirar e, no meio da conversa, a dona passou a opção a entrega cobrada: "Retirada na loja" não
+     * é endereço de entrega, então ele escolhe de novo. Só com taxa: numa opção grátis o pedido segue como retirada.
+     */
+    private fun reaskIfPickupBecameDelivery(
+        state: OrderConversationState,
+        neighborhood: Neighborhood,
+        ctx: OrderTurnContext,
+    ): OrderDecision.Reply? {
+        if (neighborhood.deliveryFeeCents == 0L || state.address != PICKUP_ADDRESS) return null
+        return openNeighborhoods(
+            state.copy(
+                neighborhoodId = null,
+                address = null,
+                hasLocationPin = false,
+                addressLocked = false,
+                returnToPaymentAfterBottle = false,
+                reviewedTotalCents = null,
+            ),
+            ctx,
+            page = 0,
+            afterLocation = false,
+        ).asRebuiltMenu()
+    }
+
     fun savedAddressAndNeighborhood(ctx: OrderTurnContext): Pair<String, Neighborhood>? {
         val baseAddress = ctx.customer.savedAddress?.trim()?.takeIf { it.isNotBlank() } ?: return null
         // "vou retirar" salvo como endereço por versões antigas não é endereço de entrega.
@@ -941,6 +966,7 @@ internal object OrderCheckout {
         }
         val nb = activeNeighborhood(ctx, state.neighborhoodId)
             ?: return openNeighborhoods(state, ctx, page = 0, afterLocation = state.hasLocationPin).asRebuiltMenu()
+        reaskIfPickupBecameDelivery(state, nb, ctx)?.let { return it }
         val totalCents = when (val quoted = quoteCart(state, ctx, nb.deliveryFeeCents)) {
             is CartQuote.Missing -> return removeUnavailableLine(state, quoted.line, ctx)
             CartQuote.Overflow -> return handoffHuman(state, ctx)
@@ -968,6 +994,7 @@ internal object OrderCheckout {
                     totalCents = totalCents,
                     methods = listOf(PaymentMethod.PIX),
                     pixOnlyNewClient = true,
+                    isPickup = nb.isPickup,
                 ),
             )
         }
@@ -1004,6 +1031,7 @@ internal object OrderCheckout {
                 totalCents = totalCents,
                 methods = methods,
                 pixOnlyNewClient = false,
+                isPickup = nb.isPickup,
             ),
         )
     }
@@ -1145,6 +1173,7 @@ internal object OrderCheckout {
         }
         val nb = activeNeighborhood(ctx, state.neighborhoodId)
             ?: return openNeighborhoods(state, ctx, page = 0, afterLocation = state.hasLocationPin).asRebuiltMenu()
+        reaskIfPickupBecameDelivery(state, nb, ctx)?.let { return it }
         val totalCents = when (val quoted = quoteCart(state, ctx, nb.deliveryFeeCents)) {
             is CartQuote.Missing -> return removeUnavailableLine(state, quoted.line, ctx)
             CartQuote.Overflow -> return handoffHuman(state, ctx)
@@ -1225,6 +1254,7 @@ internal object OrderCheckout {
         }
         val nb = activeNeighborhood(ctx, state.neighborhoodId)
             ?: return openNeighborhoods(state, ctx, page = 0, afterLocation = state.hasLocationPin).asRebuiltMenu()
+        reaskIfPickupBecameDelivery(state, nb, ctx)?.let { return it }
         val payment = state.paymentMethod ?: return openPayment(state, ctx)
         val address = state.alignedWith(nb).address?.takeIf { it.isNotBlank() }
             ?: return openNeighborhoods(state, ctx, page = 0, afterLocation = state.hasLocationPin).asRebuiltMenu()
@@ -1378,6 +1408,7 @@ internal object OrderCheckout {
             ?: return openNeighborhoods(state, ctx, page = 0, afterLocation = state.hasLocationPin).asRebuiltMenu()
         val address = state.address?.takeIf { it.isNotBlank() }
             ?: return openNeighborhoods(state, ctx, page = 0, afterLocation = state.hasLocationPin).asRebuiltMenu()
+        reaskIfPickupBecameDelivery(state, nb, ctx)?.let { return it }
         // O cliente conferiu um resumo de entrega e a opção virou retirada: ele confere o resumo novo antes de confirmar.
         if (nb.isPickup && address != PICKUP_ADDRESS) return openReview(state, ctx, newOrderKey).asRebuiltMenu()
         val payment = state.paymentMethod ?: return openPayment(state, ctx)
