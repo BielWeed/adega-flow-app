@@ -3131,6 +3131,7 @@ private fun promptForStep(state: OrderConversationState, ctx: OrderTurnContext):
             addressDisplay = state.address.orEmpty(),
             paymentMethod = state.paymentMethod ?: PaymentMethod.PIX,
             eta = ctx.settings.estimatedDeliveryLabel,
+            isPickup = nb?.isPickup == true,
         )
     }
 
