@@ -8,6 +8,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.SystemClock
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import com.barberflow.app.MainActivity
@@ -19,6 +20,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Aviso no celular quando um cliente pede para falar com a loja (plano 18/12/2026, adaptado do Barber Flow) ou quando o
@@ -298,20 +300,36 @@ class ReturnToRobotReceiver : BroadcastReceiver() {
         val app = context.applicationContext ?: context
         // goAsync mantém o receptor vivo enquanto o trabalho de fundo termina (limite curto: a devolução é uma gravação
         // pequena). Fora de uma entrega real do Android (chamada direta nos testes) ele devolve null.
-        val pending = goAsync()
-        background(
-            Runnable {
-                try {
-                    runBlocking { withTimeout(TIMEOUT_MS) { handle(app, conversationId) } }
-                } catch (cancelled: CancellationException) {
-                    Log.w(TAG, "devolução ao robô demorou demais")
-                } catch (error: Exception) {
-                    Log.w(TAG, "devolução ao robô não concluída: ${error.javaClass.simpleName}")
-                } finally {
-                    pending?.finish()
-                }
-            },
-        )
+        val finished = AtomicBoolean(false)
+        var pending: PendingResult? = null
+        var dispatched = false
+        try {
+            pending = goAsync()
+            val goAsyncStartedElapsed = elapsedClock()
+            val pendingResult = pending
+            background(
+                Runnable {
+                    try {
+                        val waitedMs = (elapsedClock() - goAsyncStartedElapsed).coerceAtLeast(0L)
+                        val remainingTimeoutMs = TIMEOUT_MS - waitedMs
+                        if (remainingTimeoutMs <= 0L) {
+                            Log.w(TAG, "devolução ao robô demorou demais")
+                        } else {
+                            runBlocking { withTimeout(remainingTimeoutMs) { handle(app, conversationId) } }
+                        }
+                    } catch (cancelled: CancellationException) {
+                        Log.w(TAG, "devolução ao robô demorou demais")
+                    } catch (error: Exception) {
+                        Log.w(TAG, "devolução ao robô não concluída: ${error.javaClass.simpleName}")
+                    } finally {
+                        if (finished.compareAndSet(false, true)) pendingResult?.finish()
+                    }
+                },
+            )
+            dispatched = true
+        } finally {
+            if (!dispatched && finished.compareAndSet(false, true)) pending?.finish()
+        }
     }
 
     private suspend fun handle(context: Context, conversationId: String) {
@@ -345,10 +363,12 @@ class ReturnToRobotReceiver : BroadcastReceiver() {
 
         @Volatile internal var background: (Runnable) -> Unit = { task -> worker.execute(task) }
         @Volatile internal var databaseProvider: (Context) -> AppDatabase = { AppDatabase.open(it) }
+        @Volatile internal var elapsedClock: () -> Long = SystemClock::elapsedRealtime
 
         internal fun resetForTest() {
             background = { task -> worker.execute(task) }
             databaseProvider = { AppDatabase.open(it) }
+            elapsedClock = SystemClock::elapsedRealtime
         }
 
         /** Intenção explícita, com `data` única por conversa (o Android compara por ela e não pelos extras). */

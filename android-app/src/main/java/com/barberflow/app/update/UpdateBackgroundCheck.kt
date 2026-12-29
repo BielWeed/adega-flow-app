@@ -48,6 +48,8 @@ internal object UpdateBackgroundCheck {
     const val READ_TIMEOUT_MS: Int = 3_000
     const val HTTP_DEADLINE_NANOS: Long = 5_000_000_000L
     const val HARD_TIMEOUT_MS: Long = 6_000L
+    /** Orçamento seguro dentro do teto de ~10 s do `goAsync()` de [UpdateCheckReceiver]. */
+    internal const val SAFE_RECEIVER_BUDGET_MS: Long = 7_500L
     /** Teto de segurança (< 10 s do goAsync) para concluir `pending.finish()` mesmo se o worker travar ou recusar. */
     internal const val GO_ASYNC_BUDGET_MS: Long = 8_500L
     private const val ALARM_REQUEST_CODE: Int = 7107
@@ -66,6 +68,10 @@ internal object UpdateBackgroundCheck {
     /** Costura de teste: roda na hora. Por padrão, thread própria fora da thread principal. */
     @Volatile
     internal var alarmBackground: (Runnable) -> Unit = { task -> alarmWorker.execute(task) }
+
+    /** Costura de teste: relógio monotônico usado para descontar tempo de fila no orçamento de `goAsync()`. */
+    @Volatile
+    internal var elapsedClock: () -> Long = SystemClock::elapsedRealtime
 
     /** Costura de teste: orçamento máximo (ms) antes de encerrar `goAsync()` automaticamente. */
     @Volatile
@@ -193,6 +199,8 @@ internal object UpdateBackgroundCheck {
 
             if (!UpdateRuntime.selfUpdateEnabled()) return false
             val activeConfig = UpdateRuntime.configProvider() ?: return false
+            if (maxWaitMs <= 0L) return false
+            if (minOf(fetchTimeoutMs, maxWaitMs) <= 0L) return false
             if (!inFlight.compareAndSet(false, true)) return false
             try {
                 val clock = UpdateRuntime.clockMillis
@@ -377,6 +385,7 @@ internal object UpdateBackgroundCheck {
         fetchTimeoutMs = HARD_TIMEOUT_MS
         notificationNotifier = null
         alarmBackground = { task -> alarmWorker.execute(task) }
+        elapsedClock = SystemClock::elapsedRealtime
         goAsyncBudgetMs = GO_ASYNC_BUDGET_MS
     }
 }
@@ -388,24 +397,31 @@ internal object UpdateBackgroundCheck {
 class UpdateCheckReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (!UpdateRuntime.selfUpdateEnabled()) return
-        val work: () -> Unit = when (intent.action) {
+        val appContext = context.applicationContext ?: context
+        val work: (Long) -> Unit = when (intent.action) {
             UpdateBackgroundCheck.ACTION_CHECK -> {
-                {
-                    UpdateBackgroundCheck.alarmFired(context)
-                    UpdateBackgroundCheck.runIfDue(context)
+                { startedElapsed ->
+                    UpdateBackgroundCheck.alarmFired(appContext)
+                    val waitedMs = (UpdateBackgroundCheck.elapsedClock() - startedElapsed).coerceAtLeast(0L)
+                    val remainingBudgetMs = (UpdateBackgroundCheck.SAFE_RECEIVER_BUDGET_MS - waitedMs).coerceAtLeast(0L)
+                    UpdateBackgroundCheck.runIfDue(
+                        appContext,
+                        maxWaitMs = remainingBudgetMs.coerceAtMost(UpdateBackgroundCheck.HARD_TIMEOUT_MS),
+                    )
                 }
             }
             Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED -> {
-                {
-                    UpdateNotification.clearIfInstalled(context)
-                    UpdateBackgroundCheck.armAlarm(context)
+                { _ ->
+                    UpdateNotification.clearIfInstalled(appContext)
+                    UpdateBackgroundCheck.armAlarm(appContext)
                 }
             }
             else -> return
         }
         val pending = goAsync()
+        val goAsyncStartedElapsed = UpdateBackgroundCheck.elapsedClock()
         UpdateBackgroundCheck.dispatchReceiverWork(
-            work = work,
+            work = { work(goAsyncStartedElapsed) },
             finish = pending?.let { result -> { result.finish() } },
         )
     }

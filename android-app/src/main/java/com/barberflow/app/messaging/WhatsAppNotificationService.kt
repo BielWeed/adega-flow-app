@@ -1182,7 +1182,10 @@ class WhatsAppNotificationService : NotificationListenerService() {
             eventReceivedAt = effectiveReceivedAt,
             blindFrom = blindFrom,
             blindUntil = blindUntil,
-            onTrayUnreadable = { adapterIpcUnreadable.set(true) },
+            onTrayUnreadable = {
+                adapterIpcUnreadable.set(true)
+                settings.diagnostic("Notificações do Android indisponíveis no momento.")
+            },
             wasLastLookupUnreadable = { lastLookupUnreadable.get() },
         )
         // O MESMO motor decide o que o processador atende e o que o reenvio considera.

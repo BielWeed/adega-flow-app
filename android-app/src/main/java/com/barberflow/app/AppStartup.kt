@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.ComponentName
 import android.content.Context
 import android.content.pm.PackageManager
+import android.os.SystemClock
 import android.provider.Settings
 import android.service.notification.NotificationListenerService
 import androidx.core.app.NotificationManagerCompat
@@ -16,14 +17,40 @@ import com.barberflow.app.messaging.WhatsAppNotificationService
  * with no visible reason. The activation code is local and offline: nothing here touches the network.
  */
 internal object AppStartup {
+    internal const val RESUME_REBIND_COOLDOWN_MS = 2_000L
     private val rebindLock = Any()
 
     @Volatile
     internal var listenerRebinder: (Context) -> Unit = ::performRebindListener
 
+    /** Costura de teste para isolar `NotificationListenerService.requestRebind`. */
+    @Volatile
+    internal var requestRebindRequester: (ComponentName) -> Unit = { componentName ->
+        NotificationListenerService.requestRebind(componentName)
+    }
+
     /** Costura de teste/distribuição: na versão Play `WRITE_SECURE_SETTINGS` é removida do manifesto. */
     @Volatile
     internal var playDistribution: () -> Boolean = { BuildConfig.PLAY_DISTRIBUTION }
+
+    /** Costura de teste: relógio monotônico usado para coalescer religamentos de ON_RESUME. */
+    @Volatile
+    internal var elapsedClock: () -> Long = SystemClock::elapsedRealtime
+
+    @Volatile
+    private var lastResumeRebindElapsedMs: Long? = null
+
+    internal fun resetForTest() {
+        synchronized(rebindLock) {
+            listenerRebinder = ::performRebindListener
+            requestRebindRequester = { componentName ->
+                NotificationListenerService.requestRebind(componentName)
+            }
+            playDistribution = { BuildConfig.PLAY_DISTRIBUTION }
+            elapsedClock = SystemClock::elapsedRealtime
+            lastResumeRebindElapsedMs = null
+        }
+    }
 
     /** Remove-then-readd values: two distinct writes force the system to observe a change. */
     fun listenerToggleValues(current: String, component: String): Pair<String, String> {
@@ -66,7 +93,7 @@ internal object AppStartup {
         val componentName = ComponentName(context, WhatsAppNotificationService::class.java)
         val component = componentName.flattenToString()
         try {
-            NotificationListenerService.requestRebind(componentName)
+            requestRebindRequester(componentName)
         } catch (_: RuntimeException) { }
         if (!playDistribution()) {
             try {
@@ -95,10 +122,16 @@ internal object AppStartup {
         }
     }
 
-    fun rebindListenerIfDisconnected(context: Context): Boolean {
-        if (!shouldRebindOnResume(context)) return false
+    fun rebindListenerIfDisconnected(context: Context): Boolean = synchronized(rebindLock) {
+        if (!shouldRebindOnResume(context)) return@synchronized false
+        val nowElapsed = elapsedClock()
+        val lastElapsed = lastResumeRebindElapsedMs
+        if (lastElapsed != null && nowElapsed >= lastElapsed && nowElapsed - lastElapsed < RESUME_REBIND_COOLDOWN_MS) {
+            return@synchronized false
+        }
         rebindListener(context)
-        return true
+        lastResumeRebindElapsedMs = elapsedClock()
+        true
     }
 
     /**
