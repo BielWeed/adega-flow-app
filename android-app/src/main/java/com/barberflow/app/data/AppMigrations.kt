@@ -55,7 +55,27 @@ object AppMigrations {
         }
     }
 
-    val ALL: Array<Migration> = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+    /**
+     * 4 -> 5: 10 índices secundários aditivos (Room 2.6.1) para eliminar varreduras completas e temp B-trees nas consultas
+     * mais quentes (`outbox`, `messaging_bindings`, `clients`, `conversation_sessions`, `orders`). Nenhuma tabela, coluna ou
+     * linha é alterada; todos usam `CREATE INDEX IF NOT EXISTS` para idempotência total dentro da transação da migração.
+     */
+    val MIGRATION_4_5: Migration = object : Migration(4, 5) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_outbox_conversationId` ON `outbox` (`conversationId`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_outbox_state_conversationId` ON `outbox` (`state`, `conversationId`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_messaging_bindings_clientId_blocked` ON `messaging_bindings` (`clientId`, `blocked`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_messaging_bindings_lastSeenAt` ON `messaging_bindings` (`lastSeenAt`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_clients_name` ON `clients` (`name`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_clients_source` ON `clients` (`source`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_conversation_sessions_updatedAt` ON `conversation_sessions` (`updatedAt`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_orders_acceptedAt` ON `orders` (`acceptedAt`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_orders_deliveredAt` ON `orders` (`deliveredAt`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_orders_cancelledAt` ON `orders` (`cancelledAt`)")
+        }
+    }
+
+    val ALL: Array<Migration> = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
 
     /** Devolve `true` quando a coluna foi criada agora, `false` quando já existia. */
     private fun addColumnIfMissing(db: SupportSQLiteDatabase, table: String, column: String, type: String): Boolean {

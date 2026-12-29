@@ -25,7 +25,7 @@ data class InboundEventEntity(@PrimaryKey val eventKey: String, val receivedAt: 
 
 /**
  * `nextAttemptAt` da linha que era UNCERTAIN quando a dona tocou "Já conferi" e virou FAILED: o envio pode ter chegado, e
- * o toque não muda isso. Falha de envio de verdade nunca tem valor negativo. Sem coluna nova (banco segue na versão 4).
+ * o toque não muda isso. Falha de envio de verdade nunca tem valor negativo. Sem coluna nova (banco na versão 5).
  */
 const val OUTBOX_ACKNOWLEDGED_UNCERTAIN: Long = -1L
 
@@ -46,7 +46,14 @@ private const val CLEAR_BODY_ON_FINISH_SQL =
         "AND body != '' AND body NOT LIKE '$ERASE_CONFIRMATION_PREFIX_SQL' " +
         "AND $CLIENT_ANONYMIZED_FOR_OUTBOX_SQL THEN '' ELSE body END"
 
-@Entity(tableName = "outbox", indices = [Index(value = ["deduplicationKey"], unique = true)])
+@Entity(
+    tableName = "outbox",
+    indices = [
+        Index(value = ["deduplicationKey"], unique = true),
+        Index(value = ["conversationId"]),
+        Index(value = ["state", "conversationId"]),
+    ],
+)
 data class OutboxEntity(
     @PrimaryKey val id: String,
     val conversationId: String,
@@ -80,7 +87,13 @@ data class ConversationPreferencesEntity(
     }
 }
 
-@Entity(tableName = "messaging_bindings")
+@Entity(
+    tableName = "messaging_bindings",
+    indices = [
+        Index(value = ["clientId", "blocked"]),
+        Index(value = ["lastSeenAt"]),
+    ],
+)
 data class MessagingBindingEntity(
     @PrimaryKey val conversationId: String,
     val displayLabel: String,
@@ -102,7 +115,13 @@ data class MessagingBindingEntity(
     @ColumnInfo(defaultValue = "0") val pausedAt: Long = 0,
 )
 
-@Entity(tableName = "clients")
+@Entity(
+    tableName = "clients",
+    indices = [
+        Index(value = ["name"]),
+        Index(value = ["source"]),
+    ],
+)
 data class ClientEntity(
     @PrimaryKey val id: String,
     val name: String,
@@ -121,7 +140,13 @@ data class ClientEntity(
     init { require(id.isNotBlank()); require(name.isNotBlank()) }
 }
 
-@Entity(tableName = "conversation_sessions", indices = [Index("clientId")])
+@Entity(
+    tableName = "conversation_sessions",
+    indices = [
+        Index("clientId"),
+        Index(value = ["updatedAt"]),
+    ],
+)
 data class ConversationSessionEntity(
     @PrimaryKey val conversationId: String,
     val clientId: String,
@@ -146,6 +171,8 @@ interface AppDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE) suspend fun insertEvent(value: InboundEventEntity): Long
     @Query("SELECT COUNT(*) FROM inbound_events WHERE eventKey=:eventKey") suspend fun inboundEventCount(eventKey: String): Int
     @Query("SELECT receivedAt FROM inbound_events WHERE eventKey=:eventKey") suspend fun inboundEventAt(eventKey: String): Long?
+    @Query("SELECT * FROM inbound_events WHERE eventKey IN (:eventKeys)")
+    suspend fun inboundEventsByKeys(eventKeys: List<String>): List<InboundEventEntity>
     /** A maior hora entre as chaves de [de] (inclusive) até [ate] (exclusive): usa o índice da chave, não varre a tabela. */
     @Query("SELECT MAX(receivedAt) FROM inbound_events WHERE eventKey>=:de AND eventKey<:ate") suspend fun ultimaHoraDeEventos(de: String, ate: String): Long?
     @Query("DELETE FROM inbound_events WHERE eventKey=:eventKey") suspend fun deleteInboundEvent(eventKey: String)
@@ -264,7 +291,7 @@ interface AppDao {
         OrderEventEntity::class,
         ErasedClientEntity::class,
     ],
-    version = 4,
+    version = 5,
     exportSchema = true,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -294,10 +321,17 @@ abstract class AppDatabase : RoomDatabase() {
                 }
         }
 
-        internal fun closeForTest() = synchronized(this) {
-            instance?.close()
-            instance = null
-            instanceAppContext = null
+        internal fun openInstanceOrNull(): AppDatabase? = instance
+
+        internal fun resetForTest() {
+            synchronized(this) {
+                val current = instance
+                instance = null
+                instanceAppContext = null
+                runCatching { current?.close() }
+            }
         }
+
+        internal fun closeForTest() = resetForTest()
     }
 }
