@@ -410,9 +410,16 @@ class UpdateCheckReceiver : BroadcastReceiver() {
                     )
                 }
             }
-            Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED -> {
+            Intent.ACTION_BOOT_COMPLETED -> {
                 { _ ->
                     UpdateNotification.clearIfInstalled(appContext)
+                    UpdateBackgroundCheck.armAlarm(appContext)
+                }
+            }
+            Intent.ACTION_MY_PACKAGE_REPLACED -> {
+                { _ ->
+                    UpdateNotification.clearIfInstalled(appContext)
+                    UpdateRuntime.cleanOldUpdatesAfterPackageReplaced(appContext)
                     UpdateBackgroundCheck.armAlarm(appContext)
                 }
             }
