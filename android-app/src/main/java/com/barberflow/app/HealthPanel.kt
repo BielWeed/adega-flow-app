@@ -32,6 +32,7 @@ import androidx.lifecycle.ViewModelProvider
 import com.barberflow.app.activation.ActivationRuntime
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.DataMaintenanceLock
+import com.barberflow.app.data.withContextExactVm
 import com.barberflow.app.diagnostics.*
 import com.barberflow.app.instalacao.formatRobotDiagnosticTime
 import com.barberflow.app.instalacao.settingsActivityLauncher
@@ -140,7 +141,7 @@ internal suspend fun writeDiagnosticReportToUri(
     val appContext = context.applicationContext ?: context
     val resolver = appContext.contentResolver
     return finishDespiteRotation {
-        withContext(Dispatchers.IO) {
+        withContextExactVm(Dispatchers.IO) {
             // Captura e serializa o JSON completo antes de abrir o destino em "wt":
             // se a captura falhar, nenhum arquivo anterior é truncado; se a escrita falhar,
             // o arquivo parcial é removido.
@@ -310,6 +311,7 @@ fun HealthPanel(
     zone: ZoneId = ZoneId.of("America/Sao_Paulo"),
     externalRefreshKey: Int = 0,
     onAcknowledged: () -> Unit = {},
+    hostBusy: Boolean = false,
 ) {
     val context = LocalContext.current
     val appContext = remember(context) { context.applicationContext ?: context }
@@ -337,7 +339,18 @@ fun HealthPanel(
     var unrestrictedBattery by remember { mutableStateOf<Boolean?>(null) }
     var diaryLines by remember { mutableStateOf<List<String>>(emptyList()) }
     val batteryTapGuard = remember { AtomicLong(-1L) }
-    val isBusy = loading || actionState.inFlight
+    val executionState = LocalOperationalExecutionState.current
+    val currentExecutionState by rememberUpdatedState(executionState)
+    val loadingNow by rememberUpdatedState(loading)
+    val hostBusyNow by rememberUpdatedState(hostBusy)
+    val actionInFlightNow by rememberUpdatedState(actionState.inFlight)
+    val isBusy = loading || actionState.inFlight || hostBusy || executionState?.busy == true
+    fun isBusyNow(): Boolean =
+        loadingNow ||
+            actionInFlightNow ||
+            hostBusyNow ||
+            currentExecutionState?.busy == true ||
+            currentExecutionState?.inFlight?.get() == true
     val currentOnAcknowledged by rememberUpdatedState(onAcknowledged)
 
     DisposableEffect(actionState, panelInstanceId, activity) {
@@ -402,7 +415,7 @@ fun HealthPanel(
     val filePickerGuard = rememberFilePickerGuard()
     val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         try {
-            if (uri != null && actionState.tryStart(panelInstanceId)) {
+            if (uri != null && !isBusyNow() && actionState.tryStart(panelInstanceId)) {
                 scope.launch(start = CoroutineStart.UNDISPATCHED) {
                     var finished = false
                     var report: DiagnosticSnapshot? = null
@@ -527,6 +540,7 @@ fun HealthPanel(
                             enabled = !isBusy,
                             modifier = Modifier.heightIn(min = 48.dp),
                             onClick = {
+                                if (isBusyNow()) return@OutlinedButton
                                 val shownWarnings = dismissedWarnings
                                 if (actionState.tryStart(panelInstanceId)) {
                                     scope.launch(start = CoroutineStart.UNDISPATCHED) {
@@ -582,25 +596,29 @@ fun HealthPanel(
             Text("Aceite pelo Android não confirma entrega. Reinício precisa de nova notificação compatível; validação física permanece pendente.")
         }
         OutlinedButton(enabled = !isBusy, onClick = {
+            if (isBusyNow()) return@OutlinedButton
             preserveFeedbackOnLoad = false
             manualRefresh++
         }) { Text("Atualizar diagnóstico") }
-        OutlinedButton(onClick = {
-            if (tryAcquireTapWindow(batteryTapGuard, SystemClock.elapsedRealtime())) {
-                if (openBatterySettingsFromHealth(context)) {
-                    clearFeedback()
-                } else {
-                    feedback = "Não foi possível abrir as configurações de bateria. Abra Configurações › Apps › Adega Flow."
-                    feedbackIsError = true
-                    preserveFeedbackOnLoad = true
+        OutlinedButton(
+            enabled = !isBusy,
+            onClick = {
+                if (!isBusyNow() && tryAcquireTapWindow(batteryTapGuard, SystemClock.elapsedRealtime())) {
+                    if (openBatterySettingsFromHealth(context)) {
+                        clearFeedback()
+                    } else {
+                        feedback = "Não foi possível abrir as configurações de bateria. Abra Configurações › Apps › Adega Flow."
+                        feedbackIsError = true
+                        preserveFeedbackOnLoad = true
+                    }
                 }
-            }
-        }) { Text("Conferir configurações de bateria") }
+            },
+        ) { Text("Conferir configurações de bateria") }
         Text("O arquivo de suporte contém versões, permissões e contagens. Não contém nomes, telefones, mensagens, identificadores ou tokens. Ele é diferente da exportação completa de dados, em Instalação › Cópia de segurança.")
         Button(
             enabled = !isBusy,
             onClick = {
-                if (!isBusy) {
+                if (!isBusyNow()) {
                     filePickerGuard.launch(
                         onFailure = {
                             feedback = DIAGNOSTIC_PICKER_UNAVAILABLE_MESSAGE
