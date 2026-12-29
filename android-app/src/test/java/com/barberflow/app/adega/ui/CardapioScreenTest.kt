@@ -1266,7 +1266,7 @@ class CardapioScreenTest : ShellHarness() {
         activity.shows("Heineken 350 ml", "Gelada em falta", "Brahma 350 ml")
         activity.doesNotShow("Natural em falta")
         // Falta parcial: o robô ainda vende a natural, então o topo não conta.
-        activity.shows("2 produtos · 0 em falta")
+        activity.shows("2 PRODUTOS · 0 EM FALTA")
     }
 
     @Test
@@ -1282,7 +1282,7 @@ class CardapioScreenTest : ShellHarness() {
             repo.saveVariant(ProductVariant("v-ok", "p-ok", "Lata", naturalPriceCents = 490L, coldPriceCents = 550L))
         }
 
-        launchCardapio().shows("Em falta", "2 produtos · 1 em falta")
+        launchCardapio().shows("Em falta", "2 PRODUTOS · 1 EM FALTA")
     }
 
     private fun ShellTestActivity.awaitSwitchEnabled(description: String) {
