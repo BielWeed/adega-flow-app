@@ -1156,7 +1156,7 @@ private fun Seletor(
         BoxWithConstraints(modifier.selectableGroup()) {
             val metade = maxWidth / 2
             // 12 dp desconta borda (até 1,5 dp de cada lado) e padding horizontal (4 dp de cada lado) de SegmentoDoSeletor, com 1 dp de folga.
-            val empilhar = maiorRotulo > metade - 12.dp
+            val empilhar = maiorRotulo > metade - 12.dp || (densidade.fontScale >= 1.8f && maxWidth < 300.dp)
             if (empilhar) {
                 val larguraInternaPx = with(densidade) { (constraints.maxWidth - 12.dp.roundToPx()).coerceAtLeast(1) }
                 val estiloEmpilhado = remember(estiloBase, larguraInternaPx, densidade, medidor) {

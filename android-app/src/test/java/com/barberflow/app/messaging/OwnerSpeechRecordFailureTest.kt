@@ -5,6 +5,7 @@ import android.app.Person
 import android.os.Process
 import android.service.notification.StatusBarNotification
 import androidx.room.Room
+import androidx.room.RoomDatabase
 import com.barberflow.app.activation.ActivationRuntime
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.ClientEntity
@@ -23,6 +24,8 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowLog
 import java.io.File
+import java.util.concurrent.Executor
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Quando gravar a fala da dona de uma notificacao que a bandeja nao confirma FALHA (recordOwnerSpeechOfStaleWork):
@@ -35,10 +38,24 @@ class OwnerSpeechRecordFailureTest {
     private val context get() = RuntimeEnvironment.getApplication()
 
     /** Banco em memoria cuja tabela de vinculos sumiu: ler/gravar a pausa da conversa dispara SQLiteException. */
-    private fun brokenDatabase(): AppDatabase =
-        Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).build().also {
-            it.openHelper.writableDatabase.execSQL("DROP TABLE messaging_bindings")
-        }
+    private fun brokenDatabase(onMessagingBindingsQuery: () -> Unit = {}): AppDatabase {
+        val armed = AtomicBoolean(false)
+        val fired = AtomicBoolean(false)
+        return Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
+            .setQueryCallback(
+                RoomDatabase.QueryCallback { sqlQuery, _ ->
+                    if (armed.get() && sqlQuery.contains("messaging_bindings") && fired.compareAndSet(false, true)) {
+                        onMessagingBindingsQuery()
+                    }
+                },
+                Executor { it.run() },
+            )
+            .build()
+            .also {
+                it.openHelper.writableDatabase.execSQL("DROP TABLE messaging_bindings")
+                armed.set(true)
+            }
+    }
 
     /** Notificacao viva com uma fala do cliente e uma fala da dona ("Voce"), as duas recentes. */
     private fun ownerSpokeSbn(at: Long): StatusBarNotification {
@@ -205,15 +222,14 @@ class OwnerSpeechRecordFailureTest {
             operationalEnabled = true
             paused = false
         }
-        val database = brokenDatabase()
+        val database = brokenDatabase {
+            settings.setListenerConnected(false)
+        }
         val controller = Robolectric.buildService(WhatsAppNotificationService::class.java).create()
         try {
             val service = controller.get()
-            // O banco so e pedido DENTRO da gravacao da fala da dona: ali o ouvinte cai (corrida) e a gravacao falha.
-            service.databaseProvider = {
-                settings.setListenerConnected(false)
-                database
-            }
+            // O callback dispara 1x logo antes da leitura de messaging_bindings dentro da gravacao da fala da dona (corrida).
+            service.databaseProvider = { database }
             service.profileSerialProvider = { 7L }
             service.activeNotificationsProvider = { emptyArray() }
             // Sem a reconexao de verdade: a varredura dela abriria o banco antes da gravacao.
@@ -245,16 +261,15 @@ class OwnerSpeechRecordFailureTest {
             operationalEnabled = true
             paused = false
         }
-        val database = brokenDatabase()
+        val writeAttempted = AtomicBoolean(false)
+        val database = brokenDatabase {
+            writeAttempted.set(true)
+            settings.setListenerConnected(true)
+        }
         val controller = Robolectric.buildService(WhatsAppNotificationService::class.java).create()
         try {
             val service = controller.get()
-            val writeAttempted = java.util.concurrent.atomic.AtomicBoolean(false)
-            service.databaseProvider = {
-                writeAttempted.set(true)
-                settings.setListenerConnected(true)
-                database
-            }
+            service.databaseProvider = { database }
             service.profileSerialProvider = { 7L }
             val sbn = ownerSpokeSbn(System.currentTimeMillis() - 1_000L)
             service.activeNotificationsProvider = { arrayOf(sbn) }

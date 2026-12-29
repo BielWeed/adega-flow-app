@@ -757,8 +757,8 @@ class WhatsAppNotificationService : NotificationListenerService() {
                 budgetExhausted = true
                 return@synchronized null
             }
-            // Em listas curtas de teste (<= 2 esperas) para no penúltimo passo; em produção (5 esperas) avança até 120 s (sem WakeLock).
-            val maxStart = if (delays.size <= 2) (delays.lastIndex - 1).coerceAtLeast(0) else delays.lastIndex
+            // Para no penúltimo passo para sempre deixar ao menos a última espera disponível após uma leitura boa.
+            val maxStart = (delays.lastIndex - 1).coerceAtLeast(0)
             val firstStep = if (withinMemory) nextSweepStep.coerceIn(0, maxStart) else 0
             scope.launch(start = CoroutineStart.LAZY) {
                 val self = coroutineContext[Job]

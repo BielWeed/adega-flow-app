@@ -118,6 +118,7 @@ class UpdateInstallerTest {
             expiresAt = System.currentTimeMillis() + 86_400_000L,
         )
         UpdateRuntime.setAwaitingInstallForTest(sampleUpdate, sessionId = 88)
+        UpdateRuntime.sessionInfoChecker = { _, _ -> true }
 
         val confirmIntent = Intent("android.content.pm.action.CONFIRM_INSTALL")
         val broadcast = Intent(UpdateInstaller.ACTION_INSTALL_RESULT).apply {

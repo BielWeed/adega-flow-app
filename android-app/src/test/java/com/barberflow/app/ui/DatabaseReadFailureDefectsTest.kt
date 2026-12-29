@@ -16,6 +16,7 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.node.RootForTest
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -211,6 +212,19 @@ class DatabaseReadFailureDefectsTest {
         } ?: error("nenhum botão '$label' na tela; tem: ${texts(this)}")
         val ret = node.config[SemanticsActions.OnClick].action!!.invoke()
         check(ret) { "o botão '$label' recusou o toque" }
+        settle()
+    }
+
+    private fun DatabaseFailureTestActivity.clickFilter(label: String) {
+        val node = roots(this).asReversed().flatMap { it.walk().toList() }.firstOrNull { node ->
+            node.config.contains(SemanticsActions.OnClick) &&
+                node.config.getOrNull(SemanticsProperties.Role) == Role.Tab &&
+                node.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty().any {
+                    it == label || it.startsWith("$label, ")
+                }
+        } ?: error("nenhum filtro '$label' na tela; tem: ${texts(this)}")
+        val ret = node.config[SemanticsActions.OnClick].action!!.invoke()
+        check(ret) { "o filtro '$label' recusou o toque" }
         settle()
     }
 
@@ -444,7 +458,7 @@ class DatabaseReadFailureDefectsTest {
             assertEquals(1, attempts.get())
 
             // Com 0 cadastrados, o filtro escolhido também não pode se perder enquanto a releitura não responde.
-            activity.click("Com você")
+            activity.clickFilter("Com você")
             awaitCondition {
                 roots(activity).flatMap { it.walk().toList() }.any { node ->
                     node.config.getOrNull(SemanticsProperties.Selected) == true &&
@@ -512,7 +526,7 @@ class DatabaseReadFailureDefectsTest {
         activity.shows("Não deu para carregar agora", "Tentar de novo")
         assertEquals(1, attempts.get())
 
-        activity.click("Com você")
+        activity.clickFilter("Com você")
         awaitCondition {
             roots(activity).flatMap { it.walk().toList() }.any { node ->
                 node.config.getOrNull(SemanticsProperties.Selected) == true &&

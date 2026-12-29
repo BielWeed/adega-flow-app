@@ -157,7 +157,7 @@ class InstalacaoSemConversasTest : ShellHarness() {
         activity.shows("Carlos Mendes")
         assertEquals(true, activity.filtroEscolhido("Com você"))
         // Ele mesmo troca para Todos. Se o pedido ficasse vivo no estado salvo, girar a tela o traria de volta a Com você.
-        activity.click("Todos")
+        activity.clickFilter("Todos")
         activity.shows("Diego Costa")
         assertEquals(true, activity.filtroEscolhido("Todos"))
         val girada = recriarActivity()

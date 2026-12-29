@@ -14,6 +14,7 @@ import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.node.RootForTest
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -194,6 +195,19 @@ abstract class ShellHarness {
         } ?: error("nenhum botão '$label' na tela; tem: ${texts(this)}")
         val ret = node.config[SemanticsActions.OnClick].action!!.invoke()
         check(ret) { "o botão '$label' recusou o toque" }
+        settle()
+    }
+
+    protected fun ShellTestActivity.clickFilter(label: String) {
+        val node = roots(this).asReversed().flatMap { it.walk().toList() }.firstOrNull { node ->
+            node.config.contains(SemanticsActions.OnClick) &&
+                node.config.getOrNull(SemanticsProperties.Role) == Role.Tab &&
+                node.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty().any {
+                    it == label || it.startsWith("$label, ")
+                }
+        } ?: error("nenhum filtro '$label' na tela; tem: ${texts(this)}")
+        val ret = node.config[SemanticsActions.OnClick].action!!.invoke()
+        check(ret) { "o filtro '$label' recusou o toque" }
         settle()
     }
 

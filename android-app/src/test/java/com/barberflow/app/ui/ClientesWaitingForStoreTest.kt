@@ -314,7 +314,7 @@ class ClientesWaitingForStoreTest : ShellHarness() {
 
         val activity = clientes()
         activity.shows("Marina Teste", "Carlos Teste")
-        activity.click("Com você")
+        activity.clickFilter("Com você")
         activity.shows("Marina Teste", ClientesTextos.ROBO_NAO_ENTENDEU, ClientesTextos.voltaSozinho(expectedHour))
         activity.doesNotShow("Carlos Teste", ClientesTextos.SO_VOLTA_QUANDO_DEVOLVER)
 

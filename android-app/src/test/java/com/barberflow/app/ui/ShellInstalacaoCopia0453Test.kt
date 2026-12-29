@@ -238,7 +238,8 @@ class ShellInstalacaoCopia0453Test : ClientesHarness() {
                 transfer.erase(context)
                 fail("esperava CancellationException relançada do VACUUM")
             } catch (caught: CancellationException) {
-                assertSame(expectedCancel, caught)
+                // O StackTraceRecovery das coroutines clona CancellationException em debug; compara a mensagem.
+                assertEquals(expectedCancel.message, caught.message)
             }
             assertEquals(1, state.vacuumCalls.get())
 

@@ -559,7 +559,7 @@ class ShellInteractionTest : ShellHarness() {
         activity.shows("Editar cliente", "Salvar cliente")
         activity.click("Salvar cliente")
         activity.shows("Cliente salvo.")
-        Thread.sleep(4_500)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(4_500))
         settle()
         activity.doesNotShow("Cliente salvo.")
     }
