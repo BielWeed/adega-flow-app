@@ -63,6 +63,7 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowDialog
 import java.time.LocalDate
 import java.time.LocalTime
@@ -78,6 +79,7 @@ import kotlin.math.roundToInt
  */
 @RunWith(FreshSandboxRunner::class)
 @Config(sdk = [34], qualifiers = "w360dp-h900dp-xhdpi")
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
 class AdegaScreensBusyWcag0453Test : ClientesHarness() {
     private val zone: ZoneId = ZoneId.of("America/Sao_Paulo")
     private val fixedNow: Long = ZonedDateTime.of(
@@ -828,13 +830,15 @@ class AdegaScreensBusyWcag0453Test : ClientesHarness() {
         settle()
         clickInTop("Enviar")
         settle()
-        val scrollNode = topRoot().walk().firstOrNull {
-            it.config.contains(SemanticsProperties.VerticalScrollAxisRange)
-        }
-        if (scrollNode != null) {
-            val range = scrollNode.config[SemanticsProperties.VerticalScrollAxisRange]
-            assertTrue("maxValue não deve ficar em Int.MAX_VALUE após layout", range.maxValue() < Int.MAX_VALUE.toFloat())
-            assertTrue("scroll value deve ser finito e >= 0", range.value() >= 0f && range.value().isFinite())
-        }
+        val scrollNode = requireNotNull(
+            topRoot().walk().firstOrNull {
+                it.config.contains(SemanticsProperties.VerticalScrollAxisRange)
+            },
+        ) { "lista rolável de TestarRoboDialog deve existir após envio" }
+        val range = scrollNode.config[SemanticsProperties.VerticalScrollAxisRange]
+        val maxVal = range.maxValue()
+        val curVal = range.value()
+        assertTrue("maxValue deve ser finito e < Int.MAX_VALUE", maxVal.isFinite() && maxVal < Int.MAX_VALUE.toFloat())
+        assertTrue("scroll value deve ser finito e estar em 0..maxValue", curVal.isFinite() && curVal in 0f..maxVal)
     }
 }
