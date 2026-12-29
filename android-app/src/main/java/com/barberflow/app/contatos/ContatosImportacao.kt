@@ -5,6 +5,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.room.withTransaction
 import com.barberflow.app.clientes.isValidClientPhone
+import com.barberflow.app.clientes.hasCompletePhoneKey
 import com.barberflow.app.clientes.phoneComparisonKey
 import com.barberflow.app.clientesconversas.ClientesAcoes
 import com.barberflow.app.clientesconversas.FotoBloqueio
@@ -987,13 +988,13 @@ internal class ContatosImportacao(
                 for (numero in outro.numeros) {
                     val formas = numero.formasParaComparar()
                     if (formas.isEmpty()) continue
-                    val temDdd = formas.any { phoneComparisonKey(it).length >= 10 }
+                    val temDdd = formas.any(::hasCompletePhoneKey)
                     for (forma in formas) {
                         val key = phoneComparisonKey(forma)
                         if (key.isEmpty()) continue
                         val destino = when {
                             !temDdd -> deQuemNaoTemDddPorSufixo
-                            key.length >= 10 -> comDddPorSufixo
+                            hasCompletePhoneKey(forma) -> comDddPorSufixo
                             else -> semDddDeQuemTemDddPorSufixo
                         }
                         val balde = destino.getOrPut(key.takeLast(8)) { ArrayList(1) }
@@ -1009,7 +1010,7 @@ internal class ContatosImportacao(
                 for (numero in bloqueado.numeros) {
                     val formas = numero.formasParaComparar()
                     if (formas.isEmpty()) continue
-                    val temDdd = formas.any { phoneComparisonKey(it).length >= 10 }
+                    val temDdd = formas.any(::hasCompletePhoneKey)
                     var testadosNesteNumero: HashSet<Int>? = null
                     fun conferir(balde: ArrayList<Int>?) {
                         if (balde == null) return
@@ -1031,7 +1032,7 @@ internal class ContatosImportacao(
                         if (key.isEmpty()) continue
                         val sufixo = key.takeLast(8)
                         if (temDdd) {
-                            if (key.length >= 10) conferir(comDddPorSufixo[sufixo])
+                            if (hasCompletePhoneKey(forma)) conferir(comDddPorSufixo[sufixo])
                             conferir(deQuemNaoTemDddPorSufixo[sufixo])
                         } else {
                             conferir(comDddPorSufixo[sufixo])

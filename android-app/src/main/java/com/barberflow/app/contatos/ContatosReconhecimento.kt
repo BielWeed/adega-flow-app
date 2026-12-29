@@ -1,6 +1,7 @@
 package com.barberflow.app.contatos
 
 import com.barberflow.app.clientes.digitsOnly
+import com.barberflow.app.clientes.hasCompletePhoneKey
 import com.barberflow.app.clientes.normalizeSearchText
 import com.barberflow.app.clientes.phoneComparisonKey
 import com.barberflow.app.clientes.phoneMatchesDigitQuery
@@ -62,7 +63,6 @@ internal data class ContatoReconhecido(
 }
 
 private const val SUFIXO = 8
-private const val DIGITOS_COM_DDD = 10
 
 private fun sufixoDaChave(key: String): String = key.takeLast(SUFIXO)
 
@@ -85,7 +85,7 @@ private class ProcuraPorTelefone(clientes: List<ClientEntity>) {
             if (key.isEmpty()) continue
             when {
                 key.length < SUFIXO -> curtos += cliente
-                key.length >= DIGITOS_COM_DDD -> comDddPorSufixo.getOrPut(sufixoDaChave(key)) { ArrayList() } += cliente
+                hasCompletePhoneKey(cliente.phone) -> comDddPorSufixo.getOrPut(sufixoDaChave(key)) { ArrayList() } += cliente
                 else -> semDddPorSufixo.getOrPut(sufixoDaChave(key)) { ArrayList() } += cliente
             }
         }
@@ -109,7 +109,7 @@ private class ProcuraPorTelefone(clientes: List<ClientEntity>) {
         for (numero in contato.numeros) {
             val formas = numero.formasParaComparar()
             if (formas.isEmpty()) continue
-            val numeroTemDdd = formas.any { phoneComparisonKey(it).length >= DIGITOS_COM_DDD }
+            val numeroTemDdd = formas.any(::hasCompletePhoneKey)
             for (forma in formas) {
                 val key = phoneComparisonKey(forma)
                 if (key.isEmpty()) continue
@@ -117,7 +117,7 @@ private class ProcuraPorTelefone(clientes: List<ClientEntity>) {
                     conferir(curtos, forma)
                 } else {
                     val sufixo = sufixoDaChave(key)
-                    if (!numeroTemDdd || key.length >= DIGITOS_COM_DDD) {
+                    if (!numeroTemDdd || hasCompletePhoneKey(forma)) {
                         conferir(comDddPorSufixo[sufixo], forma)
                     }
                     conferir(semDddPorSufixo[sufixo], forma)
@@ -167,8 +167,8 @@ private class ProcuraPorTelefoneDaConversa private constructor(
             var numeroCasou = false
             var ultimoSufixo: String? = null
             for (forma in numero.formasParaComparar()) {
+                if (!hasCompletePhoneKey(forma)) continue
                 val key = phoneComparisonKey(forma)
-                if (key.length < DIGITOS_COM_DDD) continue
                 val sufixo = sufixoDaChave(key)
                 if (sufixo == ultimoSufixo) continue
                 ultimoSufixo = sufixo
@@ -259,10 +259,9 @@ private class ProcuraPorTelefoneDaConversa private constructor(
             val conversasPorSufixo = HashMap<String, MutableList<ConversaComTelefone>>()
             for (entrada in entradas) {
                 for (forma in entrada.numero.formasParaComparar()) {
+                    if (!hasCompletePhoneKey(forma)) continue
                     val key = phoneComparisonKey(forma)
-                    if (key.length >= DIGITOS_COM_DDD) {
-                        conversasPorSufixo.getOrPut(sufixoDaChave(key)) { ArrayList(1) } += entrada
-                    }
+                    conversasPorSufixo.getOrPut(sufixoDaChave(key)) { ArrayList(1) } += entrada
                 }
             }
             if (conversasPorSufixo.isEmpty()) return null

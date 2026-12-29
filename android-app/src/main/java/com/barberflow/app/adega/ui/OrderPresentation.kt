@@ -8,6 +8,7 @@ import com.barberflow.app.adega.domain.PaymentMethod
 import com.barberflow.app.adega.domain.Temperature
 import com.barberflow.app.adega.domain.OrdersTodaySummary
 import com.barberflow.app.adega.domain.summarizeOrders
+import com.barberflow.app.clientes.sanitizeClientDisplayNameOrNull
 import java.time.Instant
 import java.time.ZoneId
 
@@ -132,7 +133,7 @@ internal fun orderCardModel(
         OrderStatus.CANCELLED -> "CANCELADO"
     }
 
-    val customerName = o.customerNameSnapshot.trim().ifEmpty { DEFAULT_CUSTOMER_NAME }
+    val customerName = sanitizeClientDisplayNameOrNull(o.customerNameSnapshot) ?: DEFAULT_CUSTOMER_NAME
     val itemLines = order.items.map(::formatCardItemLine)
 
     val addressWithReference = listOf(o.deliveryAddress.trim(), o.deliveryReference.trim())

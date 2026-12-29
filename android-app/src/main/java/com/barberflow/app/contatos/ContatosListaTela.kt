@@ -112,6 +112,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogProperties
+import com.barberflow.app.clientes.normalizeSearchText
 import com.barberflow.app.data.ClientEntity
 import com.barberflow.app.data.MessagingBindingEntity
 import com.barberflow.app.ui.AoLadoOuEmbaixo
@@ -341,6 +342,8 @@ internal fun ContatosListaTela(
     val validas = remember(lista, marcas) { escolhasValidas(lista, marcas) }
     val chavesEscolhidas = remember(validas) { validas.mapTo(HashSet()) { it.contato.chave } }
     val busca = estado.busca
+    val buscaNormalizada = remember(busca) { normalizeSearchText(busca) }
+    val buscaAtiva = buscaNormalizada.isNotEmpty()
     val filtro = estado.filtro
     val contagens = remember(lista, busca, chavesEscolhidas) { contagensContatos(lista, busca, chavesEscolhidas) }
     // O subtítulo fala da agenda inteira, como em "Todos": com uma busca sem resultado, "Nenhum contato conversou com você" seria falso.
@@ -361,7 +364,7 @@ internal fun ContatosListaTela(
     val escolhasDeClientes = if (listaPronta) validas.count { it.tipo == TipoEscolha.CLIENTE } else marcas.values.count { it.tipo == TipoEscolha.CLIENTE }
     val escolhasDeBloqueados = if (listaPronta) validas.count { it.tipo == TipoEscolha.BLOQUEAR } else marcas.values.count { it.tipo == TipoEscolha.BLOQUEAR }
     val totalEscolhido = escolhasDeClientes + escolhasDeBloqueados
-    val grupoDoCartao = remember(visiveis, busca) { if (busca.isBlank()) null else grupoRepetidoUnico(visiveis) }
+    val grupoDoCartao = remember(visiveis, buscaAtiva) { if (!buscaAtiva) null else grupoRepetidoUnico(visiveis) }
 
     // Depois de girar, uma pergunta aberta espera a releitura com a tela à mostra: quem mexe em outra coisa desistiu dela.
     fun desistirDaPergunta() {
@@ -482,7 +485,7 @@ internal fun ContatosListaTela(
                     )
                     !listaPronta -> EsqueletoDaLista(anunciarLeitura = telaBaixa, textoLeitura = LISTA_CONFERINDO)
                     visiveis.isEmpty() -> when {
-                        busca.isNotBlank() -> EstadoVazio(
+                        buscaAtiva -> EstadoVazio(
                             icone = Icons.Outlined.Search,
                             titulo = ContatosTextos.nenhumContatoCom(busca.trim()),
                             texto = ContatosTextos.CONFIRA_O_NOME,
@@ -516,7 +519,7 @@ internal fun ContatosListaTela(
                             contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = 4.dp, bottom = 24.dp),
                         ) {
                             if (lidos != null && lidos.truncado) {
-                                item(key = "aviso-truncado") {
+                                item(key = "aviso-truncado", contentType = "aviso") {
                                     CartaoDeAviso(
                                         titulo = ContatosTextos.truncadoTitulo(TETO_CONTATOS),
                                         texto = ContatosTextos.TRUNCADO_TEXTO,
@@ -525,7 +528,7 @@ internal fun ContatosListaTela(
                                 }
                             }
                             if (podeMarcarTodos) {
-                                item(key = "marcar-todos") {
+                                item(key = "marcar-todos", contentType = "marcar-todos") {
                                     CartaoMarcarTodos(
                                         quantos = visiveis.size,
                                         onClick = { if (!salvando) estado.confirmarMarcar = true },
@@ -535,7 +538,7 @@ internal fun ContatosListaTela(
                                 }
                             }
                             if (grupoDoCartao != null) {
-                                item(key = "aviso-nome-repetido") {
+                                item(key = "aviso-nome-repetido", contentType = "aviso") {
                                     val nome = visiveis.first { contactNameKey(it.contato.nome) == grupoDoCartao }.contato.nome
                                     val quantos = tamanhoDosGrupos[grupoDoCartao] ?: 2
                                     CartaoDeAviso(
@@ -545,7 +548,11 @@ internal fun ContatosListaTela(
                                     )
                                 }
                             }
-                            itemsIndexed(visiveis, key = if (chavesUnicas) ({ _: Int, item: ContatoReconhecido -> item.chave }) else null) { i, item ->
+                            itemsIndexed(
+                                visiveis,
+                                key = if (chavesUnicas) ({ _: Int, item: ContatoReconhecido -> item.chave }) else null,
+                                contentType = { _, _ -> "contato" },
+                            ) { i, item ->
                                 val chaveDoNome = contactNameKey(item.contato.nome)
                                 ContatoLinha(
                                     item = item,
@@ -558,7 +565,7 @@ internal fun ContatosListaTela(
                                 )
                             }
                             if (grupoDoCartao != null) {
-                                item(key = "nota-cliente-liberado") {
+                                item(key = "nota-cliente-liberado", contentType = "nota") {
                                     Text(
                                         text = ContatosTextos.REPETIDO_CLIENTE_LIBERADO,
                                         style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp, lineHeight = 18.sp),
@@ -1194,8 +1201,8 @@ private fun SegmentoDoSeletor(
         !habilitado -> { fundo = CinzaDoFundoDesligado; traco = cores.outlineVariant; tinta = BarberColors.DarkCardLabel }
         selecionado && tipo == TipoEscolha.CLIENTE -> { fundo = BarberColors.ChipSelected; traco = BarberColors.ChipSelected; tinta = cores.onSecondary }
         bloquearMarcado -> { fundo = cores.errorContainer; traco = cores.error; tinta = cores.error }
-        // O contorno do seletor solto é o do tema esmaecido: o desenho usa um cinza-areia que o tema não tem.
-        else -> { fundo = cores.surface; traco = cores.outline.copy(alpha = 0.45f); tinta = cores.onSurfaceVariant }
+        // Contorno sólido do tema (outline >= 3:1 sobre surface para WCAG 1.4.11 de controle ativo).
+        else -> { fundo = cores.surface; traco = cores.outline; tinta = cores.onSurfaceVariant }
     }
     Box(
         modifier = modifier
