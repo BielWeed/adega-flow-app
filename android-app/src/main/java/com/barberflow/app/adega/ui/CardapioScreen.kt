@@ -276,8 +276,12 @@ internal fun CardapioScreen(db: AppDatabase, host: ScreenHost) {
     // "+ Categoria" (único item no começo) e escondia "Mais pedidos" (foto da Tarefa 6).
     val categoryChipsState = rememberLazyListState()
     val hasCategories = sortedCategories.isNotEmpty()
+    var initialCategoriesScrolled by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(hasCategories) {
-        if (hasCategories) categoryChipsState.scrollToItem(0)
+        if (hasCategories && !initialCategoriesScrolled) {
+            categoryChipsState.scrollToItem(0)
+            initialCategoriesScrolled = true
+        }
     }
     val effectiveCategoryId = remember(sortedCategories, selectedCategoryId) {
         val current = selectedCategoryId
