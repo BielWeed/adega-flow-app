@@ -3,6 +3,19 @@ package com.barberflow.app.update
 import android.content.Context
 import kotlinx.coroutines.CancellationException
 
+/** Retorno pendente dos Ajustes de `REQUEST_INSTALL_PACKAGES` após possível Process Death. */
+internal data class PendingPermissionReturn(
+    val versionCode: Int,
+    val requestedAtMs: Long,
+)
+
+/** Retrato de [PendingPermissionReturn] com janela monotônica opcional (se há `BOOT_COUNT`). */
+internal data class PendingPermissionReturnWindow(
+    val pending: PendingPermissionReturn,
+    val requestedAtElapsedMs: Long?,
+    val bootCount: Int?,
+)
+
 /** Persistência simples do instante da última checagem automática e da última atualização válida. */
 interface UpdateCheckTimestampStore {
     fun readLastCheckMs(): Long
@@ -23,7 +36,7 @@ class SharedPrefsUpdateCheckStore(context: Context) : UpdateCheckTimestampStore 
 
     override fun writeLastCheckMs(timestampMs: Long) {
         synchronized(STORE_LOCK) {
-            prefs.edit().putLong(KEY_LAST_CHECK_MS, timestampMs).apply()
+            prefs.edit().putLong(KEY_LAST_CHECK_MS, timestampMs).commit()
         }
     }
 
@@ -35,7 +48,7 @@ class SharedPrefsUpdateCheckStore(context: Context) : UpdateCheckTimestampStore 
         synchronized(STORE_LOCK) {
             val editor = prefs.edit()
             if (timestampMs <= 0L) editor.remove(KEY_LAST_FAILURE_MS) else editor.putLong(KEY_LAST_FAILURE_MS, timestampMs)
-            editor.apply()
+            editor.commit()
         }
     }
 
@@ -152,7 +165,7 @@ class SharedPrefsUpdateCheckStore(context: Context) : UpdateCheckTimestampStore 
 
     fun writeLastBackgroundCheckMs(timestampMs: Long) {
         synchronized(STORE_LOCK) {
-            prefs.edit().putLong(KEY_LAST_BACKGROUND_CHECK_MS, timestampMs).apply()
+            prefs.edit().putLong(KEY_LAST_BACKGROUND_CHECK_MS, timestampMs).commit()
         }
     }
 
@@ -163,7 +176,7 @@ class SharedPrefsUpdateCheckStore(context: Context) : UpdateCheckTimestampStore 
 
     fun writeLastBackgroundSuccessMs(timestampMs: Long) {
         synchronized(STORE_LOCK) {
-            prefs.edit().putLong(KEY_LAST_BACKGROUND_SUCCESS_MS, timestampMs).apply()
+            prefs.edit().putLong(KEY_LAST_BACKGROUND_SUCCESS_MS, timestampMs).commit()
         }
     }
 
@@ -301,6 +314,86 @@ class SharedPrefsUpdateCheckStore(context: Context) : UpdateCheckTimestampStore 
         }
     }
 
+    private fun readPendingPermissionReturnLocked(): PendingPermissionReturn? {
+        val versionCode = prefs.getInt(KEY_PENDING_PERMISSION_VERSION_CODE, -1)
+        val requestedAtMs = prefs.getLong(KEY_PENDING_PERMISSION_AT_MS, 0L)
+        if (versionCode <= 0 || requestedAtMs <= 0L) return null
+        return PendingPermissionReturn(versionCode = versionCode, requestedAtMs = requestedAtMs)
+    }
+
+    internal fun readPendingPermissionReturn(): PendingPermissionReturn? =
+        synchronized(STORE_LOCK) {
+            readPendingPermissionReturnLocked()
+        }
+
+    internal fun readPendingPermissionReturnWindow(): PendingPermissionReturnWindow? =
+        synchronized(STORE_LOCK) {
+            val pending = readPendingPermissionReturnLocked() ?: return@synchronized null
+            val hasElapsed = prefs.contains(KEY_PENDING_PERMISSION_ELAPSED_MS)
+            val hasBoot = prefs.contains(KEY_PENDING_PERMISSION_BOOT_COUNT)
+            val elapsed = if (hasElapsed) {
+                prefs.getLong(KEY_PENDING_PERMISSION_ELAPSED_MS, -1L)
+            } else {
+                -1L
+            }
+            val boot = if (hasBoot) prefs.getInt(KEY_PENDING_PERMISSION_BOOT_COUNT, -1) else -1
+            val validWindow = hasElapsed && hasBoot && elapsed >= 0L && boot >= 0
+            PendingPermissionReturnWindow(
+                pending = pending,
+                requestedAtElapsedMs = if (validWindow) elapsed else null,
+                bootCount = if (validWindow) boot else null,
+            )
+        }
+
+    fun writePendingPermissionReturn(
+        versionCode: Int,
+        requestedAtMs: Long,
+        requestedAtElapsedMs: Long? = null,
+        bootCount: Int? = null,
+    ) {
+        synchronized(STORE_LOCK) {
+            if (versionCode <= 0 || requestedAtMs <= 0L) {
+                clearPendingPermissionReturn()
+                return
+            }
+            // commit() síncrono: Android 11+ pode matar o processo ao conceder REQUEST_INSTALL_PACKAGES.
+            val editor = prefs.edit()
+                .putInt(KEY_PENDING_PERMISSION_VERSION_CODE, versionCode)
+                .putLong(KEY_PENDING_PERMISSION_AT_MS, requestedAtMs)
+            if (requestedAtElapsedMs != null && requestedAtElapsedMs >= 0L &&
+                bootCount != null && bootCount >= 0
+            ) {
+                editor
+                    .putLong(KEY_PENDING_PERMISSION_ELAPSED_MS, requestedAtElapsedMs)
+                    .putInt(KEY_PENDING_PERMISSION_BOOT_COUNT, bootCount)
+            } else {
+                if (prefs.contains(KEY_PENDING_PERMISSION_ELAPSED_MS)) {
+                    editor.remove(KEY_PENDING_PERMISSION_ELAPSED_MS)
+                }
+                if (prefs.contains(KEY_PENDING_PERMISSION_BOOT_COUNT)) {
+                    editor.remove(KEY_PENDING_PERMISSION_BOOT_COUNT)
+                }
+            }
+            editor.commit()
+        }
+    }
+
+    fun clearPendingPermissionReturn() {
+        synchronized(STORE_LOCK) {
+            val hasVersion = prefs.contains(KEY_PENDING_PERMISSION_VERSION_CODE)
+            val hasAtMs = prefs.contains(KEY_PENDING_PERMISSION_AT_MS)
+            val hasElapsed = prefs.contains(KEY_PENDING_PERMISSION_ELAPSED_MS)
+            val hasBoot = prefs.contains(KEY_PENDING_PERMISSION_BOOT_COUNT)
+            if (!hasVersion && !hasAtMs && !hasElapsed && !hasBoot) return
+            val editor = prefs.edit()
+                .remove(KEY_PENDING_PERMISSION_VERSION_CODE)
+                .remove(KEY_PENDING_PERMISSION_AT_MS)
+            if (hasElapsed) editor.remove(KEY_PENDING_PERMISSION_ELAPSED_MS)
+            if (hasBoot) editor.remove(KEY_PENDING_PERMISSION_BOOT_COUNT)
+            editor.commit()
+        }
+    }
+
     companion object {
         /** Lock folha único por arquivo [PREFS_NAME]: nunca adquirir `scopeLock` nem `UpdateNotification.LOCK` dentro. */
         private val STORE_LOCK = Any()
@@ -323,6 +416,12 @@ class SharedPrefsUpdateCheckStore(context: Context) : UpdateCheckTimestampStore 
         internal const val KEY_CACHED_ISSUED_AT: String = "cached_update_manifest_issued_at"
         internal const val KEY_CACHED_ISSUED_AT_VERSION: String = "cached_update_manifest_issued_at_version"
         internal const val KEY_MAX_MANIFEST_ISSUED_AT: String = "max_manifest_issued_at"
+        internal const val KEY_PENDING_PERMISSION_VERSION_CODE: String = "pending_permission_version_code"
+        internal const val KEY_PENDING_PERMISSION_AT_MS: String = "pending_permission_at_ms"
+        internal const val KEY_PENDING_PERMISSION_ELAPSED_MS: String =
+            "pending_permission_elapsed_ms"
+        internal const val KEY_PENDING_PERMISSION_BOOT_COUNT: String =
+            "pending_permission_boot_count"
         internal const val KEY_ACTIVE_INSTALL_SESSION_ID: String = "active_install_session_id"
         internal const val KEY_ACTIVE_INSTALL_VERSION_CODE: String = "active_install_version_code"
         internal const val KEY_ACTIVE_INSTALL_VERSION_NAME: String = "active_install_version_name"

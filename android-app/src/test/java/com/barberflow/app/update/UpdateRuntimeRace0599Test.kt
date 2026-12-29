@@ -115,13 +115,23 @@ class UpdateRuntimeRace0599Test {
     }
 
     @Test(timeout = 30_000)
-    fun `onResumeInUpdatePanel skips launching dead session without clearing activeSessionId for late events`() {
-        val (_, v6) = writeApk(6)
+    fun `onResumeInUpdatePanel cleans up dead session abandons outside lock preserves apk and ignores late events`() {
+        val (apk6, v6) = writeApk(6)
+        val activeSessionIdField = UpdateRuntime::class.java
+            .getDeclaredField("activeSessionId")
+            .apply { isAccessible = true }
         val checkerCalls = AtomicInteger(0)
+        val abandoned = Collections.synchronizedList(mutableListOf<Int>())
         UpdateRuntime.sessionInfoChecker = { _, id ->
             checkerCalls.incrementAndGet()
+            assertFalse("sessionInfoChecker não pode rodar com scopeLock", UpdateRuntime.holdsScopeLockForTest())
             id != 610
         }
+        UpdateRuntime.sessionAbandoner = { _, id ->
+            assertFalse("sessionAbandoner não pode rodar com scopeLock", UpdateRuntime.holdsScopeLockForTest())
+            abandoned += id
+        }
+        store.writeActiveInstallSession(sessionId = 610, update = v6)
         UpdateRuntime.setAwaitingInstallForTest(v6, sessionId = 610)
         UpdateInstaller.dispatchInstallEvent(
             InstallCallbackEvent.PendingUserAction(
@@ -133,17 +143,20 @@ class UpdateRuntimeRace0599Test {
 
         UpdateRuntime.onResumeInUpdatePanel(app)
         assertEquals(1, checkerCalls.get())
+        assertEquals(listOf(610), abandoned)
         assertNull("sessão morta não deve reabrir diálogo", shadowOf(app).nextStartedActivity)
-        assertEquals(UpdateCheckState.AwaitingConfirmation(v6), UpdateRuntime.state.value)
+        assertEquals(-1, activeSessionIdField.getInt(UpdateRuntime))
+        assertNull(UpdateRuntime.activeInstallUpdateForTest())
+        assertNull(store.readActiveInstallSession())
+        assertTrue("APK conferido deve ser preservado", apk6.exists())
+        assertEquals(UpdateCheckState.Available(v6), UpdateRuntime.state.value)
+        assertEquals(v6, UpdateRuntime.availableBannerUpdate.value)
 
-        // Broadcast tardio da sessão 610 ainda é aceito porque activeSessionId foi preservado.
+        // Broadcast tardio da sessão 610 é ignorado porque activeSessionId foi limpo.
         UpdateInstaller.dispatchInstallEvent(
             InstallCallbackEvent.Failed(610, UpdateFailureReason.INSTALL_CANCELLED),
         )
-        assertEquals(
-            UpdateCheckState.InstallFailed(UpdateFailureReason.INSTALL_CANCELLED, v6),
-            UpdateRuntime.state.value,
-        )
+        assertEquals(UpdateCheckState.Available(v6), UpdateRuntime.state.value)
     }
 
     @Test(timeout = 30_000)
