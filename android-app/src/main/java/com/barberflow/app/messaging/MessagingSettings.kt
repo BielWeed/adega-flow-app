@@ -8,6 +8,7 @@ import android.security.keystore.KeyProperties
 import android.util.Log
 import com.barberflow.app.adega.conversation.OrderConversationCoordinator
 import com.barberflow.app.adega.data.ANONYMIZED_CLIENT_NAME
+import com.barberflow.app.contatos.stripIgnoredNameProbeCodePoints
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.DataMaintenanceLock
 import com.barberflow.app.data.OutboxEntity
@@ -18,6 +19,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.security.KeyStore
 import java.security.SecureRandom
+import java.text.Normalizer
 import java.util.Base64
 import java.util.Locale
 import javax.crypto.Cipher
@@ -1369,7 +1371,7 @@ class TestReplyProcessor(
             settings.diagnostic("Evento antigo ou data inválida; resposta ignorada.")
             return@withLock
         }
-        if (message.body.trim().lowercase(Locale.ROOT) != "teste adega flow") {
+        if (!isTestCommand(message.body)) {
             settings.diagnostic("Evento observado; não é o comando de teste.")
             return@withLock
         }
@@ -1382,6 +1384,20 @@ class TestReplyProcessor(
     }
     companion object {
         private val processing = Mutex()
+        private const val TEST_COMMAND = "teste adega flow"
+        private val TEST_COMMAND_SPACES = Regex("[\\s\\p{Zs}\\u0085]+")
+        private const val TEST_COMMAND_EDGE_TRIM = "*_~`!?., "
+        internal fun isTestCommand(value: CharSequence?): Boolean {
+            if (value == null) return false
+            val normalized = Normalizer.normalize(
+                stripIgnoredNameProbeCodePoints(value.toString()),
+                Normalizer.Form.NFC,
+            )
+                .replace(TEST_COMMAND_SPACES, " ")
+                .trim { it in TEST_COMMAND_EDGE_TRIM }
+                .lowercase(Locale.ROOT)
+            return normalized == TEST_COMMAND
+        }
         const val REPLY = "Adega Flow: resposta de teste recebida. Nenhum pedido foi criado."
     }
 }

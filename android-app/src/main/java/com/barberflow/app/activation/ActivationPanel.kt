@@ -209,6 +209,7 @@ fun ActivationPanel(
     var feedbackIsError by rememberSaveable { mutableStateOf(false) }
     var activationBaselineReady by rememberSaveable { mutableStateOf(false) }
     var lastActiveLicenseKey by rememberSaveable { mutableStateOf<String?>(null) }
+    var lastFeedbackZoneId by rememberSaveable { mutableStateOf(zone.id) }
     var pendingAttemptId by rememberSaveable { mutableStateOf(0L) }
     val whatsappTapGuard = remember { AtomicLong(-1L) }
     val finalButtonTapGuard = remember { AtomicLong(-1L) }
@@ -225,6 +226,7 @@ fun ActivationPanel(
         feedbackIsError = doneResult != ActivationResult.ACTIVATED
         if (doneResult == ActivationResult.ACTIVATED) {
             lastActiveLicenseKey = doneView.activeLicenseKey()
+            lastFeedbackZoneId = currentZone.id
             activationBaselineReady = true
             input = ""
         }
@@ -273,8 +275,19 @@ fun ActivationPanel(
                 activationBaselineReady = true
             } else if (activeLicenseKey != lastActiveLicenseKey) {
                 lastActiveLicenseKey = activeLicenseKey
+                if (!feedbackIsError) {
+                    feedback = ""
+                }
                 if (activeLicenseKey != null) {
                     input = ""
+                }
+            }
+        }
+        LaunchedEffect(zone.id) {
+            if (zone.id != lastFeedbackZoneId) {
+                lastFeedbackZoneId = zone.id
+                if (!feedbackIsError) {
+                    feedback = ""
                 }
             }
         }
@@ -466,7 +479,7 @@ fun ActivationPanel(
         if (feedback.isNotBlank()) {
             Text(
                 text = feedback,
-                color = if (feedback == problemMessage && feedbackIsError) {
+                color = if (feedbackIsError) {
                     MaterialTheme.colorScheme.error
                 } else {
                     Color.Unspecified

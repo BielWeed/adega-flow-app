@@ -9,6 +9,7 @@ import android.os.RemoteException
 import android.os.UserHandle
 import androidx.core.app.NotificationCompat
 import androidx.core.app.Person
+import com.barberflow.app.contatos.stripIgnoredNameProbeCodePoints
 import kotlinx.coroutines.CancellationException
 import java.security.MessageDigest
 import java.util.Locale
@@ -166,7 +167,7 @@ object OperationalNotificationParser {
                 .setKey(platformUser.key).setUri(platformUser.uri).build()
         } else style.user
         val self = personIdentity(identityUser)
-        val selfName = identityUser.name?.toString()?.trim()
+        val selfName = identityUser.name?.toString()?.trim()?.takeIf(::hasVisibleBody)
         val peers = mutableSetOf<Pair<OperationalIdentitySource, String>>()
         var label = "Conversa"
         var hasPeerMessage = false
@@ -185,7 +186,7 @@ object OperationalNotificationParser {
             if (message.timestamp <= 0) return null
             val person = message.person
             val identity = person?.let { personIdentity(it) }
-            val senderName = person?.name?.toString()?.trim()
+            val senderName = person?.name?.toString()?.trim()?.takeIf(::hasVisibleBody)
             val own = person == null ||
                 (self != null && identity == self) ||
                 (identity == null && !selfName.isNullOrEmpty() && senderName == selfName)
@@ -204,7 +205,7 @@ object OperationalNotificationParser {
                     peers += identity
                 }
                 if (peers.size > 1 || (anonymousName != null && peers.isNotEmpty())) return null
-                val candidateLabel = person?.name?.toString()?.let { takeSafe(it, 160) }?.takeIf { it.isNotBlank() }
+                val candidateLabel = person?.name?.toString()?.let { takeSafe(it, 160) }?.takeIf(::hasVisibleBody)
                 if (candidateLabel != null) label = candidateLabel
                 hasPeerMessage = true
                 person?.uri?.takeIf { it.isNotBlank() }?.let { peerUri = it }
@@ -216,7 +217,7 @@ object OperationalNotificationParser {
             // é o dono escrevendo. Ela segue cortada, para o robô reconhecer a fala do dono e se calar.
             if (fullBody != null && fullBody.length > MAX_BODY && !own) continue
             val rawBody = fullBody?.let { if (it.length > MAX_BODY) truncateWithEllipsis(it, MAX_BODY) else it }
-            val body = rawBody?.takeIf { it.isNotBlank() }
+            val body = rawBody?.takeIf(::hasVisibleBody)
                 ?: if (hasMediaData) {
                     mime?.trim()?.takeIf { it.isNotEmpty() && it.length <= MAX_BODY } ?: "media"
                 } else if (!own) {
@@ -260,6 +261,21 @@ object OperationalNotificationParser {
     private fun trimNonText(body: String): String = body.trim {
         it.isWhitespace() || it == '\uFE0F' || it == '\u200E' || it == '\u200F' || it == '\uFEFF'
     }
+
+    private fun isBlankOrVariation(c: Char): Boolean =
+        c.isISOControl() ||
+            c.isWhitespace() ||
+            Character.isSpaceChar(c) ||
+            c == '\u00A0' || c == '\u2007' || c == '\u202F' || c == '\uFE0F'
+
+    /**
+     * Indica se [body] contém conteúdo visível após ignorar marcas invisíveis/bidi, ZWJ, seletores de variação,
+     * fillers invisíveis e tags Unicode (`Cf`) via [stripIgnoredNameProbeCodePoints] (preservados no `rawBody`
+     * original para não quebrar emojis ZWJ/bandeiras), além de caracteres de controle (`\p{Cc}`) e espaços
+     * (incluindo NBSP, figure space e narrow NBSP).
+     */
+    private fun hasVisibleBody(body: String): Boolean =
+        stripIgnoredNameProbeCodePoints(body).any { !isBlankOrVariation(it) }
 
     private fun isNonTextBody(body: String): Boolean {
         val trimmed = trimNonText(body)
