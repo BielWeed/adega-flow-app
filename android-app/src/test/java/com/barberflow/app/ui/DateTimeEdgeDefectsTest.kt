@@ -105,7 +105,7 @@ class DateTimeEdgeDefectsTest : ShellHarness() {
         return found ?: error("dia $dayOfMonth/$year não encontrado no DatePicker; textos: ${texts(this)}")
     }
 
-    @Test
+    @Test(timeout = 30_000)
     fun `H3 HealthPanel formats dismissed confirmation warning in business timezone instead of device timezone`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val settings = MessagingSettings(context)
@@ -150,7 +150,7 @@ class DateTimeEdgeDefectsTest : ShellHarness() {
         }
     }
 
-    @Test
+    @Test(timeout = 30_000)
     fun `Instalacao warns on Funcionamento for another Brazilian offset and stays quiet for Fortaleza or foreign zone`() {
         val previousTimeZone = TimeZone.getDefault()
         val mismatchText = "O celular e a adega estão em horários diferentes. Toque aqui para conferir."

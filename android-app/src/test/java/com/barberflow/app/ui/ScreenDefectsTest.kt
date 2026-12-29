@@ -158,7 +158,7 @@ class ScreenDefectsTest : ShellHarness() {
     }
 
     @Config(sdk = [34], qualifiers = "w360dp-h400dp")
-    @Test
+    @Test(timeout = 30_000)
     fun `navigating between Instalacao items starts the next item at the top`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         context.getSharedPreferences("conversas_ui", Context.MODE_PRIVATE).edit().clear().commit()
@@ -185,7 +185,7 @@ class ScreenDefectsTest : ShellHarness() {
         )
     }
 
-    @Test
+    @Test(timeout = 30_000)
     fun `rotation preserves unsaved timezone selection in Funcionamento when saved zone is not Brasilia`() {
         runBlocking {
             db.dao().saveSettings(BotSettingsEntity(timezone = "America/Manaus"))
@@ -206,8 +206,7 @@ class ScreenDefectsTest : ShellHarness() {
 
         val rotated = recreateActivity()
         rotated.shows("Atual: Amazonas, Rondônia e Roraima", "Acre")
-        Thread.sleep(50)
-        settle()
+        repeat(3) { settle() }
         assertTrue("a escolha não salva (Acre) precisa sobreviver à rotação", rotated.isSelected("Acre"))
         assertFalse(rotated.isSelected("Amazonas, Rondônia e Roraima"))
         assertEquals("America/Manaus", runBlocking { db.dao().settingsValue()?.timezone })
@@ -217,8 +216,7 @@ class ScreenDefectsTest : ShellHarness() {
         assertTrue(rotated.isSelected("Horário de Brasília"))
         val rotatedBrasilia = recreateActivity()
         rotatedBrasilia.shows("Atual: Amazonas, Rondônia e Roraima", "Horário de Brasília")
-        Thread.sleep(50)
-        settle()
+        repeat(3) { settle() }
         assertTrue(
             "a escolha não salva (Horário de Brasília) precisa sobreviver à rotação",
             rotatedBrasilia.isSelected("Horário de Brasília"),
@@ -233,7 +231,7 @@ class ScreenDefectsTest : ShellHarness() {
         assertEquals("America/Rio_Branco", saved?.timezone)
     }
 
-    @Test
+    @Test(timeout = 30_000)
     fun `rotation keeps client edit and the client conversation sheet open`() {
         val chatId = "wa:" + "8".repeat(56) + "12345678"
         runBlocking {
@@ -259,7 +257,7 @@ class ScreenDefectsTest : ShellHarness() {
         conversasRotated.shows("Corrigir", "Lucas Zap")
     }
 
-    @Test
+    @Test(timeout = 30_000)
     fun `client phone validation rejects invalid phones and accepts empty or valid ones in Clientes`() {
         val phoneErrorText = "Informe de 8 a 15 dígitos, sem letras, ou deixe em branco."
 
@@ -273,8 +271,7 @@ class ScreenDefectsTest : ShellHarness() {
             clientes.setText("Telefone", invalid)
             clientes.click("Adicionar cliente")
             clientes.shows(phoneErrorText)
-            Thread.sleep(100)
-            settle()
+            repeat(3) { settle() }
             assertTrue("telefone inválido '$invalid' não pode salvar cliente", runBlocking { db.dao().clients().first() }.isEmpty())
         }
 

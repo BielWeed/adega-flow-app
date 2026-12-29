@@ -1,5 +1,6 @@
 package com.barberflow.app.instalacao
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -35,6 +36,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -92,6 +94,15 @@ internal fun FuncionamentoPanel(
 ) {
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
+    val executionState = LocalOperationalExecutionState.current
+    val currentExecutionState by rememberUpdatedState(executionState)
+    val busyNow by rememberUpdatedState(busy)
+    val busyEffective = busy || executionState?.busy == true
+    fun isBusyNow(): Boolean =
+        busyNow ||
+            currentExecutionState?.busy == true ||
+            currentExecutionState?.inFlight?.get() == true
+    BackHandler(enabled = busyEffective) {}
     val settings = remember(context) { MessagingSettings(context) }
 
     val robot by rememberRobotStatus(db)
@@ -140,7 +151,7 @@ internal fun FuncionamentoPanel(
                     // Sem o contador a linha some; o resto da tela segue.
                 }
                 diagnosticNowMs = System.currentTimeMillis()
-                delay(3_000L)
+                withContext(Dispatchers.Main.immediate) { delay(3_000L) }
             }
         }
     }
@@ -260,9 +271,10 @@ internal fun FuncionamentoPanel(
                             }
                         }
                         OutlinedButton(
-                            enabled = !busy,
+                            enabled = !busyEffective,
                             modifier = Modifier.heightIn(min = 48.dp),
                             onClick = {
+                                if (isBusyNow()) return@OutlinedButton
                                 val shownWarnings = dismissedWarnings
                                 execute {
                                     val result = finishDespiteRotation {
@@ -319,7 +331,6 @@ internal fun FuncionamentoPanel(
         }
     }
 
-    val executionState = LocalOperationalExecutionState.current
     val executionFailureSeq = executionState?.failureSeq ?: 0
     val executionCommitSeq = executionState?.commitSeq ?: 0
     var timezoneTouched by rememberSaveable { mutableStateOf(false) }
@@ -422,8 +433,9 @@ internal fun FuncionamentoPanel(
                     TimezoneOptionCard(
                         option = option,
                         selected = selectedZoneId == option.id,
-                        enabled = !busy,
+                        enabled = !busyEffective,
                         onSelect = {
+                            if (isBusyNow()) return@TimezoneOptionCard
                             savingZoneId = null
                             timezoneTouched = true
                             selectedZoneId = option.id
@@ -435,9 +447,9 @@ internal fun FuncionamentoPanel(
             GuiaPrimaryStepButton(
                 label = "Salvar horário",
                 // Antes de ler o banco, a tela mostra o fuso padrão: salvar aqui trocaria Manaus por São Paulo.
-                enabled = !busy && zoneLoaded,
+                enabled = !busyEffective && zoneLoaded,
                 onClick = save@{
-                    if (busy || executionState?.inFlight?.get() == true) return@save
+                    if (isBusyNow()) return@save
                     val chosenZoneId = selectedZoneId.trim()
                     zoneIdAtSaveStart = zone.id
                     timezoneFailureSeq = executionState?.failureSeq ?: 0
@@ -467,8 +479,8 @@ internal fun FuncionamentoPanel(
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 56.dp)
-                    .clickable(enabled = !busy, role = Role.Button) {
-                        if (!busy) supportToolsOpen = !supportToolsOpen
+                    .clickable(enabled = !busyEffective, role = Role.Button) {
+                        if (!isBusyNow()) supportToolsOpen = !supportToolsOpen
                     }
                     .semantics { stateDescription = if (supportToolsOpen) "Expandido" else "Recolhido" }
                     .padding(horizontal = 16.dp, vertical = 14.dp),
@@ -516,6 +528,7 @@ internal fun FuncionamentoPanel(
                         onAcknowledged = {
                             refreshTick++
                         },
+                        hostBusy = busyEffective,
                     )
                 }
             }
@@ -629,7 +642,11 @@ private fun TimezoneOptionCard(
     enabled: Boolean,
     onSelect: () -> Unit,
 ) {
-    val borderColor = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+    val borderColor = when {
+        selected -> MaterialTheme.colorScheme.primary
+        enabled -> MaterialTheme.colorScheme.outline
+        else -> MaterialTheme.colorScheme.outlineVariant
+    }
     val borderWidth = if (selected) 2.dp else 1.dp
     val backgroundColor = if (selected) MaterialTheme.colorScheme.surface else GuiaCardFutureBackground
 

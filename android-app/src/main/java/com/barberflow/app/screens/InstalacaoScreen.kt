@@ -38,6 +38,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -51,7 +52,10 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import com.barberflow.app.BuildConfig
+import com.barberflow.app.CopiaLimpezaPendente
+import com.barberflow.app.LocalOperationalExecutionState
 import com.barberflow.app.activation.ActivationPanel
+import com.barberflow.app.activation.ActivationUiAttemptState
 import com.barberflow.app.adega.ui.AdegaOnboarding
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.instalacao.ChecklistItemRow
@@ -93,9 +97,11 @@ import com.barberflow.app.ui.shell.SubHeader
 import com.barberflow.app.ui.theme.BarberColors
 import com.barberflow.app.update.UpdatePanel
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.time.ZoneId
 
@@ -136,6 +142,14 @@ internal fun InstalacaoScreen(
 ) {
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
+    val executionState = LocalOperationalExecutionState.current
+    val currentExecutionState by rememberUpdatedState(executionState)
+    val busyNow by rememberUpdatedState(host.busy)
+    val hostOrExecBusy = host.busy || executionState?.busy == true
+    fun isBusyNow(): Boolean =
+        busyNow ||
+            currentExecutionState?.busy == true ||
+            currentExecutionState?.inFlight?.get() == true
 
     val robotPoll = rememberRobotStatusSamples(db)
     val polledSample by robotPoll.sample
@@ -166,7 +180,7 @@ internal fun InstalacaoScreen(
                 } catch (_: Exception) {
                     InstallationHealth(outbox = null, batteryRestricted = null, failed = true)
                 }
-                delay(3_000L)
+                withContext(Dispatchers.Main.immediate) { delay(3_000L) }
             }
         }
     }
@@ -224,41 +238,51 @@ internal fun InstalacaoScreen(
     // A mesma porta de Clientes: messaging/RobotToggle.kt (em Dispatchers.IO, via host.execute).
     // Nunca altera operationalEnabled (aceite no passo a passo) nem bot_settings.paused.
     val toggleRobot: (Boolean) -> Unit = { turnOn ->
-        val appContext = context.applicationContext ?: context
-        host.execute {
-            val resultado = finishDespiteRotation {
-                if (turnOn) ligarRobo(appContext, db) else desligarRobo(appContext)
-            }
-            if (currentCoroutineContext().isActive) {
-                val refreshed = try {
-                    readRobotStatus(appContext, db)
-                } catch (_: CancellationException) {
-                    null
-                } catch (_: Exception) {
-                    null
-                }
-                updateScreenAfterSave {
-                    toggledRobot = refreshed?.let {
-                        ToggledRobotOverride(
-                            clearAfterPollSeq = robotPoll.currentStartedSeq(),
-                            status = it,
-                        )
+        if (!isBusyNow()) {
+            val appContext = context.applicationContext ?: context
+            host.execute {
+                val resultado = finishDespiteRotation {
+                    val res = if (turnOn) ligarRobo(appContext, db) else desligarRobo(appContext)
+                    if (turnOn && (!res.aviso || res.mensagem.startsWith("Serviço de notificações desconectado."))) {
+                        CopiaLimpezaPendente.dispensarPendenciaRobo(db)
                     }
-                    healthRefresh++
+                    res
                 }
+                if (currentCoroutineContext().isActive) {
+                    val refreshed = try {
+                        readRobotStatus(appContext, db)
+                    } catch (_: CancellationException) {
+                        null
+                    } catch (_: Exception) {
+                        null
+                    }
+                    updateScreenAfterSave {
+                        toggledRobot = refreshed?.let {
+                            ToggledRobotOverride(
+                                clearAfterPollSeq = robotPoll.currentStartedSeq(),
+                                status = it,
+                            )
+                        }
+                        healthRefresh++
+                    }
+                }
+                if (resultado.aviso) throw FeedbackNotice(resultado.mensagem)
+                resultado.mensagem
             }
-            if (resultado.aviso) throw FeedbackNotice(resultado.mensagem)
-            resultado.mensagem
         }
     }
 
     Column(Modifier.fillMaxSize()) {
-        SubHeader("Instalação", onBack) {
+        SubHeader("Instalação", { if (!isBusyNow()) onBack() }, backEnabled = !hostOrExecBusy) {
             OutlinedButton(
-                onClick = { onOpen(InstallItem.AJUDA) },
+                onClick = { if (!isBusyNow()) onOpen(InstallItem.AJUDA) },
+                enabled = !hostOrExecBusy,
                 modifier = Modifier.heightIn(min = 48.dp),
                 shape = CircleShape,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                border = BorderStroke(
+                    1.dp,
+                    if (!hostOrExecBusy) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.outlineVariant,
+                ),
                 colors = ButtonDefaults.outlinedButtonColors(
                     containerColor = MaterialTheme.colorScheme.surface,
                     contentColor = MaterialTheme.colorScheme.onSurface,
@@ -287,11 +311,14 @@ internal fun InstalacaoScreen(
                 ) {
                     GuiaPrimaryStepButton(
                         label = rotuloBotao(pendentes, total = totalEtapas),
+                        enabled = !hostOrExecBusy,
                         onClick = {
-                            when (pendentes.first()) {
-                                EtapaInstalacao.ATIVACAO -> onOpen(InstallItem.ATIVACAO)
-                                EtapaInstalacao.ROBO -> host.navigate(Destination.RoboGuia)
-                                EtapaInstalacao.BATERIA -> host.navigate(Destination.Bateria)
+                            if (!isBusyNow()) {
+                                when (pendentes.first()) {
+                                    EtapaInstalacao.ATIVACAO -> onOpen(InstallItem.ATIVACAO)
+                                    EtapaInstalacao.ROBO -> host.navigate(Destination.RoboGuia)
+                                    EtapaInstalacao.BATERIA -> host.navigate(Destination.Bateria)
+                                }
                             }
                         },
                     )
@@ -310,7 +337,7 @@ internal fun InstalacaoScreen(
             if (shouldShowSummaryCard(summary)) {
                 InstalacaoSummaryCard(
                     summary = summary,
-                    onAction = host.navigate,
+                    onAction = { dest -> if (!isBusyNow()) host.navigate(dest) },
                 )
             }
 
@@ -327,7 +354,8 @@ internal fun InstalacaoScreen(
                     if (index > 0) InstalacaoDivider()
                     ChecklistItemRow(
                         item = item,
-                        onClick = { host.navigate(item.target) },
+                        onClick = { if (!isBusyNow()) host.navigate(item.target) },
+                        enabled = !hostOrExecBusy,
                     )
                 }
                 Spacer(Modifier.height(4.dp))
@@ -337,14 +365,17 @@ internal fun InstalacaoScreen(
             InstalacaoCard {
                 RobotToggleRow(
                     state = switchState,
-                    busy = host.busy,
+                    busy = hostOrExecBusy,
                     onToggle = toggleRobot,
-                    onFix = host.navigate,
+                    onFix = { dest -> if (!isBusyNow()) host.navigate(dest) },
                     onForcePause = { toggleRobot(false) },
                 )
             }
 
-            ConversasEmClientesCard(onClick = { host.navigate(Destination.Tab(MainTab.CLIENTES)) })
+            ConversasEmClientesCard(
+                onClick = { if (!isBusyNow()) host.navigate(Destination.Tab(MainTab.CLIENTES)) },
+                enabled = !hostOrExecBusy,
+            )
 
             InstalacaoSectionHeader("Este aparelho")
             InstalacaoCard {
@@ -354,31 +385,37 @@ internal fun InstalacaoScreen(
                     subtitle = funcionamentoRow.subtitle,
                     trailingLabel = funcionamentoRow.trailingLabel,
                     trailingColor = funcionamentoStatusColor,
-                    onClick = { onOpen(InstallItem.FUNCIONAMENTO) },
+                    onClick = { if (!isBusyNow()) onOpen(InstallItem.FUNCIONAMENTO) },
+                    enabled = !hostOrExecBusy,
                 )
                 InstalacaoDivider()
                 InstalacaoActionRow(
                     icon = Icons.Outlined.Archive,
                     title = InstallItem.COPIA.label,
                     subtitle = "Exportar, restaurar ou apagar dados locais",
-                    onClick = { onOpen(InstallItem.COPIA) },
+                    onClick = { if (!isBusyNow()) onOpen(InstallItem.COPIA) },
+                    enabled = !hostOrExecBusy,
                 )
                 InstalacaoDivider()
                 InstalacaoActionRow(
                     icon = Icons.Outlined.SystemUpdate,
                     title = InstallItem.ATUALIZACOES.label,
                     subtitle = "Versão ${BuildConfig.VERSION_NAME} instalada",
-                    onClick = { onOpen(InstallItem.ATUALIZACOES) },
+                    onClick = { if (!isBusyNow()) onOpen(InstallItem.ATUALIZACOES) },
+                    enabled = !hostOrExecBusy,
                 )
             }
 
             TextButton(
                 onClick = {
-                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(PRIVACY_POLICY_URL))
-                    if (!startSettingsActivitySafely(context, intent)) {
-                        Toast.makeText(context, PRIVACY_POLICY_FALLBACK_MESSAGE, Toast.LENGTH_SHORT).show()
+                    if (!isBusyNow()) {
+                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(PRIVACY_POLICY_URL))
+                        if (!startSettingsActivitySafely(context, intent)) {
+                            Toast.makeText(context, PRIVACY_POLICY_FALLBACK_MESSAGE, Toast.LENGTH_SHORT).show()
+                        }
                     }
                 },
+                enabled = !hostOrExecBusy,
                 modifier = Modifier
                     .align(Alignment.CenterHorizontally)
                     .heightIn(min = 48.dp),
@@ -396,13 +433,13 @@ internal fun InstalacaoScreen(
  * O toque abre a aba Clientes sem pedir filtro: quem chega daqui veio olhar a lista toda, não "Com você".
  */
 @Composable
-private fun ConversasEmClientesCard(onClick: () -> Unit) {
+private fun ConversasEmClientesCard(onClick: () -> Unit, enabled: Boolean = true) {
     InstalacaoCard {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = 56.dp)
-                .clickable(role = Role.Button, onClick = onClick)
+                .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -448,16 +485,30 @@ internal fun InstalacaoItemScreen(
     onProximoEtapa: ((EtapaInstalacao) -> Unit)? = null,
     backBlocked: Boolean = false,
 ) {
-    val effectiveBackBlocked = backBlocked || (
-        host.busy && (
-            item == InstallItem.COPIA ||
-                item == InstallItem.FUNCIONAMENTO
-            )
-        )
-    val safeOnBack: () -> Unit = { if (!effectiveBackBlocked) onBack() }
+    val executionState = LocalOperationalExecutionState.current
+    val currentExecutionState by rememberUpdatedState(executionState)
+    val busyNow by rememberUpdatedState(host.busy)
+    val hostOrExecBusy = host.busy || executionState?.busy == true
+    val blocksBackOnHostBusy = item == InstallItem.COPIA ||
+        item == InstallItem.FUNCIONAMENTO
+    val effectiveBackBlocked = backBlocked ||
+        (item == InstallItem.COPIA && copia.isFilePickerInFlight()) ||
+        (item == InstallItem.ATIVACAO && ActivationUiAttemptState.isInFlight) ||
+        (blocksBackOnHostBusy && hostOrExecBusy)
+    val isBlockedNow: () -> Boolean = {
+        effectiveBackBlocked ||
+            (item == InstallItem.COPIA && copia.isFilePickerInFlight()) ||
+            (item == InstallItem.ATIVACAO && ActivationUiAttemptState.isInFlight) ||
+            (blocksBackOnHostBusy && (
+                busyNow ||
+                    currentExecutionState?.busy == true ||
+                    currentExecutionState?.inFlight?.get() == true
+                ))
+    }
+    val safeOnBack: () -> Unit = { if (!isBlockedNow()) onBack() }
     val backDispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
     val onHeaderBack: () -> Unit = {
-        if (!effectiveBackBlocked) {
+        if (!isBlockedNow()) {
             if (backDispatcher?.hasEnabledCallbacks() == true) {
                 backDispatcher.onBackPressed()
             } else {
@@ -479,12 +530,12 @@ internal fun InstalacaoItemScreen(
                     InstallItem.FUNCIONAMENTO -> FuncionamentoPanel(
                         db = db,
                         zone = data.zone,
-                        busy = host.busy,
+                        busy = hostOrExecBusy,
                         execute = host.execute,
                         zoneLoaded = data.botSettingsLoaded,
                     )
                     InstallItem.ATUALIZACOES -> UpdatePanel()
-                    InstallItem.COPIA -> CopiaPanel(host.busy, copia)
+                    InstallItem.COPIA -> CopiaPanel(hostOrExecBusy, copia)
                     InstallItem.AJUDA -> AdegaOnboarding(
                         db = db,
                         onNavigate = host.navigate,

@@ -45,6 +45,7 @@ import com.barberflow.app.data.BancoDanificado
 import com.barberflow.app.data.DanoNoBanco
 import com.barberflow.app.data.DataMaintenanceLock
 import com.barberflow.app.data.SaidaDoDano
+import com.barberflow.app.data.withContextExactVm
 import com.barberflow.app.instalacao.GuiaPrimaryStepButton
 import com.barberflow.app.messaging.MessagingSettings
 import com.barberflow.app.messaging.clearLocalDataAndStopRobotExtras
@@ -139,7 +140,7 @@ internal fun DadosDanificadosTela(
             var atualizarFalha = false
             var falhaFinal: Pair<DanoNoBanco, String>? = null
             try {
-                withContext(NonCancellable + Dispatchers.IO) {
+                withContextExactVm(NonCancellable + Dispatchers.IO) {
                     when (BancoDanificado.tirar(context, vista)) {
                         SaidaDoDano.LIBERADO -> {
                             limparPendencia = true
@@ -158,6 +159,8 @@ internal fun DadosDanificadosTela(
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
+            } catch (vm: VirtualMachineError) {
+                throw vm
             } catch (_: Throwable) {
                 atualizarFalha = true
                 falhaFinal = vista to MENSAGEM_FALHA_CONCLUIR
@@ -193,12 +196,12 @@ internal fun DadosDanificadosTela(
             var atualizarFalha = false
             var falhaFinal: Pair<DanoNoBanco, String>? = null
             try {
-                withContext(NonCancellable + Dispatchers.IO) {
+                withContextExactVm(NonCancellable + Dispatchers.IO) {
                     vistaAtual = BancoDanificado.prepararRecuperacao(context, db, vista)
                     val mesmaOuRenomeada = BancoDanificado.mesmaMarca(vistaAtual, vista) ||
                         (vistaAtual.hora == vista.hora && vistaAtual.guardado)
                     if (!mesmaOuRenomeada) {
-                        return@withContext
+                        return@withContextExactVm
                     }
                     when (trabalho(vistaAtual)) {
                         RestoreCompletion.COMPLETE -> {
@@ -237,6 +240,8 @@ internal fun DadosDanificadosTela(
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
+            } catch (vm: VirtualMachineError) {
+                throw vm
             } catch (erro: Throwable) {
                 val marcaDaFalha = BancoDanificado.observar(context).value?.takeIf { it.hora == vista.hora } ?: vistaAtual
                 atualizarFalha = true

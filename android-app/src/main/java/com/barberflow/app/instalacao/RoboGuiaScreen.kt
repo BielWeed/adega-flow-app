@@ -67,6 +67,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import com.barberflow.app.AppStartup
+import com.barberflow.app.CopiaLimpezaPendente
 import com.barberflow.app.activation.ActivationRuntime
 import com.barberflow.app.adega.data.storeRegistered
 import com.barberflow.app.adega.ui.UNREGISTERED_STORE_WARNING
@@ -302,7 +303,7 @@ fun RoboGuiaScreen(
             while (true) {
                 atualizarEstados()
                 licencaAtiva = lerLicencaAtiva(appContext)
-                delay(POLL_INTERVAL_MS)
+                withContext(Dispatchers.Main.immediate) { delay(POLL_INTERVAL_MS) }
             }
         }
     }
@@ -381,7 +382,7 @@ fun RoboGuiaScreen(
         if (androidSuportado && progresso.passoAtual == 3) {
             demorandoConectar = false
             withContext(Dispatchers.IO) { AppStartup.rebindListener(appContext) }
-            delay(REBIND_WAIT_MS)
+            withContext(Dispatchers.Main.immediate) { delay(REBIND_WAIT_MS) }
             demorandoConectar = true
         } else {
             demorandoConectar = false
@@ -436,7 +437,9 @@ fun RoboGuiaScreen(
                             )
                             if (podeLigarRobo(termo, permissao, licenca, whatsappBusiness, suportado) && cadastrada) {
                                 roboGuiaAntesDeLigarHook()
-                                settings.setPausedByOwner(appContext, false)
+                                CopiaLimpezaPendente.dispensarPendenciaRoboApos(db = db) {
+                                    settings.setPausedByOwner(appContext, false)
+                                }
                                 RobotWatchdog.ensureArmed(appContext)
                                 KeepAlive.start(appContext)
                                 LigarRoboResultado(
@@ -640,8 +643,12 @@ fun RoboGuiaScreen(
                                             try {
                                                 val (atualizado, pausadoAgora) = finishDespiteRotation {
                                                     withContext(Dispatchers.IO) {
-                                                        settings.operationalEnabled = true
-                                                        settings.operationalEnabled to settings.paused
+                                                        CopiaLimpezaPendente.dispensarPendenciaRoboApos(
+                                                            db = db,
+                                                        ) {
+                                                            settings.operationalEnabled = true
+                                                            settings.operationalEnabled to settings.paused
+                                                        }
                                                     }
                                                 }
                                                 actionState.resultadoTermo = RoboGuiaVisitDelivery(visitId, atualizado to pausadoAgora)
@@ -903,6 +910,7 @@ internal data class RoboGuiaVisitDelivery<T>(
 internal class RoboGuiaActionState {
     var salvandoTermo: Boolean by mutableStateOf(false)
     var ligandoRobo: Boolean by mutableStateOf(false)
+    val isBusy: Boolean get() = salvandoTermo || ligandoRobo
     var resultadoTermo: RoboGuiaVisitDelivery<Pair<Boolean, Boolean>>? by mutableStateOf(null)
     var erroTermo: RoboGuiaVisitDelivery<Pair<String, Int?>>? by mutableStateOf(null)
     var resultadoLigar: RoboGuiaVisitDelivery<LigarRoboResultado>? by mutableStateOf(null)
@@ -966,7 +974,7 @@ private fun Context.findRoboGuiaActivity(): ComponentActivity? {
 }
 
 @Composable
-private fun rememberRoboGuiaActionState(): RoboGuiaActionState {
+internal fun rememberRoboGuiaActionState(): RoboGuiaActionState {
     val context = LocalContext.current
     val activity = remember(context) { context.findRoboGuiaActivity() }
     return remember(activity) {

@@ -169,7 +169,7 @@ internal fun rememberEtapasPendentes(): List<EtapaInstalacao>? {
                 } catch (_: Exception) {
                     null
                 }
-                delay(1_500L)
+                withContext(Dispatchers.Main.immediate) { delay(1_500L) }
             }
         }
     }
@@ -330,6 +330,7 @@ internal fun ChecklistItemRow(
     item: ChecklistItem,
     onClick: (() -> Unit)?,
     modifier: Modifier = Modifier,
+    enabled: Boolean = true,
 ) {
     val circleColor = when (item.state) {
         CheckState.OK -> BarberColors.Ok
@@ -357,7 +358,7 @@ internal fun ChecklistItemRow(
         .fillMaxWidth()
         .heightIn(min = 56.dp)
         .let { base ->
-            if (onClick != null) base.clickable(role = Role.Button, onClick = onClick) else base
+            if (onClick != null) base.clickable(enabled = enabled, role = Role.Button, onClick = onClick) else base
         }
         .semantics { stateDescription = accessibilityState }
         .padding(horizontal = 16.dp, vertical = 12.dp)
@@ -568,12 +569,13 @@ internal fun InstalacaoActionRow(
     modifier: Modifier = Modifier,
     trailingLabel: String? = null,
     trailingColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
+    enabled: Boolean = true,
 ) {
     Row(
         modifier = modifier
             .fillMaxWidth()
             .heightIn(min = 56.dp)
-            .clickable(role = Role.Button, onClick = onClick)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

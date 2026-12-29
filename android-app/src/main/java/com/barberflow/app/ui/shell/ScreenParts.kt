@@ -43,13 +43,23 @@ private val ScreenMargin = 24.dp
 
 /** Pílula "Instalação" (engrenagem + texto): o único caminho para o que é técnico. */
 @Composable
-fun InstalacaoPill(onClick: () -> Unit, modifier: Modifier = Modifier, label: String = "Instalação", icon: Boolean = true) {
+fun InstalacaoPill(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    label: String = "Instalação",
+    icon: Boolean = true,
+    enabled: Boolean = true,
+) {
     Surface(
         onClick = onClick,
+        enabled = enabled,
         modifier = modifier.heightIn(min = 48.dp),
         shape = CircleShape,
         color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        border = BorderStroke(
+            1.dp,
+            if (enabled) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.outlineVariant,
+        ),
     ) {
         Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
             if (icon) {
