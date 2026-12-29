@@ -15,6 +15,7 @@ import java.util.concurrent.CancellationException
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.runBlocking
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -78,6 +79,11 @@ class ContatosLeitorTest {
     fun preparar() {
         ContatosProviderFalso.zerar()
         Robolectric.setupContentProvider(ContatosProviderFalso::class.java, ContactsContract.AUTHORITY)
+    }
+
+    @After
+    fun limpar() {
+        ContatosProviderFalso.zerar()
     }
 
     private fun linha(
@@ -394,5 +400,60 @@ class ContatosLeitorTest {
 
         assertEquals(listOf("99877-1203", "(11) 99877-1203"), contatos.getValue("k-a").numeros.map { it.numero })
         assertEquals(listOf("011 3245-6789,12"), contatos.getValue("k-b").numeros.map { it.numero })
+    }
+
+    @Test(timeout = 30_000)
+    fun `the cut at 5000 keeps non-contiguous short homonyms outside collator folding`() {
+        val base = (0 until 4999).map { i -> linha(i.toLong(), "k$i", "Contato %04d".format(i), "(34) 9%08d".format(i)) }
+        val maiuscula = linha(9001, "k-o-mai", "\u00D8", "(34) 99000-9001")
+        val intermediaria = linha(9002, "k-o-a", "\u00D8a", "(34) 99000-9002")
+        val minuscula = linha(9003, "k-o-min", "\u00F8", "(34) 99000-9003")
+
+        // No Collator(pt-BR, SECONDARY), "Ø" < "Øa" < "ø", mas contactNameKey("Ø") == contactNameKey("ø").
+        ContatosProviderFalso.linhas = (base + maiuscula + intermediaria + minuscula).reversed()
+        val lidos = lidos()
+
+        assertEquals(5001, lidos.contatos.size)
+        assertTrue(lidos.truncado)
+        assertTrue(lidos.contatos.any { it.chave == "k-o-mai" })
+        assertTrue(lidos.contatos.any { it.chave == "k-o-min" })
+        assertTrue(lidos.contatos.none { it.chave == "k-o-a" })
+    }
+
+    @Test(timeout = 30_000)
+    fun `the cut at 5000 negative controls exclude contacts strictly past the ceiling and keep untruncated ties`() {
+        val base5000 = (0 until 5000).map { i -> linha(i.toLong(), "k$i", "%04d".format(i), "(34) 9%08d".format(i)) }
+        val extra1 = linha(9002, "k-o-mai", "\u00D8", "(34) 99000-9002")
+        val extra2 = linha(9003, "k-o-min", "\u00F8", "(34) 99000-9003")
+        ContatosProviderFalso.linhas = (base5000 + extra1 + extra2).reversed()
+
+        val aposTeto = lidos()
+        assertEquals(5000, aposTeto.contatos.size)
+        assertTrue(aposTeto.truncado)
+        assertTrue(aposTeto.contatos.none { it.chave in setOf("k-o-mai", "k-o-min") })
+
+        val base4999 = (0 until 4999).map { i -> linha(i.toLong(), "k$i", "%04d".format(i), "(34) 9%08d".format(i)) }
+        val ze1 = linha(9005, "k-ze-1", "Zé Silva", "(34) 99000-9005")
+        val ze2 = linha(9006, "k-ze-2", "zé silva", "(34) 99000-9006")
+        ContatosProviderFalso.linhas = (base4999 + ze1 + ze2).reversed()
+
+        val todosComEmpate = lidos()
+        assertEquals(5001, todosComEmpate.contatos.size)
+        assertFalse(todosComEmpate.truncado)
+        assertEquals(listOf("k-ze-1", "k-ze-2"), todosComEmpate.contatos.takeLast(2).map { it.chave })
+    }
+
+    @Test(timeout = 30_000)
+    fun `reading 10000 contacts completes within timeout and keeps ceiling`() {
+        ContatosProviderFalso.linhas = (0 until 10_000).map { i ->
+            linha(i.toLong(), "k$i", "Contato %05d".format(i), "(34) 9%08d".format(i))
+        }.reversed()
+
+        val lidos = lidos()
+
+        assertEquals(TETO_CONTATOS, lidos.contatos.size)
+        assertTrue(lidos.truncado)
+        assertEquals("Contato 00000", lidos.contatos.first().nome)
+        assertEquals("Contato 04999", lidos.contatos.last().nome)
     }
 }

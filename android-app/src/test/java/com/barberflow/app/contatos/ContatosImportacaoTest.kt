@@ -1780,11 +1780,14 @@ class ContatosImportacaoTest {
 
     @Test
     fun `blocking a name that already has a marker with another seed reuses it and never creates a second marker`() {
-        // O marcador do nome já existe, mas com outra semente (ex.: o de um cliente que foi removido). O contato novo não cria outro.
+        // Na tela o marcador órfão pelo nome já marca a linha e esconde o seletor; aqui a escolha vem de antes do marcador
+        // existir (corrida), provando que a importação continua reutilizando o marcador sem criar um segundo.
+        val escolhas = daTela(listOf(mae), cliqueBloquear(mae))
+        assertEquals(1, escolhas.escolhas.size)
         runBlocking { dao.saveMessagingBinding(marcador(preBlockId("cliente:c-removido"), "Mãe")) }
         fonte.leitura = lidos(listOf(mae))
 
-        val recibo = recibo(gravar(daTela(listOf(mae), cliqueBloquear(mae))))
+        val recibo = recibo(gravar(escolhas))
 
         assertEquals(listOf(MotivoPulo.TEM_MARCADOR), pulados(recibo).map { it.motivo })
         assertEquals(0, recibo.bloqueados)
@@ -2350,12 +2353,17 @@ class ContatosImportacaoTest {
 
     @Test
     fun `H6 a contact whose name is already held by a marker without client never becomes a client`() {
-        // O cliente foi bloqueado antes de escrever e depois removido: sobra o marcador do NOME (semente "cliente:<id>"), sem cliente.
-        // marcadorId só conhece preBlockId(chave do contato) e "cliente:<id> do cliente achado pelo telefone": aqui não vê nada.
+        // Na tela o marcador órfão pelo nome já marca a linha e esconde o seletor (alinhado ao TEM_MARCADOR da importação).
+        // Aqui simulamos a escolha montada antes de o marcador existir, garantindo defesa em profundidade na importação.
+        val escolhas = daTela(listOf(mae), cliqueCliente(mae))
+        assertEquals(1, escolhas.escolhas.size)
         runBlocking { dao.saveMessagingBinding(marcador(preBlockId("cliente:c-removido"), "Mãe")) }
         fonte.leitura = lidos(listOf(mae))
-        val escolhas = daTela(listOf(mae), cliqueCliente(mae))
-        assertEquals("a tela ainda oferece Cliente: só o nome liga este contato ao marcador", 1, escolhas.escolhas.size)
+        val reconhecidoComMarcador = runBlocking {
+            reconhecerContatos(listOf(mae), clientes.allClients(), clientes.allMessagingBindings(), truncado = false).single()
+        }
+        assertEquals(preBlockId("cliente:c-removido"), reconhecidoComMarcador.marcadorId)
+        assertFalse("com marcador órfão pelo nome o seletor fica oculto", reconhecidoComMarcador.temSeletor())
 
         val recibo = recibo(gravar(escolhas))
 
