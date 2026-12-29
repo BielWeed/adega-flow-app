@@ -481,6 +481,45 @@ class ParsersUnicodeContatos0453Test {
         }
     }
 
+    @Test(timeout = 30_000)
+    fun `ContatosRenomeSync skips merged target in snapshot to preserve inherited clientId`() = runBlocking {
+        val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).allowMainThreadQueries().build()
+        try {
+            val dao = db.dao()
+            dao.saveClient(ClientEntity("c-1", "Ana", "(34) 99000-0001"))
+            val m1 = marker(preBlockId("cliente:c-1"), "Ana", clientId = "c-1")
+            val m2 = marker(preBlockId("k-ana-nova"), "Ana", clientId = null)
+            assertTrue(m1.conversationId < m2.conversationId)
+            dao.saveMessagingBinding(m1)
+            dao.saveMessagingBinding(m2)
+
+            val res = ContatosRenomeSync(
+                db,
+                FonteFalsa(
+                    LeituraContatos.Lidos(
+                        listOf(
+                            ContatoCelular(
+                                1L,
+                                "k-ana-nova",
+                                "Ana Nova",
+                                listOf(NumeroContato("(34) 99000-0001", null, Phone.TYPE_MOBILE, null)),
+                            ),
+                        ),
+                        truncado = false,
+                    ),
+                ),
+            ).sincronizar() as ResultadoRenomeSync.Concluido
+
+            assertEquals(1, res.marcadoresAtualizados)
+            assertNull(dao.messagingBinding(m1.conversationId))
+            val destino = requireNotNull(dao.messagingBinding(m2.conversationId))
+            assertEquals("Ana Nova", destino.displayLabel)
+            assertEquals("c-1", destino.clientId)
+        } finally {
+            db.close()
+        }
+    }
+
     @Test
     fun `PixKey does not treat plus-prefixed email as foreign phone`() {
         assertFalse(isForeignPhoneKey("+pix@adega.com"))

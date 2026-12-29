@@ -269,7 +269,9 @@ internal class ContatosRenomeSync(
         val marcadores = clientes.contactPreBlocks()
         if (marcadores.isEmpty()) return 0
         val catalogo = catalogo()
+        val fundidos = HashSet<String>()
         for (marcador in marcadores) {
+            if (marcador.conversationId in fundidos) continue
             val chaveDoRotulo = chaveDe(marcador.displayLabel)
             val porChave = indice.contatoPorHash(marcador.conversationId)
             val contato: ContatoCelular
@@ -309,6 +311,9 @@ internal class ContatosRenomeSync(
             }
             val rotulo = if (chaveDe(contato.nome) == chaveDoRotulo) marcador.displayLabel else nomeParaOrigem(contato.nome) ?: continue
             val gravacao = gravarMarcador(marcador, novoId, rotulo) ?: continue
+            if (gravacao.idFinal != marcador.conversationId) {
+                fundidos += gravacao.idFinal
+            }
             catalogo.atualizarMarcador(
                 idAntigo = marcador.conversationId,
                 rotuloAntigo = marcador.displayLabel,
