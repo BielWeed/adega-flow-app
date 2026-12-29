@@ -57,6 +57,8 @@ class PedidosCardapioPerfBusy0451Test {
             .allowMainThreadQueries()
             .setQueryCallback(
                 RoomDatabase.QueryCallback { sql, bindArgs ->
+                    // Ignora consultas assíncronas do InvalidationTracker do Room para evitar corrida com capturedQueries.clear().
+                    if (sql.contains("room_table_modification_log", ignoreCase = true)) return@QueryCallback
                     capturedQueries.add(CapturedQuery(sql, bindArgs.toList()))
                 },
                 Executor { it.run() },
