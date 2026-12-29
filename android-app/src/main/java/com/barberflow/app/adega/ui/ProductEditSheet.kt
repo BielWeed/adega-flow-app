@@ -1367,11 +1367,14 @@ internal fun ProductEditSheet(
                     removedExistingVariantIds = removedExistingVariantIds + workDraft.id
                 }
                 variants = variants.filterNot { it.id == workDraft.id }
-                variantErrors = variantErrors - workDraft.id
+                val nextVariantErrors = variantErrors - workDraft.id
+                variantErrors = nextVariantErrors
                 work = emptyList()
                 workErrors = VariantFieldErrors()
                 variantsError = null
-                sheetError = null
+                if (nextVariantErrors.isEmpty()) {
+                    sheetError = null
+                }
             },
             onDismiss = {
                 work = emptyList()

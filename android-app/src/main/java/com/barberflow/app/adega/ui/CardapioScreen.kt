@@ -277,8 +277,10 @@ internal fun CardapioScreen(db: AppDatabase, host: ScreenHost) {
     val categoryChipsState = rememberLazyListState()
     val hasCategories = sortedCategories.isNotEmpty()
     var initialCategoriesScrolled by rememberSaveable { mutableStateOf(false) }
-    LaunchedEffect(hasCategories) {
-        if (hasCategories && !initialCategoriesScrolled) {
+    LaunchedEffect(catalogLoaded, hasCategories) {
+        if (catalogLoaded && !hasCategories) {
+            initialCategoriesScrolled = false
+        } else if (hasCategories && !initialCategoriesScrolled) {
             categoryChipsState.scrollToItem(0)
             initialCategoriesScrolled = true
         }
