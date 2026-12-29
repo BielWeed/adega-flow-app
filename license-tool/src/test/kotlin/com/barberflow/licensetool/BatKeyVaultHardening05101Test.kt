@@ -195,12 +195,17 @@ class BatKeyVaultHardening05101Test {
         val text = String(bytes, Charsets.US_ASCII)
         assertFalse("nenhum LF solto", Regex("(?<!\r)\n").containsMatchIn(text))
         assertTrue(text.contains("setlocal EnableExtensions DisableDelayedExpansion"))
-        assertFalse(text.contains("EnableDelayedExpansion"))
+        val isolatedVaultEcho = "setlocal EnableDelayedExpansion\r\necho Fica anotado em: !VAULT!\\registro.csv\r\nendlocal"
+        assertEquals(2, Regex("EnableDelayedExpansion", RegexOption.IGNORE_CASE).findAll(text).count())
+        assertEquals(2, text.split(isolatedVaultEcho).size - 1)
+        assertFalse(text.contains("echo Fica anotado em: %VAULT%"))
         assertTrue(text.contains("AdegaFlow-Licencas"))
         assertTrue(text.contains("if not defined JAVA_HOME goto :java_jbr"))
         assertTrue(text.contains("lib.tmp"))
         assertTrue(text.contains("lib.bak"))
-        assertTrue(text.contains("call \"%ROOT%gradlew.bat\" --no-daemon -q :license-tool:installDist"))
+        assertTrue(text.contains("pushd \"%ROOT%\" || goto :tool_fail"))
+        assertTrue(text.contains("call \".\\gradlew.bat\" --no-daemon -q :license-tool:installDist"))
+        assertFalse(text.contains("call \"%ROOT%gradlew.bat\""))
         for (watched in listOf(
             "license-tool\\src\\main",
             "license-tool\\build.gradle.kts",

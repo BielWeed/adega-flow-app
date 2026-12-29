@@ -41,7 +41,14 @@ class PaidBatScriptTest {
         assertFalse("nenhuma quebra de linha solta (LF sem CR)", Regex("(?<!\r)\n").containsMatchIn(text))
         assertFalse("nenhum CR solto", Regex("\r(?!\n)").containsMatchIn(text))
         assertTrue(text.contains("setlocal EnableExtensions DisableDelayedExpansion"))
-        assertFalse("expansão atrasada ligada quebraria o nome do cliente com !", text.contains("EnableDelayedExpansion"))
+        val isolatedVaultEcho = "setlocal EnableDelayedExpansion\r\necho Fica anotado em: !VAULT!\\registro.csv\r\nendlocal"
+        assertEquals(
+            "expansão atrasada só pode existir nos 2 blocos isolados do echo do registro",
+            2,
+            Regex("EnableDelayedExpansion", RegexOption.IGNORE_CASE).findAll(text).count(),
+        )
+        assertEquals(2, text.split(isolatedVaultEcho).size - 1)
+        assertFalse(text.contains("echo Fica anotado em: %VAULT%"))
     }
 
     @Test
