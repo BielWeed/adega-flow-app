@@ -70,8 +70,10 @@ class RegisterReadersHardeningTest {
         val file = File(tempFolder.root, "adversarial.csv")
         file.writeText(adversarial, Charsets.UTF_8)
 
+        // Em RegisterCsvReader, um candidato > 16.384 caracteres com TOKEN_PREFIX falha fechado no leitor pago
+        // (sem backtracking) e é ignorado no leitor de teste grátis.
         val paid = PaidRegisterReader.read(file.toPath(), device)
-        assertEquals(PaidHistory.Loaded(latestPaidExpiresAt = expiresAt, hasLifetime = false), paid)
+        assertEquals(PaidHistory.Unreadable, paid)
 
         val trial = TrialRegisterReader.read(file.toPath(), device)
         assertEquals(TrialHistory.None, trial)

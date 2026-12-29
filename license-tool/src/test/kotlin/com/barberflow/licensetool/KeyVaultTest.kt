@@ -8,8 +8,19 @@ import java.io.PrintStream
 import java.io.RandomAccessFile
 import com.sun.nio.file.ExtendedOpenOption
 import java.nio.ByteBuffer
+import java.nio.file.FileAlreadyExistsException
+import java.nio.file.FileSystemException
 import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.nio.file.Path
 import java.nio.file.StandardOpenOption
+import java.nio.file.attribute.AclEntryPermission
+import java.nio.file.attribute.AclEntryType
+import java.nio.file.attribute.AclFileAttributeView
+import java.nio.file.attribute.PosixFileAttributeView
+import java.nio.file.attribute.PosixFilePermissions
+import java.nio.file.attribute.UserPrincipalNotFoundException
+import java.util.EnumSet
 import java.security.KeyFactory
 import java.security.MessageDigest
 import java.security.Signature
@@ -375,7 +386,7 @@ class KeyVaultTest {
     }
 
     @Test
-    fun vault_createRefusesWhenOnlyKidExists_andDeletesKidWhenPrivateKeyWriteFails() {
+    fun vault_createRefusesWhenOnlyKidExists_andDeletesPrivateKeyWhenKidWriteFails() {
         val onlyKidDir = File(tempFolder.root, "cofre-so-kid").apply { mkdirs() }
         val existingKid = File(onlyKidDir, KeyVault.KID_FILE).apply { writeText("kid-existente", Charsets.UTF_8) }
         val err = assertThrows(IllegalStateException::class.java) {
@@ -385,18 +396,329 @@ class KeyVaultTest {
         assertEquals("kid-existente", existingKid.readText(Charsets.UTF_8))
         assertFalse(File(onlyKidDir, KeyVault.PRIVATE_KEY_FILE).exists())
 
-        val rollbackDir = File(tempFolder.root, "cofre-rollback-kid")
+        val rollbackDir = File(tempFolder.root, "cofre-rollback-pk8")
         val failingVault = KeyVault(rollbackDir) { _, _ ->
-            throw java.io.IOException("Falha simulada ao gravar chave-venda.pk8")
+            throw java.io.IOException("Falha simulada ao gravar chave-venda.kid")
         }
         assertThrows(java.io.IOException::class.java) {
             failingVault.create("kid-rollback")
         }
         assertFalse(
-            "chave-venda.kid deve ser apagado se a gravação da .pk8 falhar",
-            File(rollbackDir, KeyVault.KID_FILE).exists(),
+            "chave-venda.pk8 deve ser apagada se a gravação do .kid falhar",
+            File(rollbackDir, KeyVault.PRIVATE_KEY_FILE).exists(),
         )
-        assertFalse(File(rollbackDir, KeyVault.PRIVATE_KEY_FILE).exists())
+        assertFalse(File(rollbackDir, KeyVault.KID_FILE).exists())
+
+        val raceDir = File(tempFolder.root, "cofre-race-suppressed")
+        val raceVault = KeyVault(raceDir) { kidPath, _ ->
+            Files.writeString(kidPath, "kid-vencedor", Charsets.UTF_8)
+            val pkPath = File(raceDir, KeyVault.PRIVATE_KEY_FILE).toPath()
+            Files.delete(pkPath)
+            Files.createDirectory(pkPath)
+            Files.writeString(pkPath.resolve("bloqueio"), "x", Charsets.UTF_8)
+            throw FileAlreadyExistsException(kidPath.toString())
+        }
+        val raceErr = assertThrows(IllegalStateException::class.java) {
+            raceVault.create("kid-perdedor")
+        }
+        assertTrue(raceErr.message!!.contains("Já existe uma chave de venda"))
+        assertEquals(1, raceErr.suppressed.size)
+        assertEquals("kid-vencedor", Files.readString(File(raceDir, KeyVault.KID_FILE).toPath(), Charsets.UTF_8))
+    }
+
+    @Test
+    fun vault_recordCreatesRestrictedRegisterAndBackupAndPreservesExistingRegister() {
+        val dir = File(tempFolder.root, "cofre-reg-permissoes").apply { mkdirs() }
+        val views = dir.toPath().fileSystem.supportedFileAttributeViews()
+        val isWindows = System.getProperty("os.name").startsWith("Windows")
+
+        // Prepara a pasta existente com permissão aberta para provar que registro.csv não herda ACE ampla.
+        if ("posix" in views) {
+            Files.setPosixFilePermissions(dir.toPath(), PosixFilePermissions.fromString("rwxr-xr-x"))
+        } else if (isWindows && "acl" in views) {
+            val process = ProcessBuilder("icacls", dir.absolutePath, "/grant", "*S-1-1-0:(OI)(CI)(R)")
+                .redirectErrorStream(true)
+                .start()
+            val output = process.inputStream.readBytes().toString(Charsets.UTF_8)
+            assertEquals("icacls falhou em $dir: $output", 0, process.waitFor())
+        }
+
+        val vault = KeyVault(dir)
+        val register = File(dir, KeyVault.REGISTER_FILE)
+        val backup = File(dir, KeyVault.REGISTER_BACKUP_FILE)
+
+        // 1ª gravação: cria registro.csv com 0600 (POSIX) ou ACL owner-only com DELETE (Windows).
+        vault.record("COD-1", "lic-1", "tok.1.sig", cliente = "Um", emitidoEm = Instant.parse("2026-12-28T12:00:00Z"))
+        assertTrue(register.isFile)
+        val afterFirst = register.readBytes()
+        assertRestrictedRegisterFile(register)
+
+        // 2ª gravação: cria registro.csv.bak também restrito contendo o estado anterior.
+        vault.record("COD-2", "lic-2", "tok.2.sig", cliente = "Dois", emitidoEm = Instant.parse("2026-12-28T12:01:00Z"))
+        assertTrue(backup.isFile)
+        assertArrayEquals(afterFirst, backup.readBytes())
+        assertRestrictedRegisterFile(register)
+        assertRestrictedRegisterFile(backup)
+
+        // registro.csv preexistente: preserva conteúdo e permissões existentes sem recriar.
+        val existingDir = File(tempFolder.root, "cofre-reg-preexistente").apply { mkdirs() }
+        val existingRegister = File(existingDir, KeyVault.REGISTER_FILE)
+        val existingBytes = "\uFEFF${KeyVault.CSV_HEADER}\n2026-12-27T10:00:00Z,Antigo,COD-0,lic-0,tok.0.sig,permanente,\n"
+            .toByteArray(Charsets.UTF_8)
+        existingRegister.writeBytes(existingBytes)
+        val posixBefore = if ("posix" in views) {
+            Files.setPosixFilePermissions(existingRegister.toPath(), PosixFilePermissions.fromString("rw-r--r--"))
+            PosixFilePermissions.toString(
+                Files.getFileAttributeView(existingRegister.toPath(), PosixFileAttributeView::class.java)
+                    .readAttributes().permissions(),
+            )
+        } else {
+            null
+        }
+        val aclBefore = if ("posix" !in views && isWindows && "acl" in views) {
+            val process = ProcessBuilder("icacls", existingRegister.absolutePath, "/grant", "*S-1-1-0:(R)")
+                .redirectErrorStream(true)
+                .start()
+            val output = process.inputStream.readBytes().toString(Charsets.UTF_8)
+            assertEquals("icacls falhou em $existingRegister: $output", 0, process.waitFor())
+            Files.getFileAttributeView(existingRegister.toPath(), AclFileAttributeView::class.java).acl.toList()
+        } else {
+            null
+        }
+
+        KeyVault(existingDir).record("COD-N", "lic-n", "tok.n.sig", cliente = "Novo", emitidoEm = Instant.parse("2026-12-28T12:02:00Z"))
+        val updatedBytes = existingRegister.readBytes()
+        assertTrue(updatedBytes.size > existingBytes.size)
+        assertArrayEquals(existingBytes, updatedBytes.copyOfRange(0, existingBytes.size))
+        assertArrayEquals(existingBytes, File(existingDir, KeyVault.REGISTER_BACKUP_FILE).readBytes())
+        assertRestrictedRegisterFile(File(existingDir, KeyVault.REGISTER_BACKUP_FILE))
+        if (posixBefore != null) {
+            val posixAfter = PosixFilePermissions.toString(
+                Files.getFileAttributeView(existingRegister.toPath(), PosixFileAttributeView::class.java)
+                    .readAttributes().permissions(),
+            )
+            assertEquals("registro.csv preexistente não deve ter permissão alterada", posixBefore, posixAfter)
+        }
+        if (aclBefore != null) {
+            val aclAfter = Files.getFileAttributeView(existingRegister.toPath(), AclFileAttributeView::class.java).acl
+            assertEquals("registro.csv preexistente não deve ter ACL alterada", aclBefore, aclAfter)
+        }
+    }
+
+    @Test
+    fun vault_recordAndCliRefuseSymbolicLinkRegisterWithoutModifyingTarget() {
+        val dir = File(tempFolder.root, "cofre-reg-symlink")
+        KeyVault(dir).create("af-symlink-test")
+        val targetDir = File(tempFolder.root, "alvo-symlink-externo").apply { mkdirs() }
+        val target = File(targetDir, "alvo.csv")
+        val initialBytes = "\uFEFF${KeyVault.CSV_HEADER}\n2026-12-27T12:00:00Z,Alvo,COD-0,lic-0,tok.0.sig,permanente,\n"
+            .toByteArray(Charsets.UTF_8)
+        target.writeBytes(initialBytes)
+
+        val registerPath = File(dir, KeyVault.REGISTER_FILE).toPath()
+        val created = try {
+            Files.createSymbolicLink(registerPath, target.toPath())
+            true
+        } catch (_: UnsupportedOperationException) {
+            false
+        } catch (_: SecurityException) {
+            false
+        } catch (_: FileSystemException) {
+            false
+        }
+        Assume.assumeTrue("Ambiente não permite criar symlink", created)
+        try {
+            val formatted = DeviceCode.format(UUID(1L, 3L))
+            val directErr = assertThrows(IllegalStateException::class.java) {
+                KeyVault(dir).record(formatted, "lic-1", "tok.1.sig", emitidoEm = Instant.parse("2026-12-28T12:00:00Z"))
+            }
+            assertTrue("erro deve citar link simbólico: ${directErr.message}", directErr.message!!.contains("link simbólico"))
+            assertFalse("erro não pode vazar nome do alvo: ${directErr.message}", directErr.message!!.contains("alvo.csv"))
+            assertFalse("erro não pode vazar pasta do cofre: ${directErr.message}", directErr.message!!.contains("cofre-reg-symlink"))
+            assertArrayEquals(initialBytes, target.readBytes())
+
+            val out = ByteArrayOutputStream()
+            val err = ByteArrayOutputStream()
+            val code = runCli(
+                args = arrayOf("gerar", formatted, "--pasta", dir.absolutePath),
+                out = PrintStream(out, true, Charsets.UTF_8),
+                err = PrintStream(err, true, Charsets.UTF_8),
+            )
+            val errText = err.toString(Charsets.UTF_8)
+            assertEquals(1, code)
+            assertEquals("", out.toString(Charsets.UTF_8))
+            assertTrue("CLI deve citar link simbólico: $errText", errText.contains("link simbólico"))
+            assertFalse("CLI não deve culpar Excel: $errText", errText.contains("Excel"))
+            assertFalse("CLI não deve culpar registro aberto: $errText", errText.contains("está aberto em outro programa"))
+            assertFalse("CLI não deve vazar alvo: $errText", errText.contains("alvo.csv"))
+            assertFalse("CLI não deve vazar pasta: $errText", errText.contains("cofre-reg-symlink"))
+            assertTrue(Files.isSymbolicLink(registerPath))
+            assertArrayEquals(initialBytes, target.readBytes())
+        } finally {
+            Files.deleteIfExists(registerPath)
+        }
+    }
+
+    @Test
+    fun vault_recordWithWriterRefusesSymlinkAndDanglingSymlinkWithoutCallingWriter() {
+        val dir = File(tempFolder.root, "cofre-writer-sym").apply { mkdirs() }
+        val targetDir = File(tempFolder.root, "alvo-writer-sym").apply { mkdirs() }
+        val target = File(targetDir, "alvo-writer.csv")
+        val initialBytes = "\uFEFF${KeyVault.CSV_HEADER}\n2026-12-27T12:00:00Z,Alvo,COD-0,lic-0,tok.0.sig,permanente,\n"
+            .toByteArray(Charsets.UTF_8)
+        target.writeBytes(initialBytes)
+
+        val registerPath = File(dir, KeyVault.REGISTER_FILE).toPath()
+        val created = try {
+            Files.createSymbolicLink(registerPath, target.toPath())
+            true
+        } catch (_: UnsupportedOperationException) {
+            false
+        } catch (_: SecurityException) {
+            false
+        } catch (_: FileSystemException) {
+            false
+        }
+        Assume.assumeTrue("Ambiente não permite criar symlink", created)
+        try {
+            var writerCalled = false
+            val err = assertThrows(IllegalStateException::class.java) {
+                KeyVault(dir).recordWithWriter(
+                    deviceCode = "COD-1",
+                    licenseId = "lic-1",
+                    token = "tok.1.sig",
+                    emitidoEm = Instant.parse("2026-12-28T12:00:00Z"),
+                ) { _, _ ->
+                    writerCalled = true
+                }
+            }
+            assertFalse("writeBuffer não pode ser chamado para symlink", writerCalled)
+            assertTrue("erro deve citar link simbólico: ${err.message}", err.message!!.contains("link simbólico"))
+            assertFalse("erro não pode vazar nome do alvo: ${err.message}", err.message!!.contains("alvo-writer.csv"))
+            assertFalse("erro não pode vazar pasta do cofre: ${err.message}", err.message!!.contains("cofre-writer-sym"))
+            assertTrue(Files.isSymbolicLink(registerPath))
+            assertArrayEquals(initialBytes, target.readBytes())
+        } finally {
+            Files.deleteIfExists(registerPath)
+        }
+
+        val missingTarget = File(targetDir, "inexistente-writer.csv").toPath()
+        Files.createSymbolicLink(registerPath, missingTarget)
+        try {
+            var writerCalled = false
+            val err = assertThrows(IllegalStateException::class.java) {
+                KeyVault(dir).recordWithWriter(
+                    deviceCode = "COD-2",
+                    licenseId = "lic-2",
+                    token = "tok.2.sig",
+                    emitidoEm = Instant.parse("2026-12-28T12:00:00Z"),
+                ) { _, _ ->
+                    writerCalled = true
+                }
+            }
+            assertFalse("writeBuffer não pode ser chamado para symlink quebrado", writerCalled)
+            assertTrue("erro deve citar link simbólico: ${err.message}", err.message!!.contains("link simbólico"))
+            assertTrue(Files.isSymbolicLink(registerPath))
+            assertFalse("alvo inexistente não pode ser criado", Files.exists(missingTarget, LinkOption.NOFOLLOW_LINKS))
+        } finally {
+            Files.deleteIfExists(registerPath)
+        }
+    }
+
+    @Test
+    fun vault_recordWithWriterRefusesDirectoryAndWindowsJunctionWithoutCallingWriter() {
+        val dirAsReg = File(tempFolder.root, "cofre-writer-dir").apply { mkdirs() }
+        val regDir = File(dirAsReg, KeyVault.REGISTER_FILE).apply { mkdirs() }
+        var dirWriterCalled = false
+        assertThrows(FileSystemException::class.java) {
+            KeyVault(dirAsReg).recordWithWriter(
+                deviceCode = "COD-DIR",
+                licenseId = "lic-dir",
+                token = "tok.dir.sig",
+                emitidoEm = Instant.parse("2026-12-28T12:00:00Z"),
+            ) { _, _ ->
+                dirWriterCalled = true
+            }
+        }
+        assertFalse("writeBuffer não pode ser chamado para diretório", dirWriterCalled)
+        assertTrue(Files.isDirectory(regDir.toPath(), LinkOption.NOFOLLOW_LINKS))
+
+        Assume.assumeTrue(System.getProperty("os.name").startsWith("Windows"))
+        val juncDir = File(tempFolder.root, "cofre-writer-junc")
+        KeyVault(juncDir).create("af-junc-writer")
+        val targetDir = File(tempFolder.root, "alvo-writer-junc").apply { mkdirs() }
+        val sentinel = File(targetDir, "intacto.txt").apply { writeText("ok", Charsets.UTF_8) }
+        val registerPath = File(juncDir, KeyVault.REGISTER_FILE).toPath()
+        createNtfsJunction(registerPath, targetDir.toPath())
+        try {
+            var writerCalled = false
+            assertThrows(FileSystemException::class.java) {
+                KeyVault(juncDir).recordWithWriter(
+                    deviceCode = "COD-JUNC",
+                    licenseId = "lic-junc",
+                    token = "tok.junc.sig",
+                    emitidoEm = Instant.parse("2026-12-28T12:00:00Z"),
+                ) { _, _ ->
+                    writerCalled = true
+                }
+            }
+            assertFalse("writeBuffer não pode ser chamado para junction NTFS", writerCalled)
+            assertTrue(Files.exists(registerPath, LinkOption.NOFOLLOW_LINKS))
+            assertEquals("ok", sentinel.readText(Charsets.UTF_8))
+            assertEquals(listOf("intacto.txt"), targetDir.list()?.toList())
+
+            val formatted = DeviceCode.format(UUID(1L, 4L))
+            val out = ByteArrayOutputStream()
+            val err = ByteArrayOutputStream()
+            val code = runCli(
+                args = arrayOf("gerar", formatted, "--pasta", juncDir.absolutePath),
+                out = PrintStream(out, true, Charsets.UTF_8),
+                err = PrintStream(err, true, Charsets.UTF_8),
+            )
+            assertEquals(1, code)
+            assertEquals("", out.toString(Charsets.UTF_8))
+            assertEquals("ok", sentinel.readText(Charsets.UTF_8))
+            assertEquals(listOf("intacto.txt"), targetDir.list()?.toList())
+        } finally {
+            Files.deleteIfExists(registerPath)
+        }
+    }
+
+    private fun assertRestrictedRegisterFile(file: File) {
+        val views = file.toPath().fileSystem.supportedFileAttributeViews()
+        if ("posix" in views) {
+            val perms = Files.getFileAttributeView(file.toPath(), PosixFileAttributeView::class.java)
+                ?.readAttributes()?.permissions()
+            assertEquals("rw-------", PosixFilePermissions.toString(perms))
+        } else if (System.getProperty("os.name").startsWith("Windows") && "acl" in views) {
+            val allPerms = EnumSet.allOf(AclEntryPermission::class.java)
+            val view = Files.getFileAttributeView(file.toPath(), AclFileAttributeView::class.java)
+            val currentUser = System.getProperty("user.name")?.takeIf { it.isNotBlank() }?.let {
+                try {
+                    file.toPath().fileSystem.userPrincipalLookupService.lookupPrincipalByName(it)
+                } catch (_: UserPrincipalNotFoundException) {
+                    null
+                }
+            }
+            val allowed = setOfNotNull(view.owner, currentUser)
+            assertTrue("ACL de ${file.name} não pode ficar vazia", view.acl.isNotEmpty())
+            assertTrue(
+                "ACL de ${file.name} só pode permitir owner/usuário corrente com controle total: ${view.acl}",
+                view.acl.all {
+                    it.type() == AclEntryType.ALLOW &&
+                        it.principal() in allowed &&
+                        it.permissions().containsAll(allPerms)
+                },
+            )
+        }
+    }
+
+    private fun createNtfsJunction(junction: Path, target: Path) {
+        val process = ProcessBuilder("cmd", "/c", "mklink", "/J", junction.toString(), target.toString())
+            .redirectErrorStream(true)
+            .start()
+        val output = process.inputStream.readBytes().toString(Charsets.UTF_8)
+        assertEquals("mklink /J falhou ($junction -> $target): $output", 0, process.waitFor())
     }
 
     @Test
