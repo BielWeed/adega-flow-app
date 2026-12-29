@@ -84,7 +84,7 @@ import com.barberflow.app.adega.domain.Category
 import com.barberflow.app.adega.domain.Product
 import com.barberflow.app.adega.domain.ProductVariant
 import com.barberflow.app.data.AppDatabase
-import com.barberflow.app.safeDatabaseFlow
+import com.barberflow.app.distinctSafeDatabaseFlow
 import com.barberflow.app.screens.ScreenHost
 import com.barberflow.app.ui.DicaDaBusca
 import com.barberflow.app.ui.FeedbackNotice
@@ -135,31 +135,31 @@ internal fun cardapioOverline(activeProductsCount: Int, outOfStockCount: Int): S
     return "$activeProductsCount $word · $outOfStockCount em falta"
 }
 
-private fun sortCategoriesForDisplay(categories: List<Category>): List<Category> {
-    if (categories.size <= 1) return categories
-    val collator = Collator.getInstance(CARDAPIO_LOCALE).apply {
+private val CARDAPIO_NAME_COLLATOR = object : ThreadLocal<Collator>() {
+    override fun initialValue(): Collator = Collator.getInstance(CARDAPIO_LOCALE).apply {
         strength = Collator.SECONDARY
         decomposition = Collator.CANONICAL_DECOMPOSITION
     }
-    val byName = Comparator<String> { a, b -> collator.compare(a.trim(), b.trim()) }
+}
+private val CARDAPIO_NAME_COMPARATOR = Comparator<String> { a, b ->
+    requireNotNull(CARDAPIO_NAME_COLLATOR.get()).compare(a.trim(), b.trim())
+}
+
+private fun sortCategoriesForDisplay(categories: List<Category>): List<Category> {
+    if (categories.size <= 1) return categories
     return categories.sortedWith(
         compareByDescending<Category> { it.active }
             .thenBy { it.sortOrder }
-            .thenBy(byName) { it.name }
+            .thenBy(CARDAPIO_NAME_COMPARATOR) { it.name }
             .thenBy { it.id },
     )
 }
 
 private fun sortProductsForDisplay(products: List<Product>): List<Product> {
     if (products.size <= 1) return products
-    val collator = Collator.getInstance(CARDAPIO_LOCALE).apply {
-        strength = Collator.SECONDARY
-        decomposition = Collator.CANONICAL_DECOMPOSITION
-    }
-    val byName = Comparator<String> { a, b -> collator.compare(a.trim(), b.trim()) }
     return products.sortedWith(
         compareBy<Product> { it.sortOrder }
-            .thenBy(byName) { it.name }
+            .thenBy(CARDAPIO_NAME_COMPARATOR) { it.name }
             .thenBy { it.id },
     )
 }
@@ -251,7 +251,7 @@ internal fun CardapioScreen(db: AppDatabase, host: ScreenHost) {
     var readFailed by remember(repo, readRetry) { mutableStateOf(false) }
     val onReadFailure: () -> Unit = { readFailed = true }
     val snapshotOrNull by remember(repo, readRetry) {
-        safeDatabaseFlow({ repo.observeCatalog() }, onReadFailure)
+        distinctSafeDatabaseFlow({ repo.observeCatalog() }, onReadFailure)
     }.collectAsState(initial = null)
     val catalogLoaded = !readFailed && snapshotOrNull != null
     val snapshot = snapshotOrNull ?: CatalogSnapshot(emptyList(), emptyList(), emptyList())
@@ -301,7 +301,9 @@ internal fun CardapioScreen(db: AppDatabase, host: ScreenHost) {
         filterCardapioProducts(snapshot.products, effectiveCategoryId, query)
     }
     val variantsByProduct = remember(snapshot.variants) {
-        snapshot.variants.groupBy { it.productId }
+        snapshot.variants
+            .sortedBy { it.sortOrder }
+            .groupBy { it.productId }
     }
 
     val editingProduct = editingProductId?.let { id -> snapshot.product(id) }
@@ -341,7 +343,7 @@ internal fun CardapioScreen(db: AppDatabase, host: ScreenHost) {
                 .imePadding(),
             contentPadding = PaddingValues(top = 8.dp, bottom = if (inlineAction) 16.dp else 96.dp),
         ) {
-            item(key = "header") {
+            item(key = "header", contentType = "header") {
                 Box(Modifier.padding(horizontal = CARDAPIO_HORIZONTAL_PADDING)) {
                     TabHeader(
                         overline = if (readFailed) "" else cardapioOverline(activeProducts.size, outOfStockCount),
@@ -352,7 +354,7 @@ internal fun CardapioScreen(db: AppDatabase, host: ScreenHost) {
             }
 
             if (readFailed) {
-                item(key = "read-error") {
+                item(key = "read-error", contentType = "read-error") {
                     CardapioReadErrorCard(
                         onRetry = {
                             readFailed = false
@@ -366,7 +368,7 @@ internal fun CardapioScreen(db: AppDatabase, host: ScreenHost) {
                 return@LazyColumn
             }
 
-            item(key = "search") {
+            item(key = "search", contentType = "search") {
                 Box(
                     Modifier
                         .fillMaxWidth()
@@ -380,7 +382,7 @@ internal fun CardapioScreen(db: AppDatabase, host: ScreenHost) {
                 }
             }
 
-            item(key = "categories") {
+            item(key = "categories", contentType = "categories") {
                 LazyRow(
                     state = categoryChipsState,
                     modifier = Modifier
@@ -389,20 +391,21 @@ internal fun CardapioScreen(db: AppDatabase, host: ScreenHost) {
                     contentPadding = PaddingValues(horizontal = CARDAPIO_HORIZONTAL_PADDING),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    items(sortedCategories, key = { it.id }) { category ->
+                    items(sortedCategories, key = { it.id }, contentType = { "category-chip" }) { category ->
                         val isSelected = query.isBlank() && category.id == effectiveCategoryId
                         val label = if (category.active) category.name else "${category.name} (oculta)"
                         CategoryFilterChip(
                             label = label,
                             isSelected = isSelected,
                             muted = !category.active,
+                            enabled = !host.busy,
                             onClick = {
                                 selectedCategoryId = category.id
                                 if (query.isNotEmpty()) query = ""
                             },
                         )
                     }
-                    item(key = "add-category") {
+                    item(key = "add-category", contentType = "add-category-chip") {
                         AddCategoryChip(
                             enabled = !host.busy,
                             onClick = {
@@ -416,7 +419,7 @@ internal fun CardapioScreen(db: AppDatabase, host: ScreenHost) {
             }
 
             if (query.isBlank() && selectedCategory != null && !selectedCategory.active) {
-                item(key = "hidden-category-banner") {
+                item(key = "hidden-category-banner", contentType = "hidden-category-banner") {
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -436,7 +439,7 @@ internal fun CardapioScreen(db: AppDatabase, host: ScreenHost) {
             }
 
             if (inlineAction && catalogLoaded) {
-                item(key = "add-product-inline") {
+                item(key = "add-product-inline", contentType = "add-product-inline") {
                     Button(
                         onClick = {
                             editingProductId = null
@@ -465,11 +468,12 @@ internal fun CardapioScreen(db: AppDatabase, host: ScreenHost) {
             }
 
             if (sortedCategories.isEmpty() && activeProducts.isEmpty()) {
-                item(key = "empty-categories") {
+                item(key = "empty-categories", contentType = "empty-card") {
                     EmptyCardapioCard(
                         title = "Seu cardápio está vazio",
                         detail = "Crie a primeira categoria (ex.: Cervejas, Destilados) para cadastrar os produtos.",
                         actionLabel = "Criar categoria",
+                        actionEnabled = !host.busy,
                         onAction = {
                             editingCategoryId = null
                             categorySheetSession += 1
@@ -481,7 +485,7 @@ internal fun CardapioScreen(db: AppDatabase, host: ScreenHost) {
                     )
                 }
             } else if (displayedProducts.isEmpty() && query.isNotBlank()) {
-                item(key = "empty-search") {
+                item(key = "empty-search", contentType = "empty-card") {
                     EmptyCardapioCard(
                         title = "Nenhum produto encontrado",
                         detail = "Tente buscar por outro nome ou limpe a busca.",
@@ -493,7 +497,7 @@ internal fun CardapioScreen(db: AppDatabase, host: ScreenHost) {
                     )
                 }
             } else if (displayedProducts.isEmpty()) {
-                item(key = "empty-category-products") {
+                item(key = "empty-category-products", contentType = "empty-card") {
                     EmptyCardapioCard(
                         title = "Nenhum produto nesta categoria",
                         detail = "Toque em + Produto para adicionar o primeiro item.",
@@ -572,7 +576,7 @@ internal fun CardapioScreen(db: AppDatabase, host: ScreenHost) {
             }
 
             if (query.isBlank() && selectedCategory != null) {
-                item(key = "edit-category-footer") {
+                item(key = "edit-category-footer", contentType = "edit-category-footer") {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -792,9 +796,11 @@ private fun CategoryFilterChip(
     isSelected: Boolean,
     muted: Boolean,
     onClick: () -> Unit,
+    enabled: Boolean = true,
 ) {
     Surface(
         onClick = onClick,
+        enabled = enabled,
         shape = CircleShape,
         color = if (isSelected) BarberColors.ChipSelected else MaterialTheme.colorScheme.surface,
         border = if (isSelected) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
@@ -1017,6 +1023,7 @@ private fun EmptyCardapioCard(
     modifier: Modifier = Modifier,
     actionLabel: String? = null,
     onAction: (() -> Unit)? = null,
+    actionEnabled: Boolean = true,
 ) {
     Surface(
         modifier = modifier.fillMaxWidth(),
@@ -1043,6 +1050,7 @@ private fun EmptyCardapioCard(
             if (actionLabel != null && onAction != null) {
                 TextButton(
                     onClick = onAction,
+                    enabled = actionEnabled,
                     modifier = Modifier.heightIn(min = 48.dp),
                 ) {
                     Text(actionLabel, style = MaterialTheme.typography.labelLarge)

@@ -81,7 +81,7 @@ import com.barberflow.app.messaging.RobotStatus
 import com.barberflow.app.messaging.desligarRobo
 import com.barberflow.app.messaging.ligarRobo
 import com.barberflow.app.messaging.readRobotStatus
-import com.barberflow.app.messaging.rememberRobotStatus
+import com.barberflow.app.messaging.rememberRobotStatusSamples
 import com.barberflow.app.ui.FeedbackNotice
 import com.barberflow.app.ui.finishDespiteRotation
 import com.barberflow.app.ui.updateScreenAfterSave
@@ -101,6 +101,11 @@ import java.time.ZoneId
 
 internal const val PRIVACY_POLICY_URL = "https://bielweed.github.io/privacidade/"
 private const val PRIVACY_POLICY_FALLBACK_MESSAGE = "Abra no navegador: bielweed.github.io/privacidade"
+
+private data class ToggledRobotOverride(
+    val clearAfterPollSeq: Long,
+    val status: RobotStatus,
+)
 
 /**
  * O que a Cópia de segurança precisa do dono do banco (OperationalApp): ele guarda os seletores de arquivo
@@ -132,12 +137,17 @@ internal fun InstalacaoScreen(
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
 
-    val polledRobot by rememberRobotStatus(db)
-    var toggledRobot by remember(db) { mutableStateOf<RobotStatus?>(null) }
-    LaunchedEffect(polledRobot) {
-        if (polledRobot != null) toggledRobot = null
+    val robotPoll = rememberRobotStatusSamples(db)
+    val polledSample by robotPoll.sample
+    val polledRobot = polledSample.status
+    var toggledRobot by remember(db) { mutableStateOf<ToggledRobotOverride?>(null) }
+    LaunchedEffect(polledSample, toggledRobot) {
+        val currentToggle = toggledRobot ?: return@LaunchedEffect
+        if (polledRobot != null && polledSample.pollTick > currentToggle.clearAfterPollSeq) {
+            toggledRobot = null
+        }
     }
-    val robot = toggledRobot ?: polledRobot
+    val robot = toggledRobot?.status ?: polledRobot
 
     var health by remember(db) { mutableStateOf(InstallationHealth()) }
     var healthRefresh by remember { mutableIntStateOf(0) }
@@ -228,7 +238,12 @@ internal fun InstalacaoScreen(
                     null
                 }
                 updateScreenAfterSave {
-                    toggledRobot = refreshed
+                    toggledRobot = refreshed?.let {
+                        ToggledRobotOverride(
+                            clearAfterPollSeq = robotPoll.currentStartedSeq(),
+                            status = it,
+                        )
+                    }
                     healthRefresh++
                 }
             }

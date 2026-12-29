@@ -76,7 +76,7 @@ import com.barberflow.app.messaging.ConversationBindings
 import com.barberflow.app.messaging.MessagingSettings
 import com.barberflow.app.messaging.StoreRequestAlerts
 import com.barberflow.app.messaging.recordUnsentConfirmationWarning
-import com.barberflow.app.safeDatabaseFlow
+import com.barberflow.app.distinctSafeDatabaseFlow
 import com.barberflow.app.screens.ScreenHost
 import com.barberflow.app.ui.AoLadoOuEmbaixo
 import com.barberflow.app.ui.FeedbackNotice
@@ -267,7 +267,7 @@ internal fun OrderDetailSheet(
     var bindingsReadFailed by remember(db) { mutableStateOf(false) }
     val loadedBindings: LoadedBindings? by remember(db, bindingsRetry) {
         val seq = bindingsRetry
-        safeDatabaseFlow(
+        distinctSafeDatabaseFlow(
             create = {
                 db.dao().messagingBindings()
                     .map { LoadedBindings(seq, it) }
@@ -349,7 +349,7 @@ internal fun OrderDetailSheet(
         if (orderClientId == null) {
             flowOf(LoadedOrderClient(seq = seq, exists = false, anonymized = true))
         } else {
-            safeDatabaseFlow(
+            distinctSafeDatabaseFlow(
                 create = {
                     db.dao().observeClient(orderClientId)
                         .map { match ->

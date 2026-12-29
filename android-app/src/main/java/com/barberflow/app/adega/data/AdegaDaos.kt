@@ -213,6 +213,9 @@ interface OrderDao {
     @Query("SELECT * FROM order_items WHERE orderId = :orderId ORDER BY rowid")
     suspend fun items(orderId: String): List<OrderItemEntity>
 
+    @Query("SELECT * FROM order_items WHERE orderId IN (:orderIds) ORDER BY orderId, rowid")
+    suspend fun itemsForOrders(orderIds: List<String>): List<OrderItemEntity>
+
     @Update
     suspend fun updateOrder(value: OrderEntity)
 
@@ -237,7 +240,7 @@ interface OrderDao {
     @Query("SELECT * FROM orders WHERE createdAt >= :from AND createdAt < :until ORDER BY createdAt DESC, orderNumber DESC")
     suspend fun ordersBetween(from: Long, until: Long): List<OrderEntity>
 
-    @Query("SELECT * FROM orders WHERE clientId = :clientId AND status IN ('NEW', 'ACCEPTED', 'OUT_FOR_DELIVERY') ORDER BY createdAt DESC, orderNumber DESC")
+    @Query("SELECT * FROM orders WHERE clientId = :clientId AND status IN ('NEW', 'ACCEPTED', 'OUT_FOR_DELIVERY') ORDER BY +createdAt DESC, orderNumber DESC")
     suspend fun openOrdersForClient(clientId: String): List<OrderEntity>
 
     @Query("UPDATE orders SET hasLocationPin = 1 WHERE id = :orderId AND status IN ('NEW', 'ACCEPTED', 'OUT_FOR_DELIVERY')")
@@ -247,7 +250,7 @@ interface OrderDao {
     @Query("SELECT * FROM orders WHERE clientId = :clientId AND id != :excludeId AND createdAt >= :from AND createdAt <= :until")
     suspend fun otherOrdersForClientBetween(clientId: String, excludeId: String, from: Long, until: Long): List<OrderEntity>
 
-    @Query("SELECT * FROM orders WHERE clientId = :clientId AND status != 'CANCELLED' ORDER BY createdAt DESC, orderNumber DESC LIMIT 1")
+    @Query("SELECT * FROM orders WHERE clientId = :clientId AND status != 'CANCELLED' ORDER BY +createdAt DESC, orderNumber DESC LIMIT 1")
     suspend fun lastNonCancelledOrderForClient(clientId: String): OrderEntity?
 
     @Query("SELECT COUNT(*) FROM orders WHERE clientId = :clientId AND status = 'DELIVERED'")
@@ -307,7 +310,7 @@ interface OrderDao {
     )
     suspend fun clearFinishedOrderConfirmationBodies(orderId: String): Int
 
-    @Query("SELECT * FROM order_events WHERE orderId = :orderId ORDER BY occurredAt, id")
+    @Query("SELECT * FROM order_events WHERE orderId = :orderId ORDER BY +occurredAt, id")
     suspend fun eventsForOrder(orderId: String): List<OrderEventEntity>
 
     @Query("SELECT * FROM order_events ORDER BY occurredAt DESC, id LIMIT 100")

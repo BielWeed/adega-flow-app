@@ -65,7 +65,7 @@ import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.ConversationPreferencesEntity
 import com.barberflow.app.adega.conversation.sample.TestarRoboDialog
 import com.barberflow.app.mensagens.isLandlinePixKey
-import com.barberflow.app.safeDatabaseFlow
+import com.barberflow.app.distinctSafeDatabaseFlow
 import com.barberflow.app.screens.AppData
 import com.barberflow.app.screens.ScreenHost
 import com.barberflow.app.ui.FeedbackNotice
@@ -116,7 +116,7 @@ internal fun AdegaScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
     var robotDialogOpen by rememberSaveable { mutableStateOf(false) }
 
     val storeSettingsState: LoadedStoreSettings by remember(db, readRetry) {
-        safeDatabaseFlow(
+        distinctSafeDatabaseFlow(
             {
                 db.store().settingsFlow().map { entity ->
                     LoadedStoreSettings(loaded = true, entity = entity)
@@ -131,13 +131,13 @@ internal fun AdegaScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
         null
     }
     val hoursOrNull: List<StoreHours>? by remember(repo, readRetry) {
-        safeDatabaseFlow({ repo.observeHours() }, onReadFailure)
+        distinctSafeDatabaseFlow({ repo.observeHours() }, onReadFailure)
     }.collectAsState(initial = null)
     val neighborhoodsOrNull: List<Neighborhood>? by remember(repo, readRetry) {
-        safeDatabaseFlow({ repo.observeNeighborhoods() }, onReadFailure)
+        distinctSafeDatabaseFlow({ repo.observeNeighborhoods() }, onReadFailure)
     }.collectAsState(initial = null)
     val prefsState: LoadedPreferences by remember(db, readRetry) {
-        safeDatabaseFlow(
+        distinctSafeDatabaseFlow(
             {
                 db.dao().conversationPreferencesFlow().map { entity ->
                     LoadedPreferences(loaded = true, value = entity)

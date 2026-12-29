@@ -39,6 +39,8 @@ import java.time.Instant
 import java.time.ZoneId
 import java.util.Locale
 
+internal const val ORDER_ITEMS_BATCH_SIZE = 500
+
 /**
  * [onOrderCancelled] (opcional) é chamado com o id do pedido DEPOIS que a transação do cancelamento gravou, e só quando
  * este movimento cancelou de verdade (nunca em toque duplo, em cancelamento recusado ou em pedido que não existe).
@@ -344,6 +346,81 @@ class OrderStore(
         val entity = db.orders().order(orderId) ?: return@withTransaction null
         val items = db.orders().items(entity.id).map { it.toDomain() }
         OrderWithItems(entity.toDomain(), items)
+    }
+
+    /**
+     * Carrega os itens de vários pedidos em lote, em uma única transação e em blocos de até
+     * [ORDER_ITEMS_BATCH_SIZE] ids (abaixo do limite de 999 parâmetros do SQLite), sem reler `orders`.
+     */
+    suspend fun itemsForOrders(orderIds: Collection<String>): Map<String, List<OrderItem>> {
+        val uniqueIds = orderIds.distinct()
+        if (uniqueIds.isEmpty()) return emptyMap()
+        return db.withTransaction {
+            val ordersDao = db.orders()
+            val grouped = LinkedHashMap<String, MutableList<OrderItem>>(uniqueIds.size)
+            for (chunk in uniqueIds.chunked(ORDER_ITEMS_BATCH_SIZE)) {
+                for (entity in ordersDao.itemsForOrders(chunk)) {
+                    grouped.getOrPut(entity.orderId) { mutableListOf() }.add(entity.toDomain())
+                }
+            }
+            grouped
+        }
+    }
+
+    /**
+     * Calcula em lote, em uma única transação e sem reler `orders WHERE id = :id`, o número do outro
+     * pedido aberto do mesmo cliente no momento da criação de cada pedido informado.
+     */
+    suspend fun otherOpenOrderNumbersAtCreation(orders: Collection<Order>): Map<String, Int?> {
+        if (orders.isEmpty()) return emptyMap()
+        val byClient = LinkedHashMap<String, MutableList<Order>>()
+        val result = LinkedHashMap<String, Int?>(orders.size)
+        for (order in orders) {
+            val clientId = order.clientId
+            if (clientId == null) {
+                result[order.id] = null
+            } else {
+                byClient.getOrPut(clientId) { mutableListOf() }.add(order)
+            }
+        }
+        if (byClient.isEmpty()) return result
+        return db.withTransaction {
+            val ordersDao = db.orders()
+            for ((clientId, clientVisibleOrders) in byClient) {
+                val sorted = clientVisibleOrders.sortedBy { it.createdAt }
+                val mergedRanges = mutableListOf<LongRange>()
+                for (order in sorted) {
+                    val from = if (order.createdAt < Long.MIN_VALUE + OpenOrderPolicy.OPEN_ORDER_WINDOW_MS) {
+                        Long.MIN_VALUE
+                    } else {
+                        order.createdAt - OpenOrderPolicy.OPEN_ORDER_WINDOW_MS
+                    }
+                    val until = order.createdAt
+                    val last = mergedRanges.lastOrNull()
+                    if (last != null && from <= last.last) {
+                        mergedRanges[mergedRanges.lastIndex] = last.first..maxOf(last.last, until)
+                    } else {
+                        mergedRanges.add(from..until)
+                    }
+                }
+                val fetched = ArrayList<Order>()
+                for (range in mergedRanges) {
+                    val entities = ordersDao.otherOrdersForClientBetween(
+                        clientId = clientId,
+                        excludeId = "",
+                        from = range.first,
+                        until = range.last,
+                    )
+                    for (entity in entities) {
+                        fetched.add(entity.toDomain())
+                    }
+                }
+                for (order in sorted) {
+                    result[order.id] = OpenOrderPolicy.otherOpenAtCreation(order, fetched)?.orderNumber
+                }
+            }
+            result
+        }
     }
 
     override suspend fun openOrdersForClient(clientId: String): List<Order> =
