@@ -14,11 +14,12 @@ sealed interface CashAnswer {
 
 private val DIACRITICS_REGEX = Regex("\\p{M}+")
 private val WHITESPACE_REGEX = Regex("[\\s\\p{Zs}]+")
-private val INVISIBLE_FORMAT_REGEX = Regex("[\u061C\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]+")
+private val INVISIBLE_FORMAT_REGEX =
+    Regex("[\\p{Cf}\u00AD\u034F\u061C\u180E\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFE0E\uFEFF]+")
 
 private const val KEYCAP_TEN = "\uD83D\uDD1F"
 private val ASCII_DIGITS_REGEX = Regex("^[0-9]+$")
-private val KEYCAP_DIGITS_REGEX = Regex("^(?:[0-9]\\uFE0F?\\u20E3)+$")
+private val KEYCAP_DIGITS_REGEX = Regex("^(?:[0-9][\\uFE0E\\uFE0F]?\\u20E3)+$")
 
 private val CASH_WRAPPER_REGEX = Regex(
     "^(?:(?:troco\\s+)?(?:(?:para|pra|pro)\\s+|p/\\s*)|(?:uma\\s+)?nota\\s+de\\s+|(?:pago\\s+com|vou\\s+dar)\\s+)?(?:r\\$\\s*)?([0-9][0-9.,]*)(?:\\s*reais?)?$",
@@ -135,20 +136,52 @@ private val NOT_A_NAME_START = Regex(
 /** Pergunta no meio do texto com "tem" seguido de produto ("Carlos tem gelo"); não alcança nomes como "Carlos" ou "Temer". */
 private val HAS_PRODUCT_REGEX = Regex("\\btem\\s+(?:cervejas?|bebidas?|$PRODUCT_WORDS)\\b")
 
-/** Marcas invisíveis de largura zero, direção bidirecional e BOM removidas em comandos e números. */
-private fun isInvisibleFormat(ch: Char): Boolean =
-    ch == '\u061C' ||
-        ch in '\u200B'..'\u200F' ||
-        ch in '\u202A'..'\u202E' ||
-        ch in '\u2066'..'\u2069' ||
-        ch == '\uFEFF'
+/**
+ * Marcas invisíveis de largura zero, direção bidirecional, fillers/format `Cf` (incluindo tags Unicode suplementares)
+ * e BOM removidas nas pontas de comandos e números. Seletores de variação (`\uFE0E`/`\uFE0F`) ficam fora daqui para
+ * manter `"1\uFE0E"` e `"1\uFE0F"` inválidos fora de keycaps; em comandos completos [INVISIBLE_FORMAT_REGEX] remove `\uFE0E`.
+ */
+private fun isInvisibleFormatCodePoint(cp: Int): Boolean =
+    cp == 0x00AD ||
+        cp == 0x034F ||
+        cp == 0x061C ||
+        cp == 0x180E ||
+        cp in 0x200B..0x200F ||
+        cp in 0x202A..0x202E ||
+        cp in 0x2060..0x2064 ||
+        cp in 0x2066..0x2069 ||
+        cp == 0xFEFF ||
+        Character.getType(cp) == Character.FORMAT.toInt()
 
-private fun isEdgeFormatOrSpace(ch: Char): Boolean =
-    ch <= ' ' || ch.isWhitespace() || Character.isSpaceChar(ch) || isInvisibleFormat(ch)
+private fun isEdgeFormatOrSpaceCodePoint(cp: Int): Boolean =
+    cp <= ' '.code || Character.isWhitespace(cp) || Character.isSpaceChar(cp) || isInvisibleFormatCodePoint(cp)
 
-/** Remove espaços/controles ASCII, espaços Unicode (incluindo NBSP) e marcas invisíveis/BOM das pontas. */
-private fun trimEdgeFormatAndSpace(text: String): String =
-    text.trim(::isEdgeFormatOrSpace)
+/** Remove espaços/controles ASCII, espaços Unicode (incluindo NBSP) e marcas invisíveis/Cf/BOM das pontas sem partir pares substitutos. */
+private fun trimEdgeFormatAndSpace(text: String): String {
+    var start = 0
+    while (start < text.length) {
+        val cp = Character.codePointAt(text, start)
+        val count = Character.charCount(cp)
+        if (isEdgeFormatOrSpaceCodePoint(cp)) start += count else break
+    }
+    var end = text.length
+    while (end > start) {
+        val cp = Character.codePointBefore(text, end)
+        val count = Character.charCount(cp)
+        if (isEdgeFormatOrSpaceCodePoint(cp)) end -= count else break
+    }
+    return if (start == 0 && end == text.length) text else text.substring(start, end)
+}
+
+private fun trimStartEdgeFormatAndSpace(text: String): String {
+    var start = 0
+    while (start < text.length) {
+        val cp = Character.codePointAt(text, start)
+        val count = Character.charCount(cp)
+        if (isEdgeFormatOrSpaceCodePoint(cp)) start += count else break
+    }
+    return if (start == 0) text else text.substring(start)
+}
 
 /**
  * Normaliza texto para comparação de comandos: aparado, minúsculo, sem acentos, sem marcas invisíveis e
@@ -217,7 +250,7 @@ internal fun parseMenuNumber(text: String): Int? {
     val firstSpace = body.indexOfFirst { it == ' ' || it == '\t' || it.category == CharCategory.SPACE_SEPARATOR }
     if (firstSpace > 0) {
         if (normalizeCommand(body.substring(0, firstSpace)) != "opcao") return null
-        body = body.substring(firstSpace).trimStart(::isEdgeFormatOrSpace)
+        body = trimStartEdgeFormatAndSpace(body.substring(firstSpace))
         if (body.isEmpty()) return null
         if (!hasOuterStars && body.length >= 2 && body.startsWith('*') && body.endsWith('*')) {
             body = trimEdgeFormatAndSpace(body.substring(1, body.length - 1))

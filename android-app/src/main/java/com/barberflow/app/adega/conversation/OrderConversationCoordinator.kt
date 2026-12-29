@@ -12,6 +12,7 @@ import com.barberflow.app.data.ConversationPreferencesEntity
 import com.barberflow.app.data.InboundEventEntity
 import com.barberflow.app.data.OutboxEntity
 import com.barberflow.app.data.mayHaveArrived
+import com.barberflow.app.messaging.FUTURE_GENERATION_TOLERANCE_MS
 import com.barberflow.app.messaging.InboundConversationCoordinator
 import com.barberflow.app.messaging.InboundConversationEngine
 import com.barberflow.app.messaging.InboundTurn
@@ -27,6 +28,19 @@ private val ADDRESS_BARE_NUMBERED_PREFIX = Regex(
     "(?i)^(?:rua|r\\.?|av\\.?|avenida|alameda|al\\.?|travessa|tv\\.?|estrada|est\\.?|rodovia|rod\\.?|praca|praça|p[cç]a\\.?|largo|quadra|qd\\.?|conjunto|conj\\.?|setor|st\\.?|bloco|bl\\.?)\\s+\\d+[a-zA-Z]?$",
 )
 private val ADDRESS_TRAILING_QUADRA = Regex("(?i)\\b(?:quadra|qd\\.?)\\s+\\d+[a-zA-Z]?$")
+
+/**
+ * Indica se a sessão expirou por inatividade ou ficou presa no futuro além de [FUTURE_GENERATION_TOLERANCE_MS].
+ * Relógios negativos não expiram sessão.
+ */
+internal fun isOrderSessionTimedOut(updatedAt: Long, now: Long, timeoutMinutes: Int): Boolean =
+    updatedAt >= 0L &&
+        now >= 0L &&
+        if (now >= updatedAt) {
+            now - updatedAt > timeoutMinutes.toLong() * 60_000L
+        } else {
+            updatedAt - now > FUTURE_GENERATION_TOLERANCE_MS
+        }
 
 private fun addressHasHouseNumber(address: String): Boolean {
     val trimmed = address.trim()
@@ -80,7 +94,7 @@ class OrderInboundEngine(
         val dao = db.dao()
         val session = dao.conversation(conversationId) ?: return false
         val timeoutMinutes = (dao.conversationPreferences() ?: ConversationPreferencesEntity()).timeoutMinutes
-        if (now - session.updatedAt > timeoutMinutes.toLong() * 60_000L) return false
+        if (isOrderSessionTimedOut(session.updatedAt, now, timeoutMinutes)) return false
         return when (session.step) {
             OrderStep.REVIEW.name -> priorReplyDedupKey == null
             OrderStep.COMPLETE.name ->
@@ -188,7 +202,7 @@ class OrderConversationCoordinator(
             )
         }
 
-        val timedOut = stored != null && (turn.now - stored.updatedAt) > timeoutMinutes.toLong() * 60_000L
+        val timedOut = stored != null && isOrderSessionTimedOut(stored.updatedAt, turn.now, timeoutMinutes)
         val pendingPrompt = if (preservePendingPrompt && stored != null && !timedOut) {
             dao.pendingOutboxForConversation(turn.conversationId)
                 .lastOrNull {
@@ -341,8 +355,16 @@ class OrderConversationCoordinator(
             .let { notices -> notices.isNotEmpty() && notices.none { it.mayHaveArrived() } }
         val previousOrderKey = stored?.state?.orderKey
         dao.cancelSupersededOutbox(turn.conversationId)
+        // OrderTurnRunner recomputa timedOut apenas por `(now - stored.updatedAt) > timeoutMinutes * 60_000L`;
+        // para sessão presa no futuro além da tolerância, ajusta a cópia passada ao runner sem alterar o armazenamento.
+        val storedForRunner = if (timedOut && stored != null && stored.updatedAt > turn.now) {
+            val expiredAgeMs = timeoutMinutes.coerceAtLeast(0).toLong() * 60_000L + 1L
+            stored.copy(updatedAt = turn.now - expiredAgeMs)
+        } else {
+            stored
+        }
         val outcome = runner.executeWithSession(
-            stored = stored,
+            stored = storedForRunner,
             conversationId = turn.conversationId,
             clientId = turn.clientId,
             input = OrderInput(text = turn.body, mediaKind = turn.mediaKind),
