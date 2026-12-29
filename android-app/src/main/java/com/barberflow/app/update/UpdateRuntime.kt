@@ -1264,12 +1264,12 @@ object UpdateRuntime {
         if (!selfUpdateEnabled()) return
         val appContext = context.applicationContext ?: context
         lastAppContext = appContext
+        val boot = runCatching {
+            StoppedWithoutWarning.bootCountProvider(appContext)
+        }.getOrDefault(-1)
         val current = synchronized(scopeLock) {
             val state = _state.value as? UpdateCheckState.NeedsPermission ?: return
             awaitingPermissionSettingsReturn = true
-            val boot = runCatching {
-                StoppedWithoutWarning.bootCountProvider(appContext)
-            }.getOrDefault(-1)
             val elapsed = if (boot >= 0) elapsedClock() else null
             savePendingPermissionReturn(
                 context = appContext,
@@ -1392,51 +1392,6 @@ object UpdateRuntime {
                             fromPersisted = false,
                         )
                     }
-                } else if (!isOperationRunningLocked()) {
-                    val store = storeFor(appContext)
-                    val window = store?.let { runCatching { it.readPendingPermissionReturnWindow() }.getOrNull() }
-                    if (store != null && window != null) {
-                        val pendingReturn = window.pending
-                        val nowMs = clockMillis()
-                        val available = (_state.value as? UpdateCheckState.Available)?.update
-                        val currentBoot = if (window.bootCount != null) {
-                            runCatching { StoppedWithoutWarning.bootCountProvider(appContext) }.getOrDefault(-1)
-                        } else {
-                            -1
-                        }
-                        val withinWindow = if (window.bootCount != null &&
-                            window.requestedAtElapsedMs != null &&
-                            currentBoot >= 0
-                        ) {
-                            if (currentBoot != window.bootCount) {
-                                false
-                            } else {
-                                val nowElapsed = elapsedClock()
-                                nowElapsed >= window.requestedAtElapsedMs &&
-                                    (nowElapsed - window.requestedAtElapsedMs) < PERMISSION_RETURN_TIMEOUT_MS
-                            }
-                        } else {
-                            nowMs >= pendingReturn.requestedAtMs &&
-                                (nowMs - pendingReturn.requestedAtMs) < PERMISSION_RETURN_TIMEOUT_MS
-                        }
-                        // Consome a marca uma única vez: usada, velha, permissão negada ou oferta trocada, nunca fica pendente.
-                        runCatching { store.clearPendingPermissionReturn() }
-                        if (withinWindow &&
-                            available != null &&
-                            available.versionCode == pendingReturn.versionCode &&
-                            available.versionCode > installedVersionCodeProvider()
-                        ) {
-                            if (isUpdateExpired(available, nowMs)) {
-                                expiredSessionToAbandon = expireUpdateLocked(appContext, available)
-                            } else {
-                                needsPermissionCheck = PermissionResumeCheck(
-                                    update = available,
-                                    returnedFromSettings = true,
-                                    fromPersisted = true,
-                                )
-                            }
-                        }
-                    }
                 }
                 null
             }
@@ -1453,6 +1408,103 @@ object UpdateRuntime {
             }
             launchStoredConfirmation(context, confirmToLaunch)
             return
+        }
+        if (needsPermissionCheck == null) {
+            // Processo recriado após mudar a permissão: o ON_RESUME pode chegar antes de runStartupTasks hidratar o cache.
+            val pendingBeforeHydrate = runCatching {
+                storeFor(appContext)?.readPendingPermissionReturnWindow()
+            }.getOrNull()
+            if (pendingBeforeHydrate != null) {
+                if (_state.value is UpdateCheckState.NotConfigured || _state.value is UpdateCheckState.Idle) {
+                    hydrateCachedUpdate(appContext)
+                }
+                val preReadBoot = if (pendingBeforeHydrate.bootCount != null) {
+                    runCatching { StoppedWithoutWarning.bootCountProvider(appContext) }.getOrDefault(-1)
+                } else {
+                    -1
+                }
+                val expiredAfterHydrate = synchronized(scopeLock) {
+                    if (isOperationRunningLocked()) return@synchronized -1
+                    val latest = _state.value as? UpdateCheckState.NeedsPermission
+                    if (latest != null) {
+                        val returnedFromSettings = awaitingPermissionSettingsReturn
+                        awaitingPermissionSettingsReturn = false
+                        if (isUpdateExpired(latest.update, clockMillis())) {
+                            expireUpdateLocked(appContext, latest.update)
+                        } else {
+                            needsPermissionCheck = PermissionResumeCheck(
+                                update = latest.update,
+                                returnedFromSettings = returnedFromSettings,
+                                fromPersisted = false,
+                            )
+                            -1
+                        }
+                    } else {
+                        val store = storeFor(appContext)
+                        val window = store?.let { runCatching { it.readPendingPermissionReturnWindow() }.getOrNull() }
+                        if (store != null && window != null) {
+                            val pendingReturn = window.pending
+                            val nowMs = clockMillis()
+                            val available = (_state.value as? UpdateCheckState.Available)?.update
+                            val currentBoot = if (window.bootCount != null &&
+                                window.bootCount == pendingBeforeHydrate.bootCount
+                            ) {
+                                preReadBoot
+                            } else {
+                                -1
+                            }
+                            val withinWindow = if (window.bootCount != null &&
+                                window.requestedAtElapsedMs != null &&
+                                currentBoot >= 0
+                            ) {
+                                if (currentBoot != window.bootCount) {
+                                    false
+                                } else {
+                                    val nowElapsed = elapsedClock()
+                                    nowElapsed >= window.requestedAtElapsedMs &&
+                                        (nowElapsed - window.requestedAtElapsedMs) < PERMISSION_RETURN_TIMEOUT_MS
+                                }
+                            } else {
+                                nowMs >= pendingReturn.requestedAtMs &&
+                                    (nowMs - pendingReturn.requestedAtMs) < PERMISSION_RETURN_TIMEOUT_MS
+                            }
+                            val awaitingHydration = withinWindow &&
+                                available == null &&
+                                (_state.value is UpdateCheckState.NotConfigured ||
+                                    _state.value is UpdateCheckState.Idle) &&
+                                validCachedOfferLocked(store) != null
+                            if (!awaitingHydration) {
+                                // Consome a marca uma única vez: usada, velha, permissão negada ou oferta trocada, nunca fica pendente.
+                                runCatching { store.clearPendingPermissionReturn() }
+                            }
+                            if (withinWindow &&
+                                available != null &&
+                                available.versionCode == pendingReturn.versionCode &&
+                                available.versionCode > installedVersionCodeProvider()
+                            ) {
+                                if (isUpdateExpired(available, nowMs)) {
+                                    expireUpdateLocked(appContext, available)
+                                } else {
+                                    needsPermissionCheck = PermissionResumeCheck(
+                                        update = available,
+                                        returnedFromSettings = true,
+                                        fromPersisted = true,
+                                    )
+                                    -1
+                                }
+                            } else {
+                                -1
+                            }
+                        } else {
+                            -1
+                        }
+                    }
+                }
+                if (expiredAfterHydrate != -1) {
+                    abandonSessionOutsideLock(appContext, expiredAfterHydrate)
+                    return
+                }
+            }
         }
         val permissionPending = needsPermissionCheck ?: return
         val canInstall = canInstallChecker(appContext)

@@ -512,6 +512,73 @@ class UpdateActivation0453Test {
         )
     }
 
+    @Test(timeout = 30_000)
+    fun `onResumeInUpdatePanel after process death hydrates Idle state before consuming pending permission return`() {
+        val (_, v6) = sampleUpdate(6)
+        store.writeCachedUpdate(v6, manifestIssuedAt = 2_000L)
+        store.writePendingPermissionReturn(
+            versionCode = 6,
+            requestedAtMs = nowMs,
+            requestedAtElapsedMs = elapsedMs,
+            bootCount = bootCount,
+        )
+
+        // Simula processo recém-recriado: estado ainda é Idle (sem setAvailableUpdateForTest).
+        UpdateRuntime.resetForTest()
+        UpdateRuntime.selfUpdateEnabled = { true }
+        UpdateRuntime.configProvider = { testConfig }
+        UpdateRuntime.installedVersionCodeProvider = { 5 }
+        UpdateRuntime.canInstallChecker = { true }
+        UpdateRuntime.apkValidator = { _, _, _ -> ApkValidationResult.Valid }
+        UpdateRuntime.apkInstaller = { _, _, _, _, onCreated -> onCreated(209); 209 }
+        UpdateRuntime.clockMillis = { nowMs + 5_000L }
+        UpdateRuntime.elapsedClock = { elapsedMs + 5_000L }
+        StoppedWithoutWarning.bootCountProvider = { bootCount }
+        assertTrue(
+            UpdateRuntime.state.value is UpdateCheckState.NotConfigured ||
+                UpdateRuntime.state.value is UpdateCheckState.Idle,
+        )
+
+        // Também garante que bootCountProvider roda fora de scopeLock.
+        StoppedWithoutWarning.bootCountProvider = {
+            assertFalse("bootCountProvider não pode rodar segurando scopeLock", UpdateRuntime.holdsScopeLockForTest())
+            bootCount
+        }
+
+        UpdateRuntime.onResumeInUpdatePanel(app)
+        UpdateRuntime.awaitIdleForTest()
+
+        assertEquals(UpdateCheckState.AwaitingConfirmation(v6), UpdateRuntime.state.value)
+        assertNull("marca consumida após hidratar e retomar", store.readPendingPermissionReturn())
+    }
+
+    @Test
+    fun `onResumeInUpdatePanel preserves pending permission return when Idle and config is not ready yet`() {
+        val (_, v6) = sampleUpdate(6)
+        store.writeCachedUpdate(v6, manifestIssuedAt = 2_000L)
+        store.writePendingPermissionReturn(
+            versionCode = 6,
+            requestedAtMs = nowMs,
+            requestedAtElapsedMs = elapsedMs,
+            bootCount = bootCount,
+        )
+
+        UpdateRuntime.resetForTest()
+        UpdateRuntime.selfUpdateEnabled = { true }
+        UpdateRuntime.configProvider = { null }
+        UpdateRuntime.installedVersionCodeProvider = { 5 }
+        UpdateRuntime.clockMillis = { nowMs + 5_000L }
+        UpdateRuntime.elapsedClock = { elapsedMs + 5_000L }
+        StoppedWithoutWarning.bootCountProvider = { bootCount }
+        assertEquals(UpdateCheckState.NotConfigured, UpdateRuntime.state.value)
+
+        UpdateRuntime.onResumeInUpdatePanel(app)
+        assertNotNull(
+            "enquanto em NotConfigured/Idle com cache válido e dentro da janela, a marca não pode ser apagada",
+            store.readPendingPermissionReturn(),
+        )
+    }
+
     // ---------- 5. isWithinJumpDrift overflow / Long.MIN_VALUE ----------
 
     private class TrackingClockStore(
@@ -536,9 +603,10 @@ class UpdateActivation0453Test {
         val t0 = Instant.parse("2026-12-20T12:00:00Z")
         val expires = t0.plus(Duration.ofDays(180))
         val fiveHours = Duration.ofHours(5).toMillis()
-        val tenHours = Duration.ofHours(10).toMillis()
 
-        // (1) Primeira subtração estoura levando o drift a Long.MIN_VALUE.
+        // (1) Salto persistido válido (wallMs = Long.MAX_VALUE > 0L) com 5h acumuladas:
+        // wallDelta - upDelta resulta exatamente em Long.MIN_VALUE (testa a guarda drift != Long.MIN_VALUE).
+        // Sem o fix, abs(Long.MIN_VALUE) > JUMP_DRIFT_MS é falso e as 5h+upDelta confirmam o salto.
         var wall = t0
         var up = 1_000L
         val store1 = MemoryActivationStore()
@@ -546,10 +614,9 @@ class UpdateActivation0453Test {
         val first = ActivationController(store1, keys.verifier, { device }, clockStore1, uptime = { up }, bootCount = { 1 }, clock = { wall })
         first.initialize()
         assertEquals(ActivationResult.ACTIVATED, first.activate(keys.paidToken(device, t0, expires)))
-        val upDelta = 10_000L
-        val startWallMs = -(tenHours + upDelta + 1L)
-        val wallMs1 = Long.MAX_VALUE - tenHours
-        clockStore1.pendingJump = PendingClockJump(startWallMs, 1_000L, fiveHours, 1)
+        val wallMs1 = t0.plus(Duration.ofDays(2)).toEpochMilli()
+        val upDelta = wallMs1 + 1L
+        clockStore1.pendingJump = PendingClockJump(Long.MAX_VALUE, 1_000L, fiveHours, 1)
         wall = Instant.ofEpochMilli(wallMs1)
         up = 1_000L + upDelta
         val restarted1 = ActivationController(store1, keys.verifier, { device }, clockStore1, uptime = { up }, bootCount = { 1 }, clock = { wall })
@@ -557,6 +624,7 @@ class UpdateActivation0453Test {
         assertTrue(restarted1.view().clockJumpPending)
         restarted1.checkpointClock()
         assertEquals(PendingClockJump(wallMs1, 1_000L + upDelta, 0L, 1), clockStore1.pendingJump)
+        assertEquals(t0, clockStore1.value)
 
         // (2) Segunda subtração produz Long.MIN_VALUE: não pode confirmar o salto.
         wall = t0
