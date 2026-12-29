@@ -195,7 +195,7 @@ internal object RobotWatchdog {
                 listenerUp = listenerUp,
             )
             if (!DataMaintenanceLock.isMaintenanceActive) {
-                watchState.clearBlindWindowIfExpired(currentTime)
+                watchState.clearBlindWindowIfExpired()
             }
             val settings = MessagingSettings(app)
             if (!settings.operationalEnabled) {

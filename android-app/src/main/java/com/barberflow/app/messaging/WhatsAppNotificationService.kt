@@ -624,7 +624,7 @@ class WhatsAppNotificationService : NotificationListenerService() {
             val state = watchState()
             // Sem horário: o relógio é lido dentro da trava do sinal de vida (ver [RobotWatchState.recordAlive]).
             state.recordAlive(force = force)
-            state.clearBlindWindowIfExpired(clock())
+            state.clearBlindWindowIfExpired()
         } catch (_: RuntimeException) { }
     }
 

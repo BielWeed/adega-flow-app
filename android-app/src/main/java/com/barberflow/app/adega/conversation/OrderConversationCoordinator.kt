@@ -42,13 +42,22 @@ internal fun isOrderSessionTimedOut(updatedAt: Long, now: Long, timeoutMinutes: 
             updatedAt - now > FUTURE_GENERATION_TOLERANCE_MS
         }
 
+private fun segmentHasTrailingHouseNumber(segment: String): Boolean {
+    val trimmed = segment.trim()
+    if (trimmed.isEmpty()) return false
+    if (ADDRESS_BARE_NUMBERED_PREFIX.matches(trimmed)) return false
+    if (ADDRESS_TRAILING_QUADRA.containsMatchIn(trimmed)) return false
+    return ADDRESS_TRAILING_HOUSE_NUMBER.containsMatchIn(trimmed)
+}
+
 private fun addressHasHouseNumber(address: String): Boolean {
     val trimmed = address.trim()
     if (trimmed.isEmpty()) return false
     if (ADDRESS_EXPLICIT_HOUSE_NUMBER.containsMatchIn(trimmed)) return true
-    if (ADDRESS_BARE_NUMBERED_PREFIX.matches(trimmed)) return false
-    if (ADDRESS_TRAILING_QUADRA.containsMatchIn(trimmed)) return false
-    return ADDRESS_TRAILING_HOUSE_NUMBER.containsMatchIn(trimmed)
+    if (segmentHasTrailingHouseNumber(trimmed)) return true
+    // Complemento já anexado pela rajada (ex.: "Rua das Flores 120, portão azul"): avalia o logradouro base.
+    val firstComma = trimmed.indexOf(',')
+    return firstComma > 0 && segmentHasTrailingHouseNumber(trimmed.substring(0, firstComma))
 }
 
 /**
