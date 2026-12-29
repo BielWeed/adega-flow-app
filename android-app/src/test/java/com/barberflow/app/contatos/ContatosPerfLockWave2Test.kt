@@ -117,10 +117,14 @@ internal class ContatosPerfLockWave2Test : ClientesHarness() {
             .build()
         fonte = FonteFalsa(LeituraContatos.Lidos(emptyList(), truncado = false))
         importacao = ContatosImportacao(db, fonte, agora = { agora }, novoId = { "novo-${++sequencia}" })
+        db.openHelper.writableDatabase
     }
 
     @After
-    fun tearDownDb() = db.close()
+    fun tearDownDb() {
+        fechaHarness()
+        db.close()
+    }
 
     private fun num(texto: String, normalizado: String? = null) =
         NumeroContato(texto, normalizado, Phone.TYPE_MOBILE, null)
