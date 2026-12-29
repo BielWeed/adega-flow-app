@@ -86,6 +86,7 @@ class UpdateActivation0453Test {
         elapsedMs = 10_000L
         bootCount = 7
         resetUpdateEnv()
+        shadowOf(app).grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
     }
 
     @After
@@ -387,6 +388,16 @@ class UpdateActivation0453Test {
             override fun edit(): SharedPreferences.Editor {
                 val real = delegate.edit()
                 return object : SharedPreferences.Editor by real {
+                    override fun putLong(key: String?, value: Long): SharedPreferences.Editor {
+                        real.putLong(key, value)
+                        return this
+                    }
+
+                    override fun remove(key: String?): SharedPreferences.Editor {
+                        real.remove(key)
+                        return this
+                    }
+
                     override fun commit(): Boolean {
                         commits.incrementAndGet()
                         return real.commit()

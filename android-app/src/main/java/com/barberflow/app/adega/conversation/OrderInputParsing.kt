@@ -2,7 +2,6 @@ package com.barberflow.app.adega.conversation
 
 import com.barberflow.app.adega.domain.Cents
 import com.barberflow.app.clientes.SEARCH_WHITESPACE
-import com.barberflow.app.clientes.isUnicodeSpace
 import com.barberflow.app.clientes.trimUnicodeSpaces
 import com.barberflow.app.conversation.parseClientName
 import com.barberflow.app.conversation.trimStartToFirstLetter
@@ -263,7 +262,7 @@ internal fun parseMenuNumber(text: String): Int? {
     var body = if (hasOuterStars) trimEdgeFormatAndSpace(trimmed.substring(1, trimmed.length - 1)) else trimmed
     if (body.isEmpty()) return null
 
-    val firstSpace = body.indexOfFirst(::isUnicodeSpace)
+    val firstSpace = body.indexOfFirst { it == ' ' || it == '\t' || it.category == CharCategory.SPACE_SEPARATOR }
     if (firstSpace > 0) {
         if (normalizeCommand(body.substring(0, firstSpace)) != "opcao") return null
         body = trimStartEdgeFormatAndSpace(body.substring(firstSpace))

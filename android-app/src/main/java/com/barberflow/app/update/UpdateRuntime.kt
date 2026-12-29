@@ -1362,13 +1362,7 @@ object UpdateRuntime {
                     val currentUpdate = activeInstallUpdate
                         ?: (_state.value as? UpdateCheckState.AwaitingConfirmation)?.update
                     if (activeSessionId == pending.sessionId && currentUpdate == expectedUpdate) {
-                        expiredSessionToAbandon = detachActiveSessionLocked(appContext)
-                        if (_availableBannerUpdate.value == expectedUpdate) {
-                            _availableBannerUpdate.value = null
-                        }
-                        clearCachedUpdateIfVersion(appContext, expectedUpdate.versionCode)
-                        clearPendingPermissionReturn(appContext)
-                        _state.value = UpdateCheckState.Failed(UpdateErrorKind.EXPIRED)
+                        expiredSessionToAbandon = expireUpdateLocked(appContext, expectedUpdate)
                     }
                     null
                 } else {
@@ -1380,11 +1374,7 @@ object UpdateRuntime {
                     val returnedFromSettings = awaitingPermissionSettingsReturn
                     awaitingPermissionSettingsReturn = false
                     if (isUpdateExpired(latest.update, clockMillis())) {
-                        expiredSessionToAbandon = detachActiveSessionLocked(appContext)
-                        _availableBannerUpdate.value = null
-                        clearCachedUpdate(appContext)
-                        clearPendingPermissionReturn(appContext)
-                        _state.value = UpdateCheckState.Failed(UpdateErrorKind.EXPIRED)
+                        expiredSessionToAbandon = expireUpdateLocked(appContext, latest.update)
                     } else {
                         needsPermissionCheck = PermissionResumeCheck(
                             update = latest.update,

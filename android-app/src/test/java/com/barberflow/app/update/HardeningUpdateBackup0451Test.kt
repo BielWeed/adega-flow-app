@@ -142,7 +142,7 @@ class HardeningUpdateBackup0451Test {
 
         val unpaddedPub = canonicalPub.trimEnd('=')
         assertArrayEquals(keys.public.encoded, Base64.getDecoder().decode(unpaddedPub))
-        listOf(
+        listOfNotNull(
             malleateBase64TrailingBits(canonicalPub),
             unpaddedPub,
             " $canonicalPub",
@@ -152,7 +152,7 @@ class HardeningUpdateBackup0451Test {
             "${canonicalPub.take(8)}\r\n${canonicalPub.drop(8)}",
             "${canonicalPub.dropLast(1)}A",
             "$canonicalPub=",
-            canonicalPub.replace('+', '-').replace('/', '_'),
+            canonicalPub.replace('+', '-').replace('/', '_').takeIf { it != canonicalPub },
         ).forEach { badPub ->
             rejects { UpdateConfiguration(config.manifestUrl, badPub) }
         }

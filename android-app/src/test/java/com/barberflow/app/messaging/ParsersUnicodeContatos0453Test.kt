@@ -487,7 +487,7 @@ class ParsersUnicodeContatos0453Test {
         try {
             val dao = db.dao()
             dao.saveClient(ClientEntity("c-1", "Ana", "(34) 99000-0001"))
-            val m1 = marker(preBlockId("cliente:c-1"), "Ana", clientId = "c-1")
+            val m1 = marker(preBlockId("k-ana-antiga"), "Ana", clientId = "c-1")
             val m2 = marker(preBlockId("k-ana-nova"), "Ana", clientId = null)
             assertTrue(m1.conversationId < m2.conversationId)
             dao.saveMessagingBinding(m1)
