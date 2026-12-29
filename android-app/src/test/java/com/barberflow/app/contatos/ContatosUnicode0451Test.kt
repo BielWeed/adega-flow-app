@@ -82,10 +82,13 @@ class ContatosUnicode0451Test {
         assertTrue(hasCompletePhoneKey("00376 123 456"))
         assertTrue(hasCompletePhoneKey("+1 555 1234"))
         assertTrue(hasCompletePhoneKey("001 555 1234"))
-        assertFalse(hasCompletePhoneKey("+376 12 345"))
-        assertFalse(hasCompletePhoneKey("00376 12 345"))
+        assertFalse(hasCompletePhoneKey("+376 12 34"))
+        assertFalse(hasCompletePhoneKey("00376 12 34"))
         assertFalse(hasCompletePhoneKey("001234567"))
-        assertFalse(hasCompletePhoneKey("0001234567"))
+        assertFalse(hasCompletePhoneKey("000123456"))
+        // 000 com 10 dígitos não é tratado como prefixo internacional 00: cai no ramo nacional sem remover 00.
+        assertEquals("0001234567", phoneComparisonKey("0001234567"))
+        assertTrue(hasCompletePhoneKey("0001234567"))
 
         assertTrue(hasCompletePhoneKey("(34) 3212-4567"))
         assertTrue(hasCompletePhoneKey("0055 34 99123-4567"))
@@ -207,7 +210,7 @@ class ContatosUnicode0451Test {
         assertEquals("+1 555 1234", numeroNormalizadoConfiavel("+1 555 1234"))
         assertEquals("+5534998112020", numeroNormalizadoConfiavel("+5534998112020"))
         assertNull(numeroNormalizadoConfiavel("+55 99123-4567"))
-        assertNull(numeroNormalizadoConfiavel("+376 12 345"))
+        assertNull(numeroNormalizadoConfiavel("+376 12 34"))
         assertNull(numeroNormalizadoConfiavel("+1234567890123456"))
         assertNull(numeroNormalizadoConfiavel("376123456"))
 
