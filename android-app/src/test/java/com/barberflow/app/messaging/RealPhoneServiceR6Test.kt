@@ -782,7 +782,9 @@ class RealPhoneServiceR6Test {
             assertTrue(bindings.resume(chatB, 0))
 
             val fake = FakeMessagingAdapter()
+            val fakeClock = AtomicLong(baseNow)
             val chatAAttempts = AtomicInteger(0)
+            val chatAFirstDone = CompletableDeferred<Unit>()
             val chatADone = CompletableDeferred<SendResult?>()
             val chatBFirstDone = CompletableDeferred<Unit>()
             val chatBDone = CompletableDeferred<QueuedOperationalWork>()
@@ -790,13 +792,13 @@ class RealPhoneServiceR6Test {
 
             val dispatcher = OperationalEventDispatcher(
                 scope = scope,
-                now = System::currentTimeMillis,
+                now = { fakeClock.get() },
                 processAttempt = { work ->
                     val processor = OperationalMessageProcessor(
                         db = memoryDb,
                         adapter = fake,
                         enabled = { true },
-                        now = System::currentTimeMillis,
+                        now = { fakeClock.get() },
                         settings = settings,
                     )
                     val result = processor.process(work.batch, work.receivedAt, work.carriedOwnEvents)
@@ -810,7 +812,7 @@ class RealPhoneServiceR6Test {
                         onFutureSkewExhausted = { processor.recordFutureSkewSilence(work.batch) },
                     )
                     if (work.batch.identityHash == chatA) {
-                        chatAAttempts.incrementAndGet()
+                        if (chatAAttempts.incrementAndGet() == 1) chatAFirstDone.complete(Unit)
                         if (result == SendResult.Sent) chatADone.complete(result)
                     } else if (work.batch.identityHash == chatB) {
                         if (chatBAttempts.incrementAndGet() == 1) {
@@ -824,7 +826,7 @@ class RealPhoneServiceR6Test {
             )
             try {
                 // Parte 1: evento 500 ms no futuro em chatA -> a tentativa 0 agenda a nova tentativa e a tentativa 1 responde.
-                val skewedAt = System.currentTimeMillis() + 500L
+                val skewedAt = fakeClock.get() + 500L
                 val batchA = OperationalBatch(
                     identityHash = chatA,
                     identitySource = OperationalIdentitySource.SHORTCUT,
@@ -832,6 +834,8 @@ class RealPhoneServiceR6Test {
                     events = listOf(OperationalEvent("skew-svc-a1", "oi", skewedAt, own = false)),
                 )
                 assertTrue(dispatcher.enqueue(batchA, "k-skew-a"))
+                withTimeout(10_000) { chatAFirstDone.await() }
+                fakeClock.addAndGet(600L)
                 val finalA = withTimeout(10_000) { chatADone.await() }
                 assertEquals(SendResult.Sent, finalA)
                 assertTrue("deve ter precisado de nova tentativa apos o atraso: ${chatAAttempts.get()}", chatAAttempts.get() >= 2)
@@ -840,7 +844,7 @@ class RealPhoneServiceR6Test {
                 assertFalse(settings.paused)
 
                 // Parte 2: a nova tentativa por adiantamento em chatB é substituída se chegar um retrato mais novo antes do timer.
-                val delayedAt = System.currentTimeMillis() + 3_500L
+                val delayedAt = fakeClock.get() + 3_500L
                 val oldBatchB = OperationalBatch(
                     identityHash = chatB,
                     identitySource = OperationalIdentitySource.SHORTCUT,
@@ -855,7 +859,7 @@ class RealPhoneServiceR6Test {
                     identityHash = chatB,
                     identitySource = OperationalIdentitySource.SHORTCUT,
                     displayLabel = "Outro",
-                    events = listOf(OperationalEvent("skew-svc-b-fresh", "oi", System.currentTimeMillis() - 10L, own = false)),
+                    events = listOf(OperationalEvent("skew-svc-b-fresh", "oi", fakeClock.get() - 10L, own = false)),
                 )
                 assertTrue(dispatcher.enqueue(freshBatchB, "k-skew-b-fresh"))
                 val handledB = withTimeout(10_000) { chatBDone.await() }

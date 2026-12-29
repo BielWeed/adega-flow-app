@@ -1656,17 +1656,25 @@ class ConversationBindingsTest {
                 releaseLock.await()
             }
         }
-        lockEntered.await()
-        val caller = launch(Dispatchers.Default) {
-            returned.complete(bindings.returnToRobot(id, requireWaitingForStore = false, now = 20L))
+        var caller: kotlinx.coroutines.Job? = null
+        try {
+            withTimeout(5_000L) { lockEntered.await() }
+            val pendingCaller = launch(Dispatchers.Default) {
+                returned.complete(bindings.returnToRobot(id, requireWaitingForStore = false, now = 20L))
+            }
+            caller = pendingCaller
+            delay(150L)
+            assertFalse("returnToRobot precisa aguardar processingMutex", returned.isCompleted)
+            releaseLock.complete(Unit)
+            withTimeout(5_000L) { holder.join() }
+            withTimeout(5_000L) { pendingCaller.join() }
+            assertEquals(ReturnToRobotResult.RETURNED, withTimeout(5_000L) { returned.await() })
+            assertFalse(requireNotNull(bindings.get(id)).paused)
+        } finally {
+            releaseLock.complete(Unit)
+            if (holder.isActive) holder.cancel()
+            caller?.let { if (it.isActive) it.cancel() }
         }
-        delay(150L)
-        assertFalse("returnToRobot precisa aguardar processingMutex", returned.isCompleted)
-        releaseLock.complete(Unit)
-        holder.join()
-        caller.join()
-        assertEquals(ReturnToRobotResult.RETURNED, returned.await())
-        assertFalse(requireNotNull(bindings.get(id)).paused)
     }
 
     @Test(timeout = 30_000)

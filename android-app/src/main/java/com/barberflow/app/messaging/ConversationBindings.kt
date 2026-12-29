@@ -210,71 +210,29 @@ class ConversationBindings(
     private suspend fun notifyCancelledConfirmations(clientId: String?, confirmations: List<OutboxEntity>) {
         if (confirmations.isEmpty()) return
         // O cancelamento já foi gravado no banco: o aviso precisa sair mesmo se a tela girar ou fechar logo em seguida.
+        var vmError: VirtualMachineError? = null
         withContext(NonCancellable) {
-            onLabelBlockedConfirmations(clientId, confirmations)
-        }
-    }
-
-    /**
-     * Garante que os efeitos pós-commit ([onLeftWaiting], [notifyCancelledConfirmations]) rodem sob [NonCancellable] mesmo
-     * se a corrotina for cancelada ao sair de `db.withTransaction` (depois do commit SQLite), sem envolver a própria
-     * transação em [NonCancellable] (preservando os timeouts de I/O).
-     *
-     * Como `ready = true` só roda na última linha síncrona de `block` (sem ponto de suspensão antes de
-     * `setTransactionSuccessful`/`endTransaction`) e a recuperação captura apenas [CancellationException], rollback ou
-     * falha SQLite no commit nunca disparam [postCommit]. Essa garantia contra rollback só vale fora de transação
-     * externa (`TransactionElement` ausente); em uso aninhado, os chamadores devem apenas coletar em lista local ou usar
-     * no-op. Se houve cancelamento pós-commit, [postCommit] conclui (eventual falha vira suprimida para não mascarar o
-     * cancelamento) e a exceção original é relançada ao chamador.
-     */
-    private suspend fun <T> runCommittedTransaction(
-        needsPostCommit: (T) -> Boolean,
-        postCommit: suspend (T) -> Unit,
-        block: suspend () -> T,
-    ): T {
-        var ready = false
-        var committedValue: T? = null
-        var primaryCancellation: CancellationException? = null
-        val result = try {
-            db.withTransaction {
-                val value = block()
-                committedValue = value
-                ready = true
-                value
-            }
-        } catch (cancelled: CancellationException) {
-            primaryCancellation = cancelled
-            if (!ready) throw cancelled
-            @Suppress("UNCHECKED_CAST")
-            committedValue as T
-        }
-        if (ready && needsPostCommit(result)) {
-            val cancellation = primaryCancellation
-            if (cancellation != null) {
-                withContext(NonCancellable) {
-                    try {
-                        postCommit(result)
-                    } catch (postError: Throwable) {
-                        addSuppressedToSameClassRoot(cancellation, postError)
-                    }
-                }
-            } else {
-                withContext(NonCancellable) {
-                    postCommit(result)
-                }
+            try {
+                onLabelBlockedConfirmations(clientId, confirmations)
+            } catch (vm: VirtualMachineError) {
+                vmError = vm
             }
         }
-        if (primaryCancellation != null) throw primaryCancellation
-        return result
+        val fatal = vmError
+        if (fatal != null) throw fatal
     }
 
     suspend fun observe(id: String, label: String, now: Long) {
         // A agenda do celular (se o reconhecimento ou a mudança de rótulo precisar dela) é lida ANTES e FORA da transação:
         // o Room não fica preso esperando o ContentResolver.
         val cleanLabel = truncateLabelPreservingKey(label, 120)
-        val agenda = lerAgendaParaReconhecer(db, id, cleanLabel)
+        observeComAgenda(id, cleanLabel, now, lerAgendaParaReconhecer(db, id, cleanLabel))
+    }
+
+    internal suspend fun observeComAgenda(id: String, label: String, now: Long, agenda: LeituraContatos?) {
+        val cleanLabel = truncateLabelPreservingKey(label, 120)
         // Nome novo que a dona já tinha bloqueado: a conversa nasce bloqueada aqui e deixa de esperar a loja.
-        runCommittedTransaction(
+        db.runCommittedTransaction(
             needsPostCommit = { it.blockedByLabel },
             postCommit = { outcome ->
                 onLeftWaiting(id)
@@ -362,7 +320,7 @@ class ConversationBindings(
     }
     /** Atomically switches which registered customer owns this conversation, discarding in-flight session state. */
     suspend fun relink(id: String, clientId: String, now: Long = System.currentTimeMillis()): Boolean {
-        val outcome = runCommittedTransaction(
+        val outcome = db.runCommittedTransaction(
             needsPostCommit = { it is RelinkOutcome.Changed },
             postCommit = { result ->
                 if (result is RelinkOutcome.Changed) {
@@ -537,7 +495,7 @@ class ConversationBindings(
     )
 
     suspend fun resume(id: String, now: Long = System.currentTimeMillis()): Boolean {
-        val outcome = runCommittedTransaction(
+        val outcome = db.runCommittedTransaction(
             needsPostCommit = { it.resumed },
             postCommit = { result ->
                 onLeftWaiting(id)
@@ -563,7 +521,7 @@ class ConversationBindings(
         requireWaitingForStore: Boolean = false,
         now: Long = System.currentTimeMillis(),
     ): ReturnToRobotResult = DataMaintenanceLock.withProcessingIfIdle {
-        val (result, _) = runCommittedTransaction(
+        val (result, _) = db.runCommittedTransaction(
             needsPostCommit = { it.first == ReturnToRobotResult.RETURNED },
             postCommit = { (_, cancelled) ->
                 onLeftWaiting(id)
@@ -662,7 +620,7 @@ class ConversationBindings(
      */
     suspend fun blockIfOwnedBy(id: String, expectedClientId: String): BlockResult =
         DataMaintenanceLock.withProcessingIfIdle {
-            val (result, _) = runCommittedTransaction(
+            val (result, _) = db.runCommittedTransaction(
                 needsPostCommit = { it.first == BlockResult.BLOCKED },
                 postCommit = { (_, cancelled) ->
                     onLeftWaiting(id)
@@ -691,7 +649,7 @@ class ConversationBindings(
 
     /** Blocks this conversation without deleting the customer record or existing orders. */
     suspend fun block(id: String): Boolean {
-        val cancelled = runCommittedTransaction(
+        val cancelled = db.runCommittedTransaction(
             needsPostCommit = { it != null },
             postCommit = { result ->
                 if (result != null) {
@@ -723,7 +681,7 @@ class ConversationBindings(
     /** Unblocks this conversation so the next incoming message is handled again. */
     suspend fun unblock(id: String, now: Long = System.currentTimeMillis()): Boolean {
         var eraMarcador = false
-        return runCommittedTransaction(
+        return db.runCommittedTransaction(
             // Marcador de "bloquear antes de escrever" não esperava ninguém: não há aviso do celular a tirar.
             needsPostCommit = { desbloqueou -> desbloqueou && !eraMarcador },
             postCommit = { onLeftWaiting(id) },
@@ -794,7 +752,7 @@ class ConversationBindings(
         .distinct()
         .any { dao.client(it)?.anonymizedAt != null }
 
-    suspend fun unlink(id: String): Boolean = runCommittedTransaction(
+    suspend fun unlink(id: String): Boolean = db.runCommittedTransaction(
         needsPostCommit = { it },
         postCommit = { onLeftWaiting(id) },
     ) {
@@ -825,7 +783,7 @@ class ConversationBindings(
     }
     /** Unlinks this conversation and leaves it active so the next message creates a fresh customer record. */
     suspend fun separate(id: String, now: Long = System.currentTimeMillis()): Boolean {
-        val cancelled = runCommittedTransaction(
+        val cancelled = db.runCommittedTransaction(
             needsPostCommit = { it != null },
             postCommit = { result ->
                 if (result != null) {

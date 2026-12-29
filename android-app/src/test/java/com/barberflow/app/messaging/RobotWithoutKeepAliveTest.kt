@@ -90,6 +90,7 @@ class RobotWithoutKeepAliveTest {
         Settings.Secure.putString(context.contentResolver, "enabled_notification_listeners", "")
         db.close()
         context.deleteDatabase("nk.db")
+        AppDatabase.resetForTest()
     }
 
     private fun alert(): Notification? = shadowOf(manager).getNotification(RobotAlerts.NOTIFICATION_ID)
@@ -114,7 +115,8 @@ class RobotWithoutKeepAliveTest {
         return StatusBarNotification("com.whatsapp.w4b", "com.whatsapp.w4b", 1, null, 0, 0, 0, value, Process.myUserHandle(), at)
     }
 
-    @Test fun `the owner turns the robot on without the always-on mode`() {
+    @Test(timeout = 30_000)
+    fun `the owner turns the robot on without the always-on mode`() {
         val settings = MessagingSettings(context)
         settings.operationalEnabled = true
         settings.setPausedByOwner(context, false)
@@ -124,7 +126,8 @@ class RobotWithoutKeepAliveTest {
         noServiceStarted()
     }
 
-    @Test fun `stop and reconcile with a dead license also leave the service alone when the flag is off`() {
+    @Test(timeout = 30_000)
+    fun `stop and reconcile with a dead license also leave the service alone when the flag is off`() {
         MessagingSettings(context).apply { operationalEnabled = true; paused = false }
         KeepAlive.stop(context)
         robotLicenseProvider = { false }
@@ -132,14 +135,16 @@ class RobotWithoutKeepAliveTest {
         noServiceStarted()
     }
 
-    @Test fun `the same calls with the flag ON do reach the starter, so the checks above can fail`() {
+    @Test(timeout = 30_000)
+    fun `the same calls with the flag ON do reach the starter, so the checks above can fail`() {
         KeepAlive.enabled = { true }
         MessagingSettings(context).apply { operationalEnabled = true; paused = false }
         KeepAlive.start(context)
         assertEquals("controle: com a flag ligada o starter é chamado", 1, starterCalls.size)
     }
 
-    @Test fun `the listener reads the notification and queues the reply without the always-on mode`() {
+    @Test(timeout = 30_000)
+    fun `the listener reads the notification and queues the reply without the always-on mode`() {
         val settings = MessagingSettings(context).apply { operationalEnabled = true; paused = false }
         val controller = Robolectric.buildService(WhatsAppNotificationService::class.java).create()
         try {
@@ -192,7 +197,8 @@ class RobotWithoutKeepAliveTest {
             SimpleSQLiteQuery("SELECT 1 FROM inbound_events WHERE eventKey = ? LIMIT 1", arrayOf<Any>(eventKey)),
         ).use { cursor -> cursor.moveToFirst() }
 
-    @Test fun `the processor answers a customer with the always-on mode off`() = runBlocking {
+    @Test(timeout = 30_000)
+    fun `the processor answers a customer with the always-on mode off`() = runBlocking {
         val bindings = ConversationBindings(db)
         bindings.observe(chat, "Cliente", clock)
         assertTrue(bindings.link(chat, "client"))
@@ -207,7 +213,8 @@ class RobotWithoutKeepAliveTest {
         assertEquals(1, fake.sent.size)
     }
 
-    @Test fun `the watchdog brings a dropped listener back and no alert rings`() {
+    @Test(timeout = 30_000)
+    fun `the watchdog brings a dropped listener back and no alert rings`() {
         val settings = MessagingSettings(context).apply { operationalEnabled = true; paused = false; setListenerConnected(false) }
         // O religar do Android funciona: a "reconexão" acontece quando o vigia a pede.
         AppStartup.listenerRebinder = { settings.setListenerConnected(true) }
@@ -219,7 +226,8 @@ class RobotWithoutKeepAliveTest {
         noServiceStarted()
     }
 
-    @Test fun `the alerts fire without the always-on mode - disconnected, failures and hourly limit`() {
+    @Test(timeout = 30_000)
+    fun `the alerts fire without the always-on mode - disconnected, failures and hourly limit`() {
         val settings = MessagingSettings(context).apply { operationalEnabled = true; paused = false; setListenerConnected(false) }
         AppStartup.listenerRebinder = { } // o religar não adianta
         RobotWatchdog.run(context)
@@ -240,7 +248,8 @@ class RobotWithoutKeepAliveTest {
         noServiceStarted()
     }
 
-    @Test fun `boot and update re-arm the watchdog and still never touch the service`() {
+    @Test(timeout = 30_000)
+    fun `boot and update re-arm the watchdog and still never touch the service`() {
         MessagingSettings(context).apply { operationalEnabled = true; paused = false }
         RobotWatchdogReceiver().onReceive(context, Intent(Intent.ACTION_BOOT_COMPLETED))
         assertEquals(1, alarms.size)

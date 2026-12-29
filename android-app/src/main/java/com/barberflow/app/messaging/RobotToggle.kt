@@ -2,6 +2,7 @@ package com.barberflow.app.messaging
 
 import android.content.Context
 import androidx.core.app.NotificationManagerCompat
+import com.barberflow.app.CopiaLimpezaPendente
 import com.barberflow.app.activation.ActivationRuntime
 import com.barberflow.app.adega.data.storeRegistered
 import com.barberflow.app.adega.ui.UNREGISTERED_STORE_WARNING
@@ -64,6 +65,7 @@ internal suspend fun ligarRobo(context: Context, db: AppDatabase): ResultadoRobo
     // Lido ANTES de religar, como a Instalação sempre fez: a decisão do texto não depende do que o religar grava.
     val servicoConectado = settings.listenerConnected
     settings.setPausedByOwner(context, false)
+    CopiaLimpezaPendente.dispensarPendenciaRobo(db)
     RobotWatchdog.ensureArmed(context)
     KeepAlive.start(context)
     return if (servicoConectado) {
