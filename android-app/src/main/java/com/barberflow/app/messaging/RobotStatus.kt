@@ -24,7 +24,7 @@ import com.barberflow.app.adega.data.storeRegistered
 import com.barberflow.app.adega.domain.AttentionReason
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.ConversationSessionEntity
-import com.barberflow.app.data.DEFAULT_STORE_ZONE
+import com.barberflow.app.adega.data.DEFAULT_STORE_ZONE
 import com.barberflow.app.data.MessagingBindingEntity
 import java.time.Instant
 import java.time.ZoneId

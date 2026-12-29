@@ -15,7 +15,6 @@ import com.barberflow.app.adega.data.DEFAULT_STORE_ZONE
 import com.barberflow.app.adega.data.resolveStoreTimeZone
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.BancoDanificado
-import com.barberflow.app.data.DEFAULT_STORE_ZONE
 import com.barberflow.app.data.DataMaintenanceLock
 import com.barberflow.app.update.UpdateBackgroundCheck
 import com.barberflow.app.update.UpdateNotification

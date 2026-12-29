@@ -5,7 +5,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.os.Build
 import android.os.PowerManager
-import com.barberflow.app.data.DEFAULT_STORE_ZONE
+import com.barberflow.app.adega.data.DEFAULT_STORE_ZONE
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter

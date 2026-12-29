@@ -14,7 +14,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.barberflow.app.MainActivity
 import com.barberflow.app.R
-import com.barberflow.app.data.DEFAULT_STORE_ZONE
+import com.barberflow.app.adega.data.DEFAULT_STORE_ZONE
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
