@@ -149,6 +149,11 @@ internal fun ClienteEditarSheet(
     }
     val appContext = LocalContext.current.applicationContext
     val executionState = LocalOperationalExecutionState.current
+    val currentExecutionState by rememberUpdatedState(executionState)
+    val hostOrExecBusy = host.busy || executionState?.busy == true
+    fun isBusyNow(): Boolean = ocupadoAgora ||
+        currentExecutionState?.busy == true ||
+        currentExecutionState?.inFlight?.get() == true
     val executionFailureSeq = executionState?.failureSeq ?: 0
     val executionCommitSeq = executionState?.commitSeq ?: 0
     // O nome de quando a folha abriu: se o robô renomear o cliente enquanto a folha está aberta, salvar só o telefone não pode
@@ -178,9 +183,19 @@ internal fun ClienteEditarSheet(
     var falhaSeqAoIniciar by rememberSaveable { mutableIntStateOf(0) }
     var commitSeqAoIniciar by rememberSaveable { mutableIntStateOf(0) }
 
-    LaunchedEffect(executionState, host.busy, salvandoAcao, falhaSeqAoIniciar, executionFailureSeq) {
+    LaunchedEffect(
+        executionState,
+        host.busy,
+        executionState?.busy,
+        salvandoAcao,
+        falhaSeqAoIniciar,
+        executionFailureSeq,
+    ) {
         val acao = salvandoAcao ?: return@LaunchedEffect
-        if (executionState == null || host.busy) return@LaunchedEffect
+        val emExecucao = host.busy ||
+            executionState?.busy == true ||
+            executionState?.inFlight?.get() == true
+        if (executionState == null || emExecucao) return@LaunchedEffect
         if (executionFailureSeq < falhaSeqAoIniciar) {
             // O Android matou o app e o contador recomeçou: ainda não se sabe se gravou, quem responde é o banco.
             falhaSeqAoIniciar = executionFailureSeq
@@ -202,6 +217,7 @@ internal fun ClienteEditarSheet(
     LaunchedEffect(
         executionState,
         host.busy,
+        executionState?.busy,
         salvandoAcao,
         salvandoAlvoId,
         clientes,
@@ -213,7 +229,10 @@ internal fun ClienteEditarSheet(
     ) {
         val acao = salvandoAcao ?: return@LaunchedEffect
         val alvoId = salvandoAlvoId ?: return@LaunchedEffect
-        if (executionState == null || host.busy || executionFailureSeq != falhaSeqAoIniciar) return@LaunchedEffect
+        val emExecucao = host.busy ||
+            executionState?.busy == true ||
+            executionState?.inFlight?.get() == true
+        if (executionState == null || emExecucao || executionFailureSeq != falhaSeqAoIniciar) return@LaunchedEffect
         if (executionCommitSeq < commitSeqAoIniciar) {
             commitSeqAoIniciar = executionCommitSeq
         }
@@ -258,6 +277,7 @@ internal fun ClienteEditarSheet(
     }
 
     fun salvar() {
+        if (isBusyNow()) return
         val nomeLimpo = nome.trimUnicodeSpaces()
         val telefoneLimpo = telefone.trimUnicodeSpaces()
         val nomeOk = nomeLimpo.isNotEmpty()
@@ -303,6 +323,7 @@ internal fun ClienteEditarSheet(
     }
 
     fun salvarConferindoTelefone() {
+        if (isBusyNow()) return
         val nomeLimpo = nome.trimUnicodeSpaces()
         val telefoneLimpo = telefone.trimUnicodeSpaces()
         val nomeOk = nomeLimpo.isNotEmpty()
@@ -322,13 +343,13 @@ internal fun ClienteEditarSheet(
 
     val sheetState = rememberModalBottomSheetState(
         skipPartiallyExpanded = true,
-        confirmValueChange = { alvo -> alvo != SheetValue.Hidden || canDismissClientesSheet(ocupadoAgora) },
+        confirmValueChange = { alvo -> alvo != SheetValue.Hidden || canDismissClientesSheet(isBusyNow()) },
     )
     val fechamento = rememberFechamentoDaFolha(
         sheetState = sheetState,
-        podeFechar = canDismissClientesSheet(host.busy),
-        onFechar = { if (canDismissClientesSheet(ocupadoAgora)) onFechar() },
-        podeFecharAoVivo = { canDismissClientesSheet(ocupadoAgora || executionState?.busy == true) },
+        podeFechar = canDismissClientesSheet(host.busy || currentExecutionState?.busy == true),
+        onFechar = { if (canDismissClientesSheet(isBusyNow())) onFechar() },
+        podeFecharAoVivo = { canDismissClientesSheet(isBusyNow()) },
     )
     ModalBottomSheet(
         onDismissRequest = fechamento.aoDispensar,
@@ -359,6 +380,7 @@ internal fun ClienteEditarSheet(
             OutlinedTextField(
                 value = nome,
                 onValueChange = {
+                    if (isBusyNow()) return@OutlinedTextField
                     salvandoAcao = null
                     salvandoAlvoId = null
                     nome = it
@@ -367,7 +389,7 @@ internal fun ClienteEditarSheet(
                 },
                 label = { Text(ClientesTextos.CAMPO_NOME) },
                 // Não aceita edição enquanto a gravação está em curso (evita limpar o controle de gravação e editar por cima).
-                readOnly = host.busy,
+                readOnly = hostOrExecBusy,
                 singleLine = true,
                 isError = erroNome,
                 supportingText = if (erroNome) {
@@ -381,6 +403,7 @@ internal fun ClienteEditarSheet(
             OutlinedTextField(
                 value = telefone,
                 onValueChange = {
+                    if (isBusyNow()) return@OutlinedTextField
                     salvandoAcao = null
                     salvandoAlvoId = null
                     telefone = it
@@ -394,7 +417,7 @@ internal fun ClienteEditarSheet(
                 placeholder = if (editando) null else ({ Text(ClientesTextos.TELEFONE_EXEMPLO) }),
                 visualTransformation = if (editando) SemTelefone(cores.outline) else VisualTransformation.None,
                 // Não aceita edição enquanto a gravação está em curso (evita limpar o controle de gravação e editar por cima).
-                readOnly = host.busy,
+                readOnly = hostOrExecBusy,
                 singleLine = true,
                 isError = erroTelefone,
                 supportingText = if (erroTelefone) {
@@ -433,13 +456,13 @@ internal fun ClienteEditarSheet(
                             color = cores.onPrimaryContainer,
                         )
                         Button(
-                            enabled = !host.busy,
-                            onClick = { onUsarCliente(duplicado.name) },
+                            enabled = !hostOrExecBusy,
+                            onClick = { if (!isBusyNow()) onUsarCliente(duplicado.name) },
                             shape = MaterialTheme.shapes.medium,
                             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                         ) { Text(ClientesTextos.USAR_ESSE_CLIENTE, style = MaterialTheme.typography.labelLarge) }
                         OutlinedButton(
-                            enabled = !host.busy,
+                            enabled = !hostOrExecBusy,
                             onClick = { salvar() },
                             shape = MaterialTheme.shapes.medium,
                             border = BorderStroke(1.dp, cores.primary),
@@ -450,7 +473,7 @@ internal fun ClienteEditarSheet(
                 }
             } else {
                 Button(
-                    enabled = !host.busy,
+                    enabled = !hostOrExecBusy,
                     onClick = { salvarConferindoTelefone() },
                     shape = MaterialTheme.shapes.medium,
                     modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
@@ -466,8 +489,8 @@ internal fun ClienteEditarSheet(
                 if (recusa == null) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
                         TextButton(
-                            enabled = !host.busy,
-                            onClick = { confirmandoRemocao = true },
+                            enabled = !hostOrExecBusy,
+                            onClick = { if (!isBusyNow()) confirmandoRemocao = true },
                             modifier = Modifier.heightIn(min = 48.dp),
                         ) {
                             Text(ClientesTextos.REMOVER_CLIENTE, style = MaterialTheme.typography.labelLarge, color = cores.error)
@@ -493,8 +516,8 @@ internal fun ClienteEditarSheet(
 
             if (editando) {
                 OutlinedButton(
-                    enabled = !host.busy,
-                    onClick = { confirmandoApagar = true },
+                    enabled = !hostOrExecBusy,
+                    onClick = { if (!isBusyNow()) confirmandoApagar = true },
                     shape = MaterialTheme.shapes.medium,
                     border = BorderStroke(1.dp, cores.error),
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = cores.error),
@@ -503,8 +526,8 @@ internal fun ClienteEditarSheet(
             }
 
             TextButton(
-                enabled = canDismissClientesSheet(host.busy),
-                onClick = { if (canDismissClientesSheet(ocupadoAgora)) onFechar() },
+                enabled = canDismissClientesSheet(hostOrExecBusy),
+                onClick = { if (canDismissClientesSheet(isBusyNow())) onFechar() },
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
             ) { Text(ClientesTextos.CANCELAR, style = MaterialTheme.typography.labelLarge) }
             Spacer(Modifier.height(8.dp))
@@ -517,9 +540,10 @@ internal fun ClienteEditarSheet(
             mensagem = ClientesTextos.APAGAR_DADOS_MENSAGEM,
             confirmar = ClientesTextos.APAGAR_DADOS_CONFIRMAR,
             destrutiva = true,
-            ocupado = host.busy,
-            onCancelar = { confirmandoApagar = false },
+            ocupado = host.busy || currentExecutionState?.busy == true,
+            onCancelar = { if (!isBusyNow()) confirmandoApagar = false },
             onConfirmar = {
+                if (isBusyNow()) return@ConfirmacaoPilula
                 confirmandoApagar = false
                 erro = null
                 falhaSeqAoIniciar = executionState?.failureSeq ?: 0
@@ -597,9 +621,10 @@ internal fun ClienteEditarSheet(
             ),
             confirmar = ClientesTextos.REMOVER_CONFIRMAR,
             destrutiva = true,
-            ocupado = host.busy,
-            onCancelar = { confirmandoRemocao = false },
+            ocupado = host.busy || currentExecutionState?.busy == true,
+            onCancelar = { if (!isBusyNow()) confirmandoRemocao = false },
             onConfirmar = {
+                if (isBusyNow()) return@ConfirmacaoPilula
                 confirmandoRemocao = false
                 erro = null
                 falhaSeqAoIniciar = executionState?.failureSeq ?: 0

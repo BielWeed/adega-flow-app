@@ -77,6 +77,14 @@ class ClientesContatosFluxoTest : ClientesTelaHarness() {
             ?: error("nenhum seletor '$descricao'; tem: ${descriptions()}")
     }
 
+    private fun clicarFiltro(nome: String) {
+        val no = allNodes().firstOrNull {
+            it.role() == androidx.compose.ui.semantics.Role.Tab &&
+                it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty().any { d -> d == nome || d.startsWith("$nome, ") }
+        } ?: error("nenhum filtro '$nome' na tela; descrições: ${descriptions()}")
+        tocar(no, nome)
+    }
+
     private fun marcar(rotulo: String, nome: String) = tocar(seletor(rotulo, nome), "$rotulo $nome")
 
     private fun abrirListaDeContatos() {
@@ -132,7 +140,7 @@ class ClientesContatosFluxoTest : ClientesTelaHarness() {
     fun `bloquear dos contatos asks with the blocking wording`() {
         semearElenco()
         abrirTela()
-        clicar("Bloqueados")
+        clicarFiltro("Bloqueados")
 
         clicar("Bloquear dos contatos")
 
@@ -337,7 +345,7 @@ class ClientesContatosFluxoTest : ClientesTelaHarness() {
         val contatoBruno = celular("k-bruno", "Bruno Lima", "(34) 99702-3344")
         agenda.leitura = LeituraContatos.Lidos(listOf(contatoBruno, contatoThiago, carlos), truncado = false)
         abrirListaDeContatos()
-        clicar("Já conversaram")
+        clicarFiltro("Já conversaram")
         clicar("Marcar os 2 como cliente")
         mostra("Marcar os 2 como cliente?")
 
@@ -364,14 +372,14 @@ class ClientesContatosFluxoTest : ClientesTelaHarness() {
     fun `after the system kills the app the next opening starts without the old choices`() {
         abrirListaDeContatos()
         marcar("Cliente", "Carlos Mendes")
-        clicar("Escolhidos")
+        clicarFiltro("Escolhidos")
         mostra("1 cliente")
 
         activity.viewModelStore.clear()
         recriar()
         naoMostra("Salvar escolhas")
 
-        clicar("Bloqueados")
+        clicarFiltro("Bloqueados")
         clicar("Bloquear dos contatos")
         esperar("a lista abriu de novo") { texts().contains("Carlos Mendes") }
         mostra("Nada escolhido ainda", "Diego Costa")

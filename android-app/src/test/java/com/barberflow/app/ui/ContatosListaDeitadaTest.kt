@@ -126,7 +126,8 @@ class ContatosListaDeitadaTest : ClientesHarness() {
 
         aplicarTeclado(180)
         capturar("deitado-com-teclado")
-        naoMostra("Todos", "Já conversaram", "Escolhidos", "Salvar escolhas", "Nada escolhido ainda")
+        naoMostra("Salvar escolhas", "Nada escolhido ainda")
+        assertTrue(descriptions().none { it.startsWith("Todos") || it.startsWith("Já conversaram") || it.startsWith("Escolhidos") })
 
         val tela = roots().last().boundsInRoot
         val topoDoTeclado = tela.bottom - 180f * density
@@ -147,7 +148,8 @@ class ContatosListaDeitadaTest : ClientesHarness() {
         )
 
         aplicarTeclado(0)
-        mostra("Todos", "Salvar escolhas", "Nada escolhido ainda")
+        mostra("Salvar escolhas", "Nada escolhido ainda")
+        assertTrue("filtro Todos voltou", descriptions().any { it.startsWith("Todos") })
         val buscaDepois = campoDeBusca()
         assertEquals("a busca mantém o foco quando filtros e rodapé voltam", true, buscaDepois.config.getOrNull(SemanticsProperties.Focused))
         assertEquals("a busca não é recriada quando filtros e rodapé voltam", idAntes, buscaDepois.id)
@@ -164,9 +166,11 @@ class ContatosListaDeitadaTest : ClientesHarness() {
         mostra(
             "Contatos do celular",
             "2 contatos. Escolha só quem importa.",
-            "Todos", "Já conversaram", "Escolhidos",
             "Nada escolhido ainda", "Salvar escolhas",
         )
+        assertTrue(descriptions().any { it.startsWith("Todos") })
+        assertTrue(descriptions().any { it.startsWith("Já conversaram") })
+        assertTrue(descriptions().any { it.startsWith("Escolhidos") })
         val titulo = nodeWithText("Contatos do celular").boundsInRoot
         val filtro = nodeWithDescription("Todos, 2").boundsInRoot
         val salvar = clickableWithText("Salvar escolhas")

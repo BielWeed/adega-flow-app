@@ -41,13 +41,21 @@ class ClientesScreenLetraGrandeTest : ClientesTelaHarness() {
         assertTrue("$onde: poucos botões medidos ($conferidos)", conferidos >= 6)
     }
 
+    private fun clicarFiltro(nome: String) {
+        val no = allNodes().firstOrNull {
+            it.role() == androidx.compose.ui.semantics.Role.Tab &&
+                it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty().any { d -> d == nome || d.startsWith("$nome, ") }
+        } ?: error("nenhum filtro '$nome' na tela; descrições: ${descriptions()}")
+        tocar(no, nome)
+    }
+
     @Test
     fun `large font 1_3x keeps 48dp touch targets`() {
         semearElenco()
         abrirTela(escala = 1.3f)
         mostra("André Souza", "Bruno Lima")
         confereToque("tela 1,3x")
-        clicar("Com você")
+        clicarFiltro("Com você")
         mostra("Bruno Lima")
         confereToque("com você 1,3x")
     }
@@ -72,7 +80,7 @@ class ClientesScreenLetraGrandeTest : ClientesTelaHarness() {
             "tela 2x: Novo cliente ($novoCliente) fica acima do 1º card ($primeiroCard)",
             novoCliente.bottom <= primeiroCard.top + 0.5f,
         )
-        clicar("Com você")
+        clicarFiltro("Com você")
         mostra("Instalação")
         confereToque("com você 2x")
         val buscaComVoce = campoDeBusca().boundsInRoot
@@ -103,7 +111,7 @@ class ClientesScreenLetraGrandeTest : ClientesTelaHarness() {
         comFoto()
         semearElenco()
         abrirTela()
-        clicar("Com você")
+        clicarFiltro("Com você")
         mostra("Bruno Lima")
         capturar("t7-02-com-voce")
     }

@@ -1,6 +1,9 @@
 package com.barberflow.app.ui
 
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.core.graphics.Insets
 import androidx.core.view.WindowInsetsCompat
 import com.barberflow.app.contatos.ContatoCelular
@@ -27,6 +30,13 @@ import org.robolectric.shadows.ShadowDialog
 @RunWith(FreshSandboxRunner::class)
 @Config(sdk = [34], qualifiers = "w360dp-h800dp-xhdpi")
 internal class ContatosListaDialogoTest : ContatosListaHarness() {
+    private fun clicarFiltro(nome: String) {
+        val no = allNodes().firstOrNull {
+            it.role() == Role.Tab &&
+                it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty().any { d -> d == nome || d.startsWith("$nome, ") }
+        } ?: error("nenhum filtro '$nome' na tela; descrições: ${descriptions()}")
+        tocar(no, nome)
+    }
     // ---- o diálogo de tela cheia ---------------------------------------------------------------------------------------
 
     private class FonteFalsa(private val leitura: LeituraContatos) : ContatosFonte {
@@ -89,7 +99,7 @@ internal class ContatosListaDialogoTest : ContatosListaHarness() {
 
     @Test
     fun `changing the tab while the list is read again gives up on qual numero`() {
-        qualNumeroNaReleitura { clicar("Já conversaram") }
+        qualNumeroNaReleitura { clicarFiltro("Já conversaram") }
         mostra("Rafael")
         naoMostra("Qual número é o do WhatsApp?")
     }
@@ -145,7 +155,7 @@ internal class ContatosListaDialogoTest : ContatosListaHarness() {
         val fonte = FonteLenta().apply { proxima.complete(lidos(contatos)) }
         mostrar { ContatosListaDialogo(fonte, donos, bindings, onSalvar = { salvos += it }, onFechar = { fechou++ }) }
         settle()
-        clicar("Já conversaram")
+        clicarFiltro("Já conversaram")
         clicar("Marcar os 14 como cliente")
         mostra("Marcar os 14 como cliente?")
 
@@ -175,7 +185,7 @@ internal class ContatosListaDialogoTest : ContatosListaHarness() {
         val fonte = FonteLenta().apply { proxima.complete(lidos(contatos)) }
         mostrar { ContatosListaDialogo(fonte, donos, bindings, onSalvar = { salvos += it }, onFechar = { fechou++ }) }
         settle()
-        clicar("Já conversaram")
+        clicarFiltro("Já conversaram")
         clicar("Marcar os 14 como cliente")
         mostra("Marcar os 14 como cliente?")
 
@@ -187,7 +197,7 @@ internal class ContatosListaDialogoTest : ContatosListaHarness() {
             releitura.complete(LeituraContatos.Falhou)
             settle()
         }
-        clicar("Todos")
+        clicarFiltro("Todos")
         if (falhaAntes) {
             releitura = CompletableDeferred()
             fonte.proxima = releitura
@@ -200,7 +210,7 @@ internal class ContatosListaDialogoTest : ContatosListaHarness() {
         assertTrue("nenhuma pergunta de marcar todos em 'Todos': ${texts()}", texts().none { it.startsWith("Marcar os ") })
         mostra("Nada escolhido ainda")
 
-        clicar("Já conversaram")
+        clicarFiltro("Já conversaram")
         mostra("Marcar os 14 como cliente")
         naoMostra("Marcar os 14 como cliente?")
     }
@@ -211,7 +221,7 @@ internal class ContatosListaDialogoTest : ContatosListaHarness() {
         val fonte = FonteLenta().apply { proxima.complete(lidos(contatos)) }
         mostrar { ContatosListaDialogo(fonte, donos, bindings, onSalvar = { salvos += it }, onFechar = { fechou++ }) }
         settle()
-        clicar("Já conversaram")
+        clicarFiltro("Já conversaram")
         escrever("Zap")
         clicar("Marcar os 13 como cliente")
         mostra("Marcar os 13 como cliente?")
@@ -233,7 +243,7 @@ internal class ContatosListaDialogoTest : ContatosListaHarness() {
         val donosAtuais = mutableStateOf(donos)
         mostrar { ContatosListaDialogo(FonteFalsa(lidos(contatos)), donosAtuais.value, bindings, onSalvar = { salvos += it }, onFechar = { fechou++ }) }
         settle()
-        clicar("Já conversaram")
+        clicarFiltro("Já conversaram")
         clicar("Marcar os 14 como cliente")
         mostra("Marcar os 14 como cliente?")
 
@@ -256,7 +266,7 @@ internal class ContatosListaDialogoTest : ContatosListaHarness() {
                 onFechar = {},
             )
         }
-        clicar("Já conversaram")
+        clicarFiltro("Já conversaram")
         naoMostra("Nenhum contato conversou com você no WhatsApp.")
         assertTrue("o subtítulo fala da agenda inteira: ${texts()}", texts().any { it.endsWith("já conversaram com você no WhatsApp.") })
     }
@@ -278,7 +288,7 @@ internal class ContatosListaDialogoTest : ContatosListaHarness() {
             )
         }
         settle()
-        clicar("Já conversaram")
+        clicarFiltro("Já conversaram")
         clicar("Marcar os 14 como cliente")
         mostra("Marcar os 14 como cliente?")
 
@@ -313,7 +323,7 @@ internal class ContatosListaDialogoTest : ContatosListaHarness() {
             )
         }
         settle()
-        clicar("Já conversaram")
+        clicarFiltro("Já conversaram")
         clicar("Marcar os 14 como cliente")
         mostra("Marcar os 14 como cliente?")
 

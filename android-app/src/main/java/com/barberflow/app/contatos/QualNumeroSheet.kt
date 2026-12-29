@@ -121,7 +121,7 @@ private fun OpcaoDeNumero(numero: NumeroContato, selecionada: Boolean, onClick: 
             .selectable(selected = selecionada, role = Role.RadioButton, onClick = onClick),
         shape = RoundedCornerShape(16.dp),
         color = cores.surface,
-        border = if (selecionada) BorderStroke(1.5.dp, tinta) else BorderStroke(1.dp, cores.outlineVariant),
+        border = if (selecionada) BorderStroke(1.5.dp, tinta) else BorderStroke(1.dp, cores.outline),
     ) {
         Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(

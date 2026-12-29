@@ -33,6 +33,14 @@ import org.robolectric.annotation.GraphicsMode
 @RunWith(FreshSandboxRunner::class)
 @Config(sdk = [34], qualifiers = "w360dp-h800dp-xhdpi")
 internal class ContatosListaTelaTest : ContatosListaHarness() {
+    private fun clicarFiltro(nome: String) {
+        val no = allNodes().firstOrNull {
+            it.role() == androidx.compose.ui.semantics.Role.Tab &&
+                it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty().any { d -> d == nome || d.startsWith("$nome, ") }
+        } ?: error("nenhum filtro '$nome' na tela; descrições: ${descriptions()}")
+        tocar(no, nome)
+    }
+
     // ---- 09: a lista ----------------------------------------------------------------------------------------------------
 
     @Test
@@ -40,7 +48,6 @@ internal class ContatosListaTelaTest : ContatosListaHarness() {
         abrir()
         mostra(
             "Contatos do celular", "7 contatos. Escolha só quem importa.", "Buscar nos contatos",
-            "Todos", "Já conversaram", "Escolhidos",
             "André Souza", "(34) 99811-2020", "Já é cliente",
             "Carlos Mendes", "(34) 99321-4455", "Distribuidora Gelo", "(34) 3232-1100",
             "Gustavo Reis", "Já é cliente (pelo WhatsApp)",
@@ -48,6 +55,9 @@ internal class ContatosListaTelaTest : ContatosListaHarness() {
             "Rafael", "2 com este nome",
             "Nada escolhido ainda", "Salvar escolhas",
         )
+        assertTrue(descriptions().any { it.startsWith("Todos") })
+        assertTrue(descriptions().any { it.startsWith("Já conversaram") })
+        assertTrue(descriptions().any { it.startsWith("Escolhidos") })
         // Quem já é cliente (de qualquer jeito) não tem seletor: só se escolhe quem ainda não é.
         assertNull(allNodes().firstOrNull { it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty().contains("Cliente, André Souza") })
         assertNull(allNodes().firstOrNull { it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty().contains("Cliente, Gustavo Reis") })
@@ -291,7 +301,7 @@ internal class ContatosListaTelaTest : ContatosListaHarness() {
         naoMostra("André Souza")
 
         marcar("Bloquear", "Distribuidora Gelo")
-        clicar("Escolhidos")
+        clicarFiltro("Escolhidos")
         escrever("carlos")
         mostra("Nenhum contato com “carlos”")
         naoMostra("Distribuidora Gelo")
@@ -305,7 +315,7 @@ internal class ContatosListaTelaTest : ContatosListaHarness() {
         val (contatos, bindings, donos) = quatorzeQueConversaram()
         abrir(leitura = lidos(contatos), clientes = donos, conversas = bindings)
 
-        clicar("Já conversaram")
+        clicarFiltro("Já conversaram")
         mostra("14 já conversaram com você no WhatsApp.", "Marcar os 14 como cliente")
         assertEquals("só tocar na aba não marca ninguém", 0, salvos.size)
         mostra("Nada escolhido ainda")
@@ -343,7 +353,7 @@ internal class ContatosListaTelaTest : ContatosListaHarness() {
             clientes = donos,
             conversas = bindings + conversa("wa:dois", "Zap Teste Dois"),
         )
-        clicar("Já conversaram")
+        clicarFiltro("Já conversaram")
         marcar("Bloquear", "Zap Teste 01")
 
         clicar("Marcar os 15 como cliente")
@@ -362,7 +372,7 @@ internal class ContatosListaTelaTest : ContatosListaHarness() {
         val (contatos, bindings, donos) = quatorzeQueConversaram()
         val doisNumeros = contato("k-dois", "Zap Teste Dois", num("(34) 98800-2001"), num("(34) 3200-2002", tipo = 3))
         abrir(leitura = lidos(contatos + doisNumeros), clientes = donos, conversas = bindings + conversa("wa:dois", "Zap Teste Dois"))
-        clicar("Já conversaram")
+        clicarFiltro("Já conversaram")
         clicar("Marcar os 15 como cliente")
         clicar("Marcar")
         mostra("13 clientes")
@@ -374,7 +384,10 @@ internal class ContatosListaTelaTest : ContatosListaHarness() {
     @Test
     fun `reading shows the skeleton, no counts and a disabled save`() {
         abrir(leitura = null)
-        mostra("Lendo os contatos do celular…", "Todos", "Já conversaram", "Escolhidos", "Nada escolhido ainda", "Salvar escolhas")
+        mostra("Lendo os contatos do celular…", "Nada escolhido ainda", "Salvar escolhas")
+        assertTrue(descriptions().any { it == "Todos" })
+        assertTrue(descriptions().any { it == "Já conversaram" })
+        assertTrue(descriptions().any { it == "Escolhidos" })
         naoMostra("Carlos Mendes")
         assertFalse(salvarLigado())
         assertTrue("sem contagem enquanto lê", "Todos" in descriptions() && descriptions().none { it.startsWith("Todos, ") })
@@ -519,7 +532,7 @@ internal class ContatosListaTelaTest : ContatosListaHarness() {
         abrir()
         marcar("Cliente", "Carlos Mendes")
         marcar("Bloquear", "Distribuidora Gelo")
-        clicar("Escolhidos")
+        clicarFiltro("Escolhidos")
         escrever("carlos")
 
         girar()
@@ -598,18 +611,18 @@ internal class ContatosListaTelaTest : ContatosListaHarness() {
     @Test
     fun `escolhidos lists what was chosen and the empty filters say what to do`() {
         abrir()
-        clicar("Escolhidos")
+        clicarFiltro("Escolhidos")
         mostra("Nada escolhido ainda", "Toque em Cliente ou Bloquear na linha de cada pessoa.")
-        clicar("Já conversaram")
+        clicarFiltro("Já conversaram")
         mostra("Gustavo Reis", "Rafael")
         fechaHarness()
 
         abrir(conversas = emptyList())
-        clicar("Já conversaram")
+        clicarFiltro("Já conversaram")
         mostra("Ninguém dos seus contatos conversou ainda")
-        clicar("Todos")
+        clicarFiltro("Todos")
         marcar("Cliente", "Carlos Mendes")
-        clicar("Escolhidos")
+        clicarFiltro("Escolhidos")
         mostra("Carlos Mendes", "1 contato escolhido.")
         naoMostra("Distribuidora Gelo")
     }
