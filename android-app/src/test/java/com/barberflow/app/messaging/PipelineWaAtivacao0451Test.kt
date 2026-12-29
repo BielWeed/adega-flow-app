@@ -656,7 +656,7 @@ class PipelineWaAtivacao0451Test {
         assertEquals(BarberColorScheme.error, textColor(activity, notNewerMsg))
 
         // Activate a newer paid plan so feedback becomes success, then let it expire (activeLicenseKey changes).
-        val longerIssued = keys.issuer(issuedAt = start).issuePaid(deviceId, 2, null)
+        val longerIssued = keys.issuer(issuedAt = start).issuePaid(deviceId, 3, null)
         assertTrue(longerIssued.expiresAt.isAfter(paidIssued.expiresAt))
         val longerSuccess = activationSuccessMessage(
             ActivationView(true, null, activated = true, problem = null, plan = ActivationPlan.PAID, expiresAt = longerIssued.expiresAt),

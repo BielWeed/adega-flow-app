@@ -225,39 +225,48 @@ class ActivationController internal constructor(
     private var jumpPending = false
     private var jumpObserved = false
     @Volatile private var clockLoaded = false
+    /** Só vira `true` dentro do `mutex` depois de `state`, `loadClock()`, `view()` e `persistClockIfChanged()`. */
+    @Volatile private var readyForFastPath = false
 
     /**
      * Lê o código guardado. Idempotente quando saudável; enquanto o problema for `STORAGE` tenta de
      * novo a cada chamada (o armazenamento pode ter voltado).
      */
     suspend fun initialize() {
-        val current = state
-        if (current.initialized && !current.storageProblem && clockLoaded) return
+        if (readyForFastPath) {
+            val current = state
+            if (current.initialized && !current.storageProblem && clockLoaded) return
+        }
         mutex.withLock {
             val current = state
             if (current.initialized && !current.storageProblem) {
                 if (!clockLoaded) {
+                    readyForFastPath = false
                     withContext(Dispatchers.IO) { loadClock() }
-                    if (clockLoaded) {
-                        view()
-                        withContext(Dispatchers.IO) { persistClockIfChanged() }
-                    }
+                }
+                if (clockLoaded) {
+                    view()
+                    withContext(Dispatchers.IO) { persistClockIfChanged() }
+                    readyForFastPath = true
                 }
                 return@withLock
             }
             val recoveringStorage = current.storageProblem
-            state = withContext(Dispatchers.IO) {
+            readyForFastPath = false
+            val nextState = withContext(Dispatchers.IO) {
                 try {
                     State(initialized = true, token = store.read())
                 } catch (_: Exception) {
                     State(initialized = true, storageProblem = true)
                 }
             }
+            state = nextState
             if (!clockLoaded || recoveringStorage) {
                 withContext(Dispatchers.IO) { loadClock() }
             }
             view() // já conta o instante de agora para o teste guardado
             withContext(Dispatchers.IO) { persistClockIfChanged() }
+            readyForFastPath = nextState.initialized && !nextState.storageProblem && clockLoaded
         }
     }
 
@@ -425,6 +434,9 @@ class ActivationController internal constructor(
                     } catch (_: Exception) {
                         false
                     }
+                }
+                if (!cleared) {
+                    readyForFastPath = false
                 }
                 state = State(initialized = true, token = null, storageProblem = !cleared)
             }
