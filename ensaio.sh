@@ -8,7 +8,8 @@ sh() { a shell "$@" | tr -d '\r'; }
 foto() { a exec-out screencap -p > "saida/$1.png"; }
 tela() { sh uiautomator dump /sdcard/u.xml > /dev/null 2>&1; sh cat /sdcard/u.xml; }
 textos() { tela | grep -oE '(text|content-desc)="[^"]+"' | sed -E 's/^(text|content-desc)=//' | sort -u; }
-toca() { B=$(tela | grep -o "text=\"$1\"[^>]*bounds=\"[^\"]*\"" | tail -1 | grep -o 'bounds="[^"]*"' | grep -o '[0-9]\+' | tr '\n' ' '); set -- $B; if [ -z "$4" ]; then echo "nao achei"; return; fi; sh input tap $((($1+$3)/2)) $((($2+$4)/2)); sleep 4; }
+toca_desc() { B=$(tela | grep -o "content-desc=\"$1\"[^>]*bounds=\"[^\"]*\"" | tail -1 | grep -o 'bounds="[^"]*"' | grep -o '[0-9]\+' | tr '\n' ' '); set -- $B; if [ -z "$4" ]; then return 1; fi; sh input tap $((($1+$3)/2)) $((($2+$4)/2)); sleep 4; }
+toca() { NOME="$1"; B=$(tela | grep -o "text=\"$NOME\"[^>]*bounds=\"[^\"]*\"" | tail -1 | grep -o 'bounds="[^"]*"' | grep -o '[0-9]\+' | tr '\n' ' '); set -- $B; if [ -z "$4" ]; then toca_desc "$NOME" || echo "nao achei"; return; fi; sh input tap $((($1+$3)/2)) $((($2+$4)/2)); sleep 4; }
 abre() { sh monkey -p $P -c android.intent.category.LAUNCHER 1 > /dev/null 2>&1; sleep "${1:-12}"; }
 versao() { sh dumpsys package $P | grep -m1 versionName | tr -d ' '; }
 sql() { sh "sqlite3 $BANCO '$1'"; }
