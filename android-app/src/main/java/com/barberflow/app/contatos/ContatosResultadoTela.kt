@@ -165,14 +165,14 @@ internal fun ContatosResultadoTela(
             modifier = Modifier.weight(1f).fillMaxWidth().ladosLivres(),
             contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = 4.dp, bottom = 8.dp),
         ) {
-            item(key = "cabecalho") {
+            item(key = "cabecalho", contentType = "cabecalho") {
                 Cabecalho(recibo = recibo, feito = feito, falhou = feito == null && recibo.desfazerFalhou)
             }
             if (feito == null) {
-                itemsIndexed(recibo.linhas) { i, linha ->
+                itemsIndexed(recibo.linhas, contentType = { _, _ -> "linha" }) { i, linha ->
                     LinhaDoResultado(linha, primeiro = i == 0, ultimo = i == recibo.linhas.lastIndex)
                 }
-                item(key = "avisos") {
+                item(key = "avisos", contentType = "avisos") {
                     Avisos(recibo.temOQueDesfazer)
                 }
             }
