@@ -37,6 +37,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextMeasurer
@@ -46,6 +47,7 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.barberflow.app.clientes.hasSearchTextLetter
 import com.barberflow.app.ui.estiloSemPartirPalavra
 import com.barberflow.app.ui.theme.BarberColors
 
@@ -92,7 +94,7 @@ internal fun ClienteLinha(
     val estiloDaData = estiloDaData(linha)
     val medidor = rememberTextMeasurer()
     // Quem não é cliente é identificado só pelo telefone: ele nunca pode sair cortado.
-    val ehTelefone = linha.nome.none { it.isLetter() }
+    val ehTelefone = !hasSearchTextLetter(linha.nome)
     BoxWithConstraints(modifier.fillMaxWidth()) {
         val coluna = with(densidade) { (maxWidth - FORA_DA_COLUNA).roundToPx() }
         val dataLarguraPx = linha.data?.let { medidor.measure(it, estiloDaData).size.width } ?: 0
@@ -254,13 +256,15 @@ private fun Avatar(linha: ClienteLinhaModelo) {
         contentAlignment = Alignment.Center,
     ) {
         if (linha.iniciais != null) {
-            Text(
-                text = linha.iniciais,
-                style = MaterialTheme.typography.titleMedium.copy(fontSize = 14.sp, fontWeight = FontWeight.Bold),
-                color = tom,
-                maxLines = 1,
-                softWrap = false,
-            )
+            Box(Modifier.clearAndSetSemantics {}) {
+                Text(
+                    text = linha.iniciais,
+                    style = MaterialTheme.typography.titleMedium.copy(fontSize = 14.sp, fontWeight = FontWeight.Bold),
+                    color = tom,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
         } else {
             Icon(imageVector = Icons.Outlined.PersonOutline, contentDescription = null, tint = tom, modifier = Modifier.size(20.dp))
         }

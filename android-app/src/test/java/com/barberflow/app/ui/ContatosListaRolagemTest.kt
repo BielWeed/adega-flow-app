@@ -48,11 +48,19 @@ class ContatosListaRolagemTest : ClientesHarness() {
         settle()
     }
 
+    private fun clicarFiltro(nome: String) {
+        val no = allNodes().firstOrNull {
+            it.role() == androidx.compose.ui.semantics.Role.Tab &&
+                it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty().any { d -> d == nome || d.startsWith("$nome, ") }
+        } ?: error("nenhum filtro '$nome' na tela; descrições: ${descriptions()}")
+        tocar(no, nome)
+    }
+
     @Test
     fun `changing the tab after scrolling shows the mark all button`() {
         abrirContatos()
         rolarLista(150f * density)
-        clicar("Já conversaram")
+        clicarFiltro("Já conversaram")
         assertTrue("o botão está à vista: ${alturaVisivel("Marcar os 14 como cliente")}dp", alturaVisivel("Marcar os 14 como cliente") >= 40f)
     }
 

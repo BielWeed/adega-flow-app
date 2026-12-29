@@ -88,6 +88,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.room.withTransaction
 import com.barberflow.app.AppStartup
+import com.barberflow.app.LocalOperationalExecutionState
 import com.barberflow.app.clientes.nameInitials
 import com.barberflow.app.clientes.neighborhoodLabelsById
 import com.barberflow.app.clientes.trimUnicodeSpaces
@@ -281,7 +282,7 @@ internal fun ClientesTela(
     host: ScreenHost,
     robot: RobotStatus?,
     // O relógio da faixa Desfazer (só o teste troca; o padrão é o delay de verdade).
-    esperarAviso: suspend (Long) -> Unit = { delay(it) },
+    esperarAviso: suspend (Long) -> Unit = { withContext(Dispatchers.Main.immediate) { delay(it) } },
     // [abrirComVoce]: pedido de quem navegou para cá. Vence o filtro e a busca que a aba guardava de antes e é atendido UMA vez:
     // [onComVoceAtendido] manda o app apagá-lo, senão girar a tela devolveria o filtro que a pessoa já tinha trocado.
     abrirComVoce: Boolean = false,
@@ -291,6 +292,15 @@ internal fun ClientesTela(
     // O "Tentar de novo" da 02d (leitura das conversas falhou): o app relê tudo.
     onTentarDeNovo: () -> Unit = {},
 ) {
+    val executionState = LocalOperationalExecutionState.current
+    val currentExecutionState by rememberUpdatedState(executionState)
+    val busyNow by rememberUpdatedState(host.busy)
+    val executionBusy = executionState?.busy == true
+    val hostOrExecBusy = host.busy || executionBusy
+    fun isBusyNow(): Boolean = busyNow ||
+        currentExecutionState?.busy == true ||
+        currentExecutionState?.inFlight?.get() == true
+    var reabilitarDesfazer by remember { mutableIntStateOf(0) }
     var filtro by rememberSaveable { mutableStateOf(FiltroClientes.TODOS) }
     var query by rememberSaveable { mutableStateOf("") }
     var detalheChave by rememberSaveable { mutableStateOf<String?>(null) }
@@ -325,15 +335,17 @@ internal fun ClientesTela(
     var nowEpochMs by remember { mutableLongStateOf(clientesNowEpochMs()) }
     LaunchedEffect(lifecycleOwner) {
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            var relogioCongelado = false
-            while (true) {
-                val antes = clientesNowEpochMs()
-                nowEpochMs = antes
-                val proximoFim = if (relogioCongelado) null else indiceClientesRef[0]?.proximoFimDePausaMs(antes)
-                val delayMs = calcularDelayProximoTick(antes, proximoFim, CLOCK_REFRESH_MS)
-                delay(delayMs)
-                val depois = clientesNowEpochMs()
-                relogioCongelado = depois <= antes && delayMs < CLOCK_REFRESH_MS
+            withContext(Dispatchers.Main.immediate) {
+                var relogioCongelado = false
+                while (true) {
+                    val antes = clientesNowEpochMs()
+                    nowEpochMs = antes
+                    val proximoFim = if (relogioCongelado) null else indiceClientesRef[0]?.proximoFimDePausaMs(antes)
+                    val delayMs = calcularDelayProximoTick(antes, proximoFim, CLOCK_REFRESH_MS)
+                    delay(delayMs)
+                    val depois = clientesNowEpochMs()
+                    relogioCongelado = depois <= antes && delayMs < CLOCK_REFRESH_MS
+                }
             }
         }
     }
@@ -475,10 +487,14 @@ internal fun ClientesTela(
 
     // Os dois atalhos dos contatos do celular abrem o mesmo caminho; muda só a explicação da permissão (07 ou 07b). Com a
     // permissão já dada a lista abre direto.
-    val trazerDosContatos: () -> Unit = { fluxoContatos.abrir(ContatosCaminho.TRAZER, temPermissaoDeContatos(appContext)) }
-    val bloquearDosContatos: () -> Unit = { fluxoContatos.abrir(ContatosCaminho.BLOQUEAR, temPermissaoDeContatos(appContext)) }
+    val trazerDosContatos: () -> Unit = {
+        if (!isBusyNow()) fluxoContatos.abrir(ContatosCaminho.TRAZER, temPermissaoDeContatos(appContext))
+    }
+    val bloquearDosContatos: () -> Unit = {
+        if (!isBusyNow()) fluxoContatos.abrir(ContatosCaminho.BLOQUEAR, temPermissaoDeContatos(appContext))
+    }
     val novoCliente: () -> Unit = {
-        if (data.clientsLoaded) {
+        if (!isBusyNow() && data.clientsLoaded) {
             editarClienteId = null
             editarAberto = true
         }
@@ -518,17 +534,17 @@ internal fun ClientesTela(
                     TabHeader(
                         overline = modelo.cadastradosTexto,
                         title = "Clientes",
-                        onOpenInstalacao = host::openInstalacao,
+                        onOpenInstalacao = { if (!isBusyNow()) host.openInstalacao() },
                     )
                 }
             }
             item(key = "robo-geral", contentType = "robo") {
                 RoboGeralCard(
                     estado = roboEstado,
-                    onLigar = { alternarRobo(true) },
-                    onDesligar = { alternarRobo(false) },
-                    onResolver = host.navigate,
-                    busy = host.busy,
+                    onLigar = { if (!isBusyNow()) alternarRobo(true) },
+                    onDesligar = { if (!isBusyNow()) alternarRobo(false) },
+                    onResolver = { destination -> if (!isBusyNow()) host.navigate(destination) },
+                    busy = hostOrExecBusy,
                     modifier = lateral.padding(top = 4.dp),
                 )
             }
@@ -537,10 +553,11 @@ internal fun ClientesTela(
                     WaitingForStoreCard(
                         waiting = waiting,
                         nowEpochMs = nowEpochMs,
-                        busy = host.busy,
+                        busy = hostOrExecBusy,
                         stackButton = stackWaitingButton,
                         onReturn = { request ->
                             returnTapGuard.tap {
+                                if (isBusyNow()) return@tap
                                 host.execute {
                                     when (finishDespiteRotation { returnBindings.returnToRobot(request.conversationId, requireWaitingForStore = true) }) {
                                         ReturnToRobotResult.RETURNED -> ClientesTextos.DEVOLVIDA
@@ -589,7 +606,7 @@ internal fun ClientesTela(
                 item(key = "add-client-inline", contentType = "add-client-inline") {
                     Button(
                         onClick = novoCliente,
-                        enabled = !host.busy,
+                        enabled = !hostOrExecBusy,
                         shape = MaterialTheme.shapes.medium,
                         colors = ButtonDefaults.buttonColors(
                             containerColor = MaterialTheme.colorScheme.primary,
@@ -632,7 +649,7 @@ internal fun ClientesTela(
                             onTrazerDosContatos = trazerDosContatos,
                             onCadastrarAMao = novoCliente,
                             modifier = lateral,
-                            enabled = !host.busy,
+                            enabled = !hostOrExecBusy,
                         )
                         VazioClientes.COM_VOCE -> ClientesVazioComVoce(
                             modifier = lateral,
@@ -641,7 +658,7 @@ internal fun ClientesTela(
                         VazioClientes.BLOQUEADOS -> ClientesVazioBloqueados(
                             onBloquearDosContatos = bloquearDosContatos,
                             modifier = lateral,
-                            enabled = !host.busy,
+                            enabled = !hostOrExecBusy,
                         )
                         VazioClientes.SEM_RESULTADO -> EmptyClientsCard(
                             title = ClientesTextos.SEM_RESULTADO_TITULO,
@@ -665,7 +682,7 @@ internal fun ClientesTela(
                         LinkContatos(
                             texto = ClientesTextos.LINK_TRAZER_DOS_CONTATOS,
                             onClick = trazerDosContatos,
-                            enabled = !host.busy,
+                            enabled = !hostOrExecBusy,
                         )
                     }
                 }
@@ -702,15 +719,15 @@ internal fun ClientesTela(
                         when (item) {
                             is ItemCartao.Pessoa -> ClienteLinha(
                                 linha = item.linha,
-                                onClick = { if (!host.busy) detalheChave = item.linha.chave },
+                                onClick = { if (!isBusyNow()) detalheChave = item.linha.chave },
                                 comDivisoria = !isFirst && itens[index - 1] is ItemCartao.Pessoa,
-                                enabled = !host.busy,
+                                enabled = !hostOrExecBusy,
                             )
                             is ItemCartao.Atalho -> LinhaAtalho(
                                 texto = item.texto,
                                 comChevron = item.abrir,
-                                onClick = { if (!host.busy) queEscreveramAberto = item.abrir },
-                                enabled = !host.busy,
+                                onClick = { if (!isBusyNow()) queEscreveramAberto = item.abrir },
+                                enabled = !hostOrExecBusy,
                             )
                         }
                     }
@@ -721,7 +738,7 @@ internal fun ClientesTela(
                             LinkContatos(
                                 texto = ClientesTextos.LINK_BLOQUEAR_DOS_CONTATOS,
                                 onClick = bloquearDosContatos,
-                                enabled = !host.busy,
+                                enabled = !hostOrExecBusy,
                             )
                         }
                     }
@@ -736,10 +753,16 @@ internal fun ClientesTela(
             FabOuAvisoDesfazer(
                 aviso = aviso,
                 avisoId = avisoId,
-                ocupado = host.busy,
+                ocupado = hostOrExecBusy,
+                reabilitarDesfazer = reabilitarDesfazer,
                 esperar = esperarAviso,
                 onDesfazer = {
+                    if (isBusyNow()) {
+                        reabilitarDesfazer++
+                        return@FabOuAvisoDesfazer
+                    }
                     val paraDesfazer = fotos
+                    if (aviso == null || paraDesfazer.isEmpty()) return@FabOuAvisoDesfazer
                     // A faixa só sai quando o host de fato RODA o bloco: se havia outra gravação em andamento o toque é recusado em
                     // silêncio, e apagar a faixa antes deixaria a pessoa bloqueada sem aviso e sem como desfazer.
                     host.execute {
@@ -767,7 +790,7 @@ internal fun ClientesTela(
                             icon = Icons.Filled.Add,
                             onClick = novoCliente,
                             modifier = Modifier.offset(x = 24.dp, y = 16.dp),
-                            enabled = !host.busy,
+                            enabled = !hostOrExecBusy,
                         )
                     }
                 },
@@ -981,7 +1004,7 @@ private fun ClientSearchBar(
                 color = MaterialTheme.colorScheme.surface,
                 border = BorderStroke(
                     1.dp,
-                    if (focused) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+                    if (focused) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
                 ),
             ) {
                 Row(

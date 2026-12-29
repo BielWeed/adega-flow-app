@@ -92,6 +92,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -773,7 +774,7 @@ private fun BuscaContatos(valor: String, onValor: (String) -> Unit, modifier: Mo
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                 shape = RoundedCornerShape(24.dp),
                 color = if (enabled) cores.surface else cores.surfaceVariant,
-                border = BorderStroke(1.dp, if (focado && enabled) cores.primary else cores.outlineVariant),
+                border = BorderStroke(1.dp, if (!enabled) cores.outlineVariant else if (focado) cores.primary else cores.outline),
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = 16.dp, end = if (valor.isNotEmpty()) 4.dp else 16.dp),
@@ -866,7 +867,9 @@ private fun FiltroDeContatos(
         contentAlignment = Alignment.Center,
     ) {
         Surface(
-            modifier = Modifier.heightIn(min = 32.dp),
+            modifier = Modifier
+                .heightIn(min = 32.dp)
+                .clearAndSetSemantics {},
             shape = RoundedCornerShape(50),
             color = when {
                 selecionado && enabled -> BarberColors.ChipSelected
@@ -874,7 +877,7 @@ private fun FiltroDeContatos(
                 enabled -> cores.surface
                 else -> cores.surfaceVariant
             },
-            border = if (selecionado) null else BorderStroke(1.dp, cores.outlineVariant),
+            border = if (selecionado) null else BorderStroke(1.dp, if (enabled) cores.outline else cores.outlineVariant),
         ) {
             Row(Modifier.padding(horizontal = 14.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 val estilo = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp, fontWeight = FontWeight.Medium)
@@ -1108,69 +1111,74 @@ private fun Seletor(
 ) {
     val nome = item.contato.nome
     val estiloBase = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp, lineHeight = 17.sp, fontWeight = FontWeight.Medium)
+    val cliente: @Composable (Modifier, Boolean, TextStyle) -> Unit = { m, empilhado, estilo ->
+        SegmentoDoSeletor(
+            rotulo = ContatosTextos.SELETOR_CLIENTE,
+            descricao = ContatosTextos.seletorDescricao(ContatosTextos.SELETOR_CLIENTE, nome, numeroSeRepetido),
+            tipo = TipoEscolha.CLIENTE,
+            selecionado = marca?.tipo == TipoEscolha.CLIENTE,
+            habilitado = true,
+            onTocar = onTocar,
+            larguraTotal = larguraTotal,
+            empilhado = empilhado,
+            estilo = estilo,
+            modifier = m,
+        )
+    }
+    val bloquear: @Composable (Modifier, Boolean, TextStyle) -> Unit = { m, empilhado, estilo ->
+        SegmentoDoSeletor(
+            rotulo = ContatosTextos.SELETOR_BLOQUEAR,
+            descricao = ContatosTextos.seletorDescricao(ContatosTextos.SELETOR_BLOQUEAR, nome, numeroSeRepetido),
+            tipo = TipoEscolha.BLOQUEAR,
+            selecionado = marca?.tipo == TipoEscolha.BLOQUEAR,
+            habilitado = item.bloquearLiberado,
+            onTocar = onTocar,
+            larguraTotal = larguraTotal,
+            empilhado = empilhado,
+            estilo = estilo,
+            modifier = m,
+        )
+    }
     if (larguraTotal) {
-        // Mede os dois rótulos num único BoxWithConstraints fora do Row (sem IntrinsicSize sobre SubcomposeLayout)
-        // para que "Cliente" e "Bloquear" mantenham sempre a mesma fonte e altura sem partir palavra.
-        BoxWithConstraints(modifier = modifier) {
-            val densidade = LocalDensity.current
-            val medidor = rememberTextMeasurer()
-            val metadeInternaPx = with(densidade) {
-                (((constraints.maxWidth / 2) - 8.dp.roundToPx()).coerceAtLeast(1))
-            }
-            val estiloComum = remember(estiloBase, metadeInternaPx, densidade, medidor) {
-                val eCliente = estiloSemPartirPalavra(ContatosTextos.SELETOR_CLIENTE, estiloBase, metadeInternaPx, medidor)
-                val eBloquear = estiloSemPartirPalavra(ContatosTextos.SELETOR_BLOQUEAR, estiloBase, metadeInternaPx, medidor)
-                if (eCliente.fontSize.value <= eBloquear.fontSize.value) eCliente else eBloquear
-            }
-            Row(Modifier.fillMaxWidth().selectableGroup()) {
-                SegmentoDoSeletor(
-                    rotulo = ContatosTextos.SELETOR_CLIENTE,
-                    descricao = ContatosTextos.seletorDescricao(ContatosTextos.SELETOR_CLIENTE, nome, numeroSeRepetido),
-                    tipo = TipoEscolha.CLIENTE,
-                    selecionado = marca?.tipo == TipoEscolha.CLIENTE,
-                    habilitado = true,
-                    onTocar = onTocar,
-                    larguraTotal = true,
-                    estilo = estiloComum,
-                    modifier = Modifier.weight(1f),
-                )
-                SegmentoDoSeletor(
-                    rotulo = ContatosTextos.SELETOR_BLOQUEAR,
-                    descricao = ContatosTextos.seletorDescricao(ContatosTextos.SELETOR_BLOQUEAR, nome, numeroSeRepetido),
-                    tipo = TipoEscolha.BLOQUEAR,
-                    selecionado = marca?.tipo == TipoEscolha.BLOQUEAR,
-                    habilitado = item.bloquearLiberado,
-                    onTocar = onTocar,
-                    larguraTotal = true,
-                    estilo = estiloComum,
-                    modifier = Modifier.weight(1f),
-                )
+        val medidor = rememberTextMeasurer()
+        val densidade = LocalDensity.current
+        val layoutDirection = LocalLayoutDirection.current
+        val maiorRotulo = remember(estiloBase, densidade, layoutDirection, medidor) {
+            maxOf(
+                with(densidade) {
+                    medidor.measure(ContatosTextos.SELETOR_CLIENTE, estiloBase, softWrap = false, maxLines = 1).size.width.toDp()
+                },
+                with(densidade) {
+                    medidor.measure(ContatosTextos.SELETOR_BLOQUEAR, estiloBase, softWrap = false, maxLines = 1).size.width.toDp()
+                },
+            )
+        }
+        BoxWithConstraints(modifier.selectableGroup()) {
+            val metade = maxWidth / 2
+            // 12 dp desconta borda (até 1,5 dp de cada lado) e padding horizontal (4 dp de cada lado) de SegmentoDoSeletor, com 1 dp de folga.
+            val empilhar = maiorRotulo > metade - 12.dp
+            if (empilhar) {
+                val larguraInternaPx = with(densidade) { (constraints.maxWidth - 12.dp.roundToPx()).coerceAtLeast(1) }
+                val estiloEmpilhado = remember(estiloBase, larguraInternaPx, densidade, medidor) {
+                    val eCliente = estiloSemPartirPalavra(ContatosTextos.SELETOR_CLIENTE, estiloBase, larguraInternaPx, medidor)
+                    val eBloquear = estiloSemPartirPalavra(ContatosTextos.SELETOR_BLOQUEAR, estiloBase, larguraInternaPx, medidor)
+                    if (eCliente.fontSize.value <= eBloquear.fontSize.value) eCliente else eBloquear
+                }
+                Column(Modifier.fillMaxWidth()) {
+                    cliente(Modifier.fillMaxWidth(), true, estiloEmpilhado)
+                    bloquear(Modifier.fillMaxWidth(), true, estiloEmpilhado)
+                }
+            } else {
+                Row(Modifier.fillMaxWidth()) {
+                    cliente(Modifier.weight(1f), false, estiloBase)
+                    bloquear(Modifier.weight(1f), false, estiloBase)
+                }
             }
         }
     } else {
         Row(modifier.selectableGroup()) {
-            SegmentoDoSeletor(
-                rotulo = ContatosTextos.SELETOR_CLIENTE,
-                descricao = ContatosTextos.seletorDescricao(ContatosTextos.SELETOR_CLIENTE, nome, numeroSeRepetido),
-                tipo = TipoEscolha.CLIENTE,
-                selecionado = marca?.tipo == TipoEscolha.CLIENTE,
-                habilitado = true,
-                onTocar = onTocar,
-                larguraTotal = false,
-                estilo = estiloBase,
-                modifier = Modifier,
-            )
-            SegmentoDoSeletor(
-                rotulo = ContatosTextos.SELETOR_BLOQUEAR,
-                descricao = ContatosTextos.seletorDescricao(ContatosTextos.SELETOR_BLOQUEAR, nome, numeroSeRepetido),
-                tipo = TipoEscolha.BLOQUEAR,
-                selecionado = marca?.tipo == TipoEscolha.BLOQUEAR,
-                habilitado = item.bloquearLiberado,
-                onTocar = onTocar,
-                larguraTotal = false,
-                estilo = estiloBase,
-                modifier = Modifier,
-            )
+            cliente(Modifier, false, estiloBase)
+            bloquear(Modifier, false, estiloBase)
         }
     }
 }
@@ -1184,15 +1192,23 @@ private fun SegmentoDoSeletor(
     habilitado: Boolean,
     onTocar: (TipoEscolha) -> Unit,
     larguraTotal: Boolean,
+    empilhado: Boolean,
     estilo: TextStyle,
     modifier: Modifier,
 ) {
     val cores = MaterialTheme.colorScheme
     val esquerda = tipo == TipoEscolha.CLIENTE
-    val forma = RoundedCornerShape(
-        topStart = if (esquerda) 18.dp else 0.dp, bottomStart = if (esquerda) 18.dp else 0.dp,
-        topEnd = if (esquerda) 0.dp else 18.dp, bottomEnd = if (esquerda) 0.dp else 18.dp,
-    )
+    val forma = if (empilhado) {
+        RoundedCornerShape(
+            topStart = if (esquerda) 18.dp else 0.dp, topEnd = if (esquerda) 18.dp else 0.dp,
+            bottomStart = if (esquerda) 0.dp else 18.dp, bottomEnd = if (esquerda) 0.dp else 18.dp,
+        )
+    } else {
+        RoundedCornerShape(
+            topStart = if (esquerda) 18.dp else 0.dp, bottomStart = if (esquerda) 18.dp else 0.dp,
+            topEnd = if (esquerda) 0.dp else 18.dp, bottomEnd = if (esquerda) 0.dp else 18.dp,
+        )
+    }
     val bloquearMarcado = selecionado && tipo == TipoEscolha.BLOQUEAR
     val fundo: Color
     val traco: Color
@@ -1212,21 +1228,22 @@ private fun SegmentoDoSeletor(
         contentAlignment = Alignment.Center,
     ) {
         // 68 dp por segmento, como no desenho (o nome ganha o resto da linha); cresce se a letra grande pedir, para o rótulo
-        // nunca sair cortado, e preenche quando o seletor ocupa a linha toda (com fonte comum medida em Seletor).
+        // nunca sair cortado, e preenche quando o seletor ocupa a linha toda (ou empilha em 2.0x quando não cabe lado a lado).
         val caixaModifier = (if (larguraTotal) Modifier.fillMaxWidth() else Modifier.widthIn(min = 68.dp))
             .heightIn(min = 36.dp)
             .clip(forma)
             .background(fundo)
             .border(if (bloquearMarcado) 1.5.dp else 1.dp, traco, forma)
             .padding(horizontal = 4.dp, vertical = 8.dp)
+            .clearAndSetSemantics {}
         Box(modifier = caixaModifier, contentAlignment = Alignment.Center) {
             Text(
                 text = rotulo,
                 style = estilo,
                 color = tinta,
                 textAlign = TextAlign.Center,
-                maxLines = 1,
-                softWrap = false,
+                maxLines = if (empilhado) Int.MAX_VALUE else 1,
+                softWrap = empilhado,
             )
         }
     }
@@ -1474,7 +1491,7 @@ private fun ListaBotaoContorno(
         shape = RoundedCornerShape(24.dp),
         color = if (habilitado) cores.surface else cores.surfaceVariant,
         contentColor = if (habilitado) cores.onSurface else cores.onSurfaceVariant.copy(alpha = 0.6f),
-        border = BorderStroke(1.dp, cores.outlineVariant),
+        border = BorderStroke(1.dp, if (habilitado) cores.outline else cores.outlineVariant),
     ) {
         Row(
             modifier = Modifier.heightIn(min = 48.dp).padding(horizontal = 24.dp, vertical = 8.dp),

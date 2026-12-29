@@ -4,6 +4,7 @@ import com.barberflow.app.adega.domain.AttentionReason
 import com.barberflow.app.clientes.SEARCH_WHITESPACE
 import com.barberflow.app.clientes.digitsOnly
 import com.barberflow.app.clientes.formatPhone
+import com.barberflow.app.clientes.hasSearchTextLetter
 import com.barberflow.app.clientes.nameInitials
 import com.barberflow.app.clientes.normalizeSearchText
 import com.barberflow.app.clientes.phoneMatchesDigitQuery
@@ -391,7 +392,7 @@ internal class ClientesBase internal constructor(
         val termo = SEARCH_WHITESPACE.replace(stripControlAndInvisibleMarks(busca, preserveZwj = true), " ").trim()
         val consulta = normalizeSearchText(termo)
         val buscando = consulta.isNotEmpty()
-        val porDigitos = buscando && digitsOnly(termo).isNotEmpty() && consulta.none { it.isLetter() }
+        val porDigitos = buscando && digitsOnly(termo).isNotEmpty() && !hasSearchTextLetter(consulta)
 
         val queEscreveram: List<ClienteLinhaModelo>
         val linhas: List<ClienteLinhaModelo>
@@ -692,7 +693,7 @@ private fun pessoaClienteEstatica(
         conversationIds = ids,
         nome = nome,
         nomeCollationKey = collator.getCollationKey(nome),
-        nomeTemLetra = nome.any(Char::isLetter),
+        nomeTemLetra = hasSearchTextLetter(nome),
         naoECliente = false,
         bloqueado = bloqueado,
         marcador = marcador,
@@ -731,7 +732,7 @@ private fun pessoaSemCadastroEstatica(
         conversationIds = ids,
         nome = nome,
         nomeCollationKey = collator.getCollationKey(nome),
-        nomeTemLetra = nome.any(Char::isLetter),
+        nomeTemLetra = hasSearchTextLetter(nome),
         naoECliente = true,
         bloqueado = binding.blocked,
         marcador = marcador,

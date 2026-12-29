@@ -64,6 +64,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.barberflow.app.LocalOperationalExecutionState
 import com.barberflow.app.clientes.formatPhone
+import com.barberflow.app.clientes.hasSearchTextLetter
 import com.barberflow.app.clientes.sortClientsForDisplay
 import com.barberflow.app.contatos.OrigemCliente
 import com.barberflow.app.contatos.contactNameKey
@@ -175,7 +176,7 @@ internal fun candidatosDeCliente(clients: List<ClientEntity>, bindings: List<Mes
  */
 internal fun primeiroNomeDe(nome: String): String {
     val limpo = nome.trim()
-    return if (limpo.any(Char::isLetter)) limpo.substringBefore(' ') else limpo
+    return if (hasSearchTextLetter(limpo)) limpo.substringBefore(' ') else limpo
 }
 
 /**
@@ -412,13 +413,18 @@ internal fun ClienteDetalheSheet(
     onBloqueou: (aviso: String, fotos: List<FotoBloqueio>) -> Unit,
     onBloquearAntes: ((clientId: String, nomeNoWhatsApp: String) -> Unit)? = null,
 ) {
+    val executionState = LocalOperationalExecutionState.current
+    val currentExecutionState by rememberUpdatedState(executionState)
     val ocupadoAgora by rememberUpdatedState(host.busy)
+    val hostOrExecBusy = host.busy || executionState?.busy == true
+    fun isBusyNow(): Boolean = ocupadoAgora ||
+        currentExecutionState?.busy == true ||
+        currentExecutionState?.inFlight?.get() == true
     val folhaMontada = remember { AtomicBoolean(true) }
     DisposableEffect(Unit) {
         folhaMontada.set(true)
         onDispose { folhaMontada.set(false) }
     }
-    val executionState = LocalOperationalExecutionState.current
     val executionFailureSeq = executionState?.failureSeq ?: 0
     val executionCommitSeq = executionState?.commitSeq ?: 0
     var corrigindo by rememberSaveable { mutableStateOf<String?>(null) }
@@ -442,8 +448,19 @@ internal fun ClienteDetalheSheet(
         else -> Etapa.DETALHE
     }
 
-    LaunchedEffect(executionState, host.busy, acaoEmCurso, falhaSeqAoIniciar, executionFailureSeq) {
-        if (executionState == null || acaoEmCurso == null || host.busy) return@LaunchedEffect
+    LaunchedEffect(
+        executionState,
+        host.busy,
+        executionState?.busy,
+        acaoEmCurso,
+        falhaSeqAoIniciar,
+        executionFailureSeq,
+    ) {
+        if (executionState == null || acaoEmCurso == null) return@LaunchedEffect
+        val emExecucao = host.busy ||
+            executionState.busy ||
+            executionState.inFlight.get()
+        if (emExecucao) return@LaunchedEffect
         if (executionFailureSeq < falhaSeqAoIniciar) {
             // O Android matou o app e o contador recomeçou: não se sabe se gravou, então a ficha fica aberta com o estado real.
             falhaSeqAoIniciar = executionFailureSeq
@@ -455,13 +472,18 @@ internal fun ClienteDetalheSheet(
     LaunchedEffect(
         executionState,
         host.busy,
+        executionState?.busy,
         acaoEmCurso,
         falhaSeqAoIniciar,
         executionFailureSeq,
         commitSeqAoIniciar,
         executionCommitSeq,
     ) {
-        if (acaoEmCurso == null || executionState == null || host.busy || executionFailureSeq != falhaSeqAoIniciar) return@LaunchedEffect
+        if (acaoEmCurso == null || executionState == null) return@LaunchedEffect
+        val emExecucao = host.busy ||
+            executionState.busy ||
+            executionState.inFlight.get()
+        if (emExecucao || executionFailureSeq != falhaSeqAoIniciar) return@LaunchedEffect
         if (executionCommitSeq < commitSeqAoIniciar) {
             commitSeqAoIniciar = executionCommitSeq
         }
@@ -472,6 +494,7 @@ internal fun ClienteDetalheSheet(
     }
 
     fun rodar(acao: String, bloco: suspend () -> String) {
+        if (isBusyNow()) return
         erro = null
         falhaSeqAoIniciar = executionState?.failureSeq ?: 0
         commitSeqAoIniciar = executionState?.commitSeq ?: 0
@@ -513,13 +536,13 @@ internal fun ClienteDetalheSheet(
 
     val sheetState = rememberModalBottomSheetState(
         skipPartiallyExpanded = true,
-        confirmValueChange = { alvo -> alvo != SheetValue.Hidden || canDismissClientesSheet(ocupadoAgora) },
+        confirmValueChange = { alvo -> alvo != SheetValue.Hidden || canDismissClientesSheet(isBusyNow()) },
     )
     val fechamento = rememberFechamentoDaFolha(
         sheetState = sheetState,
-        podeFechar = canDismissClientesSheet(host.busy),
-        onFechar = { if (canDismissClientesSheet(ocupadoAgora)) onFechar() },
-        podeFecharAoVivo = { canDismissClientesSheet(ocupadoAgora || executionState?.busy == true) },
+        podeFechar = canDismissClientesSheet(host.busy || currentExecutionState?.busy == true),
+        onFechar = { if (canDismissClientesSheet(isBusyNow())) onFechar() },
+        podeFecharAoVivo = { canDismissClientesSheet(isBusyNow()) },
     )
     ModalBottomSheet(
         onDismissRequest = fechamento.aoDispensar,
@@ -533,8 +556,8 @@ internal fun ClienteDetalheSheet(
             fechamento,
             passoAnterior = when (etapa) {
                 Etapa.DETALHE -> null
-                Etapa.CORRIGIR -> ({ corrigindo = null })
-                Etapa.ESCOLHER -> ({ escolhendo = null })
+                Etapa.CORRIGIR -> ({ if (!isBusyNow()) corrigindo = null })
+                Etapa.ESCOLHER -> ({ if (!isBusyNow()) escolhendo = null })
             },
         )
         when (etapa) {
@@ -548,10 +571,11 @@ internal fun ClienteDetalheSheet(
             ) {
                 DetalheConteudo(
                     detalhe = detalhe,
-                    ocupado = host.busy,
+                    ocupado = hostOrExecBusy,
                     erro = erro,
-                    onEditar = onEditar,
+                    onEditar = { if (!isBusyNow()) onEditar() },
                     onDevolver = { id ->
+                        if (isBusyNow()) return@DetalheConteudo
                         rodar("devolver") {
                             when (finishDespiteRotation { bindings.returnToRobot(id) }) {
                                 ReturnToRobotResult.RETURNED -> {
@@ -568,9 +592,14 @@ internal fun ClienteDetalheSheet(
                             }
                         }
                     },
-                    onBloquear = { pedindoBloquear = true },
-                    onBloquearAntes = onBloquearAntes,
+                    onBloquear = { if (!isBusyNow()) pedindoBloquear = true },
+                    onBloquearAntes = onBloquearAntes?.let { callback ->
+                        { clientId: String, nomeNoWhatsApp: String ->
+                            if (!isBusyNow()) callback(clientId, nomeNoWhatsApp)
+                        }
+                    },
                     onDesbloquear = { ids ->
+                        if (isBusyNow()) return@DetalheConteudo
                         // O robô vai parar na outra conversa ativa: pergunta antes. Nos outros casos desbloqueia direto.
                         if (detalhe.desbloquearPedeConfirmacao) {
                             pedindoDesbloquear = true
@@ -579,10 +608,11 @@ internal fun ClienteDetalheSheet(
                         }
                     },
                     onJaTenho = { id ->
+                        if (isBusyNow()) return@DetalheConteudo
                         escolhido = null
                         escolhendo = id
                     },
-                    onCorrigir = { id -> corrigindo = id },
+                    onCorrigir = { id -> if (!isBusyNow()) corrigindo = id },
                 )
             }
             Etapa.CORRIGIR -> Column(
@@ -598,14 +628,15 @@ internal fun ClienteDetalheSheet(
                     nomeDoCliente = detalhe.nome,
                     item = item,
                     duasConversas = itens.count { !it.bloqueada } > 1,
-                    ocupado = host.busy,
+                    ocupado = hostOrExecBusy,
                     erro = erro,
-                    onVoltar = { corrigindo = null },
+                    onVoltar = { if (!isBusyNow()) corrigindo = null },
                     onOutroCliente = {
+                        if (isBusyNow()) return@CorrigirConversaConteudo
                         escolhido = null
                         escolhendo = item.id
                     },
-                    onSeparar = { separando = item.id },
+                    onSeparar = { if (!isBusyNow()) separando = item.id },
                 )
             }
             Etapa.ESCOLHER -> {
@@ -614,11 +645,12 @@ internal fun ClienteDetalheSheet(
                     titulo = if (corrigindo != null) ClientesTextos.OUTRO_CLIENTE else ClientesTextos.BOTAO_JA_TENHO,
                     candidatos = candidatos.filter { it.id != detalhe.clientId },
                     escolhido = escolhido,
-                    ocupado = host.busy,
+                    ocupado = hostOrExecBusy,
                     erro = erro,
-                    onEscolher = { escolhido = it },
-                    onVoltar = { escolhendo = null },
+                    onEscolher = { if (!isBusyNow()) escolhido = it },
+                    onVoltar = { if (!isBusyNow()) escolhendo = null },
                     onConfirmar = confirmar@{
+                        if (isBusyNow()) return@confirmar
                         val clienteId = escolhido ?: return@confirmar
                         rodar("religar") {
                             val (religou, outroCliente) = finishDespiteRotation {
@@ -651,8 +683,9 @@ internal fun ClienteDetalheSheet(
             mensagem = BLOCK_CONFIRMATION_MESSAGE,
             confirmar = ClientesTextos.BOTAO_BLOQUEAR,
             destrutiva = true,
-            ocupado = host.busy,
+            ocupado = host.busy || currentExecutionState?.busy == true,
             onConfirmar = {
+                if (isBusyNow()) return@ConfirmacaoPilula
                 pedindoBloquear = false
                 val ids = detalhe.bloquearConversaIds
                 val avisoTexto = ClientesTextos.bloqueadoAviso(detalhe.nome)
@@ -670,7 +703,7 @@ internal fun ClienteDetalheSheet(
                     if (mostrouFaixa) "" else avisoTexto
                 }
             },
-            onCancelar = { pedindoBloquear = false },
+            onCancelar = { if (!isBusyNow()) pedindoBloquear = false },
         )
     }
     if (pedindoDesbloquear) {
@@ -679,13 +712,14 @@ internal fun ClienteDetalheSheet(
             mensagem = ClientesTextos.DESBLOQUEAR_AVISO,
             confirmar = ClientesTextos.BOTAO_DESBLOQUEAR,
             destrutiva = false,
-            ocupado = host.busy,
+            ocupado = host.busy || currentExecutionState?.busy == true,
             onConfirmar = {
+                if (isBusyNow()) return@ConfirmacaoPilula
                 pedindoDesbloquear = false
                 val ids = detalhe.desbloquearConversaIds
                 rodar("desbloquear") { desbloquear(ids) }
             },
-            onCancelar = { pedindoDesbloquear = false },
+            onCancelar = { if (!isBusyNow()) pedindoDesbloquear = false },
         )
     }
     val idParaSeparar = separando
@@ -696,8 +730,9 @@ internal fun ClienteDetalheSheet(
             mensagem = separateConfirmationMessage(detalhe.nome),
             confirmar = ClientesTextos.SEPARAR,
             destrutiva = false,
-            ocupado = host.busy,
+            ocupado = host.busy || currentExecutionState?.busy == true,
             onConfirmar = {
+                if (isBusyNow()) return@ConfirmacaoPilula
                 separando = null
                 rodar("separar") {
                     if (!finishDespiteRotation { bindings.separate(idParaSeparar, clientesNowEpochMs()) }) {
@@ -711,7 +746,7 @@ internal fun ClienteDetalheSheet(
                     ClientesTextos.CONVERSA_SEPARADA
                 }
             },
-            onCancelar = { separando = null },
+            onCancelar = { if (!isBusyNow()) separando = null },
         )
     }
 }
@@ -938,7 +973,7 @@ private fun BotaoEditar(enabled: Boolean, onClick: () -> Unit) {
             modifier = Modifier.heightIn(min = 40.dp),
             shape = RoundedCornerShape(20.dp),
             color = cores.surface,
-            border = BorderStroke(1.dp, cores.outlineVariant),
+            border = BorderStroke(1.dp, if (enabled) cores.outline else cores.outlineVariant),
         ) {
             Row(Modifier.padding(horizontal = 18.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Outlined.Edit, contentDescription = null, tint = cores.onSurface, modifier = Modifier.size(18.dp))
