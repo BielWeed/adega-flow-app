@@ -21,18 +21,24 @@ private const val INVALID_DEVICE_CODE_MESSAGE =
 
 private const val REGISTER_LOCKED_MESSAGE =
     "O arquivo registro.csv está aberto em outro programa (ex.: Excel). Feche-o e tente de novo."
+private const val REGISTER_BACKUP_FAILED_MESSAGE =
+    "Não foi possível criar ou atualizar a cópia de segurança registro.csv.bak. Nenhum código foi gerado."
 private const val REGISTER_FAILED_MESSAGE =
     "Não foi possível gravar o registro.csv. Nenhum código foi gerado."
 
 private const val TEST_ONLY_GERAR_MESSAGE = "A opção --teste só se aplica ao comando gerar."
 private const val TRIAL_DAYS_RANGE_MESSAGE = "Informe um número inteiro de 1 a 30 dias."
+private const val TRIAL_CHECK_FAILED_PREFIX =
+    "Não consegui conferir no registro.csv se este aparelho já fez teste antes."
 private const val TRIAL_CHECK_FAILED_MESSAGE =
-    "Não consegui conferir no registro.csv se este aparelho já fez teste antes. O código será gerado mesmo assim."
+    "$TRIAL_CHECK_FAILED_PREFIX O código foi gerado mesmo assim."
 
 private const val PAID_ONLY_GERAR_MESSAGE = "As opções --meses, --do-zero e --consultar só se aplicam ao comando gerar."
 private const val PAID_MONTHS_MESSAGE = "Informe 1 (mensal), 3 (trimestral) ou 6 (semestral)."
 
 private const val REVISOR_ONLY_GERAR_MESSAGE = "A opção --revisor só se aplica ao comando gerar."
+private const val REVIEW_DEVICE_CODE_GERAR_MESSAGE =
+    "Este código é reservado ao revisor do Google Play. Use: gerar --revisor"
 private const val REVIEW_WARNING_MESSAGE =
     "Código do REVISOR do Google Play: vale em qualquer aparelho, só na versão da Play Store. Não entregue a cliente."
 
@@ -450,7 +456,7 @@ private fun handleGenerate(
     } else if (diasRaw == null) {
         ActivationIssuer.DEFAULT_TRIAL_DAYS
     } else {
-        val days = diasRaw.toIntOrNull()
+        val days = parseStrictPositiveInt(diasRaw)
         if (days == null || days !in ActivationIssuer.MIN_TRIAL_DAYS..ActivationIssuer.MAX_TRIAL_DAYS) {
             err.println("Valor inválido para --dias: '$diasRaw'. $TRIAL_DAYS_RANGE_MESSAGE")
             return 1
@@ -477,6 +483,10 @@ private fun handleGenerate(
     if (deviceId == null) {
         err.println(INVALID_DEVICE_CODE_MESSAGE)
         return 2
+    }
+    if (deviceId == DeviceCode.REVIEW_DEVICE_ID) {
+        err.println(REVIEW_DEVICE_CODE_GERAR_MESSAGE)
+        return 1
     }
 
     // Plano pago: SEM saber o que o registro já diz do aparelho, nada é gerado (diferente do teste, que só avisa).
@@ -519,6 +529,8 @@ private fun handleGenerate(
     val issuedAt: Instant
     var expiresAt: Instant? = null
     val recordType: String
+    var repeatedTrial: TrialHistory.Found? = null
+    var unknownTrialHistory = false
     if (paidMonths != null) {
         // Renovação SOMA a partir do plano pago ainda válido do aparelho; `--do-zero` conta de hoje. O que já
         // venceu é descartado dentro de paidExpiresAt, e a sobra de TESTE nunca entra (o leitor só olha "monthly").
@@ -534,32 +546,19 @@ private fun handleGenerate(
         recordType = KeyVault.TYPE_PERMANENT
     } else {
         // A conferência vem ANTES de gravar a linha nova, senão o teste de agora se acusaria a si mesmo.
-        // Só avisa, nunca bloqueia: o dono decide.
+        // Só avisa, nunca bloqueia: o dono decide. A frase de que o código foi gerado só sai depois que
+        // record() concluir com sucesso, para não contradizer uma falha na gravação; se record() falhar,
+        // sai apenas o prefixo factual junto do erro real.
         when (val history = vault.previousTrials(deviceId)) {
             TrialHistory.None -> Unit
-            TrialHistory.Unknown -> err.println(TRIAL_CHECK_FAILED_MESSAGE)
-            is TrialHistory.Found -> {
-                val last = BR_DATE.format(history.latestIssuedAt.atZone(ActivationIssuer.BUSINESS_ZONE))
-                err.println(
-                    if (history.count == 1) {
-                        "Atenção: este aparelho já fez teste em $last. O código foi gerado mesmo assim."
-                    } else {
-                        "Atenção: este aparelho já fez teste ${history.count} vezes (o último em $last). " +
-                            "O código foi gerado mesmo assim."
-                    },
-                )
-            }
+            TrialHistory.Unknown -> unknownTrialHistory = true
+            is TrialHistory.Found -> repeatedTrial = history
         }
         val trial = issuer.issueTrial(deviceId, trialDays)
         token = trial.token
         issuedAt = trial.issuedAt
         expiresAt = trial.expiresAt
         recordType = KeyVault.TYPE_TRIAL
-    }
-
-    // Avisa antes de gravar no registro.csv (e em stderr, para manter o stdout limpo só com o token).
-    if (paidMonths != null && paidHistory?.hasLifetime == true) {
-        err.println(ALREADY_PERMANENT_WARNING_MESSAGE)
     }
 
     // O registro é a memória do que foi vendido: sem gravá-lo, nenhum código sai (o token só existe
@@ -574,12 +573,40 @@ private fun handleGenerate(
             vence = expiresAt?.toString().orEmpty(),
             emitidoEm = issuedAt,
         )
+    } catch (_: RegisterBackupException) {
+        if (unknownTrialHistory) err.println(TRIAL_CHECK_FAILED_PREFIX)
+        err.println(REGISTER_BACKUP_FAILED_MESSAGE)
+        return 1
     } catch (_: FileSystemException) {
+        if (unknownTrialHistory) err.println(TRIAL_CHECK_FAILED_PREFIX)
         err.println(REGISTER_LOCKED_MESSAGE)
         return 1
     } catch (_: IOException) {
+        if (unknownTrialHistory) err.println(TRIAL_CHECK_FAILED_PREFIX)
         err.println(REGISTER_FAILED_MESSAGE)
         return 1
+    } catch (e: Exception) {
+        if (unknownTrialHistory) err.println(TRIAL_CHECK_FAILED_PREFIX)
+        throw e
+    }
+
+    // stderr, não stdout: o .bat copia o stdout inteiro para a área de transferência.
+    if (unknownTrialHistory) {
+        err.println(TRIAL_CHECK_FAILED_MESSAGE)
+    }
+    repeatedTrial?.let { history ->
+        val last = BR_DATE.format(history.latestIssuedAt.atZone(ActivationIssuer.BUSINESS_ZONE))
+        err.println(
+            if (history.count == 1) {
+                "Atenção: este aparelho já fez teste em $last. O código foi gerado mesmo assim."
+            } else {
+                "Atenção: este aparelho já fez teste ${history.count} vezes (o último em $last). " +
+                    "O código foi gerado mesmo assim."
+            },
+        )
+    }
+    if (paidMonths != null && paidHistory?.hasLifetime == true) {
+        err.println(ALREADY_PERMANENT_WARNING_MESSAGE)
     }
 
     // stderr, não stdout: o .bat copia o stdout inteiro para a área de transferência.
@@ -618,6 +645,12 @@ private fun handleGenerateReview(
 }
 
 private val PAID_MONTHS_TEXT = ActivationIssuer.ALLOWED_PAID_MONTHS.map { it.toString() }.toSet()
+
+// Dígitos ASCII estritos, sem sinal nem zero à esquerda (toIntOrNull aceitaria "+7" e "07").
+private val STRICT_POSITIVE_INT_REGEX = Regex("[1-9][0-9]*")
+
+private fun parseStrictPositiveInt(raw: String): Int? =
+    if (STRICT_POSITIVE_INT_REGEX.matches(raw)) raw.toIntOrNull() else null
 
 private fun paidRecordType(months: Int): String = when (months) {
     1 -> KeyVault.TYPE_MONTHLY
@@ -692,7 +725,7 @@ private fun handleUpdateManifest(
     val validityDays = if (diasRaw == null) {
         UpdateManifestPublisher.DEFAULT_VALIDITY_DAYS
     } else {
-        diasRaw.toIntOrNull() ?: run {
+        parseStrictPositiveInt(diasRaw) ?: run {
             err.println("Valor inválido para --dias: '$diasRaw'. Informe um número inteiro de dias.")
             return 1
         }

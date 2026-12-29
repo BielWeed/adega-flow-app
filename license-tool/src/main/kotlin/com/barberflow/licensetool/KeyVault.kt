@@ -6,10 +6,14 @@ import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
 import java.nio.channels.OverlappingFileLockException
+import java.nio.charset.Charset
+import java.nio.file.AccessDeniedException
 import java.nio.file.FileAlreadyExistsException
 import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
+import java.nio.file.attribute.BasicFileAttributes
 import java.security.KeyFactory
 import java.security.KeyPairGenerator
 import java.security.interfaces.ECPrivateKey
@@ -22,6 +26,16 @@ import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
 /**
+ * Erro ao criar ou substituir `registro.csv.bak` antes de gravar no registro principal.
+ * Herda de [IOException] (não de [java.nio.file.FileSystemException]) para distinguir falhas na
+ * cópia de segurança de travas no próprio `registro.csv`, sem expor caminhos crus do sistema.
+ */
+internal class RegisterBackupException(cause: Throwable) : IOException(
+    "Não foi possível criar ou atualizar a cópia de segurança ${KeyVault.REGISTER_BACKUP_FILE}.",
+    cause,
+)
+
+/**
  * Cofre local da chave de venda e do registro de códigos de ativação emitidos.
  *
  * A chave privada fica somente no arquivo `chave-venda.pk8` dentro da pasta informada e nunca é
@@ -29,11 +43,19 @@ import java.util.concurrent.ConcurrentHashMap
  */
 class KeyVault internal constructor(
     private val dir: File,
-    private val privateKeyWriter: (Path, ByteArray) -> Unit,
+    private val kidWriter: (Path, String) -> Unit,
 ) {
     constructor(dir: File) : this(
         dir = dir,
-        privateKeyWriter = ::writeNewFileWithFsync,
+        kidWriter = { path, content ->
+            Files.writeString(
+                path,
+                content,
+                Charsets.UTF_8,
+                StandardOpenOption.CREATE_NEW,
+                StandardOpenOption.WRITE,
+            )
+        },
     )
 
     private val privateKeyFile = File(dir, PRIVATE_KEY_FILE)
@@ -44,55 +66,57 @@ class KeyVault internal constructor(
      * Gera um novo par EC P-256, grava a chave privada em PKCS#8 (`chave-venda.pk8`) e o
      * identificador em `chave-venda.kid`, e devolve a chave pública em SPKI Base64.
      *
-     * Lança [IllegalStateException] se `chave-venda.pk8` ou `chave-venda.kid` já existir (nunca sobrescreve).
-     * Se a gravação de `chave-venda.pk8` falhar, apaga o `chave-venda.kid` recém-criado.
+     * Lança [IllegalStateException] se `chave-venda.pk8` ou `chave-venda.kid` já existir
+     * (nunca sobrescreve). Se a escrita de `chave-venda.kid` falhar após gravar `chave-venda.pk8`,
+     * apaga a `.pk8` recém-criada para não deixar o par pela metade.
      */
     fun create(kid: String): String {
-        require(
-            kid.isNotBlank() &&
-                kid.length <= 128 &&
-                kid.none { it.isWhitespace() || it.code < 0x20 || it == '"' || it == '\\' },
-        ) { "Identificador da chave (kid) inválido." }
+        require(isValidKid(kid)) { "Identificador da chave (kid) inválido." }
 
-        if (privateKeyFile.exists() || kidFile.exists()) {
+        if (Files.exists(privateKeyFile.toPath(), LinkOption.NOFOLLOW_LINKS) ||
+            Files.exists(kidFile.toPath(), LinkOption.NOFOLLOW_LINKS)
+        ) {
             throw IllegalStateException(
                 "Já existe uma chave de venda nesta pasta (${dir.absolutePath}). Por segurança, nada foi substituído.",
             )
         }
 
-        Files.createDirectories(dir.toPath())
+        VaultFileSecurity.createRestrictedDirectory(dir.toPath())
 
         val pair = KeyPairGenerator.getInstance("EC").apply {
             initialize(ECGenParameterSpec("secp256r1"))
         }.generateKeyPair()
 
-        // O kid vai primeiro com CREATE_NEW: se a escrita da .pk8 falhar, apagamos o .kid recém-criado
-        // para não deixar o cofre pela metade nem impedir nova criação.
-        try {
-            writeNewFileWithFsync(kidFile.toPath(), kid.toByteArray(Charsets.UTF_8))
-        } catch (_: FileAlreadyExistsException) {
-            throw IllegalStateException(
-                "Já existe uma chave de venda nesta pasta (${dir.absolutePath}). Por segurança, nada foi substituído.",
-            )
-        }
-
         val privateBytes = pair.private.encoded
         try {
-            privateKeyWriter(privateKeyFile.toPath(), privateBytes)
+            VaultFileSecurity.writeRestrictedNewFile(privateKeyFile.toPath(), privateBytes)
         } catch (_: FileAlreadyExistsException) {
-            runCatching { Files.deleteIfExists(kidFile.toPath()) }
             throw IllegalStateException(
                 "Já existe uma chave de venda nesta pasta (${dir.absolutePath}). Por segurança, nada foi substituído.",
             )
+        } finally {
+            privateBytes.fill(0.toByte())
+        }
+
+        try {
+            kidWriter(kidFile.toPath(), kid)
+        } catch (_: FileAlreadyExistsException) {
+            val exists = IllegalStateException(
+                "Já existe uma chave de venda nesta pasta (${dir.absolutePath}). Por segurança, nada foi substituído.",
+            )
+            try {
+                Files.deleteIfExists(privateKeyFile.toPath())
+            } catch (cleanupError: Throwable) {
+                exists.addSuppressed(cleanupError)
+            }
+            throw exists
         } catch (e: Throwable) {
             try {
-                Files.deleteIfExists(kidFile.toPath())
+                Files.deleteIfExists(privateKeyFile.toPath())
             } catch (cleanupError: Throwable) {
                 e.addSuppressed(cleanupError)
             }
             throw e
-        } finally {
-            privateBytes.fill(0.toByte())
         }
 
         return Base64.getEncoder().encodeToString(pair.public.encoded)
@@ -100,30 +124,71 @@ class KeyVault internal constructor(
 
     /** Carrega o identificador (`chave-venda.kid`) e a chave privada (`chave-venda.pk8`). */
     fun load(): Pair<String, ECPrivateKey> {
-        if (!privateKeyFile.isFile || !kidFile.isFile) {
-            throw IllegalStateException(
-                "A chave de venda não foi encontrada em ${dir.absolutePath}. " +
-                    "Se este computador é novo, copie para essa pasta a cópia de segurança (pen drive) " +
-                    "da pasta AdegaFlow-Licencas. Sem a chave não é possível gerar códigos de ativação.",
-            )
+        val privateKeyPath = privateKeyFile.toPath()
+        val kidPath = kidFile.toPath()
+        if (Files.isSymbolicLink(privateKeyPath)) {
+            throw IllegalStateException("O arquivo $PRIVATE_KEY_FILE não pode ser um link simbólico.")
+        }
+        if (Files.isSymbolicLink(kidPath)) {
+            throw IllegalStateException("O arquivo $KID_FILE não pode ser um link simbólico.")
+        }
+        if (!Files.exists(privateKeyPath, LinkOption.NOFOLLOW_LINKS) ||
+            !Files.exists(kidPath, LinkOption.NOFOLLOW_LINKS)
+        ) {
+            throw IllegalStateException(missingKeyMessage())
         }
 
-        val kidBytes = try {
-            readBytesLimited(kidFile.toPath(), MAX_KID_FILE_BYTES, KID_FILE)
-        } catch (e: IllegalArgumentException) {
-            throw IllegalStateException("O arquivo $KID_FILE está vazio ou inválido.", e)
+        val kidBytes = when (val result = VaultFileSecurity.readRegularFileBytesNoFollow(kidPath, MAX_KID_FILE_BYTES)) {
+            is RegularFileReadResult.Ok -> result.bytes
+            RegularFileReadResult.Missing -> throw IllegalStateException(missingKeyMessage())
+            RegularFileReadResult.SymbolicLink -> throw IllegalStateException(
+                "O arquivo $KID_FILE não pode ser um link simbólico.",
+            )
+            RegularFileReadResult.NotRegular -> throw IllegalStateException(
+                VaultFileSecurity.formatNotRegularMessage("O arquivo $KID_FILE está vazio ou inválido."),
+            )
+            RegularFileReadResult.TooLarge -> throw IllegalStateException(
+                "O arquivo $KID_FILE excede o tamanho máximo permitido.",
+            )
+            RegularFileReadResult.Unreadable -> throw IllegalStateException(
+                "O arquivo $KID_FILE está vazio ou inválido.",
+            )
         }
-        val kid = String(kidBytes, Charsets.UTF_8).trimStart('\uFEFF').trim()
-        if (kid.isBlank()) {
+        val kid = try {
+            decodeStrictUtf8(kidBytes, KID_FILE, subject = "Arquivo")
+                .trimStart('\uFEFF')
+                .trim()
+        } catch (e: IllegalArgumentException) {
+            throw IllegalStateException("O arquivo $KID_FILE está vazio ou inválido (UTF-8 inválido).", e)
+        } catch (_: Exception) {
+            throw IllegalStateException("O arquivo $KID_FILE está vazio ou inválido.")
+        }
+        if (!isValidKid(kid)) {
             throw IllegalStateException("O arquivo $KID_FILE está vazio ou inválido.")
         }
 
-        val privateBytes = try {
-            readBytesLimited(privateKeyFile.toPath(), MAX_PRIVATE_KEY_FILE_BYTES, PRIVATE_KEY_FILE)
-        } catch (e: IllegalArgumentException) {
-            throw IllegalStateException("O arquivo $PRIVATE_KEY_FILE excede o tamanho máximo permitido.", e)
+        val privateBytes = when (val result = VaultFileSecurity.readRegularFileBytesNoFollow(privateKeyPath, MAX_PRIVATE_KEY_FILE_BYTES)) {
+            is RegularFileReadResult.Ok -> result.bytes
+            RegularFileReadResult.Missing -> throw IllegalStateException(missingKeyMessage())
+            RegularFileReadResult.SymbolicLink -> throw IllegalStateException(
+                "O arquivo $PRIVATE_KEY_FILE não pode ser um link simbólico.",
+            )
+            RegularFileReadResult.NotRegular -> throw IllegalStateException(
+                VaultFileSecurity.formatNotRegularMessage(
+                    "Não foi possível ler a chave de venda em ${dir.absolutePath}.",
+                ),
+            )
+            RegularFileReadResult.TooLarge -> throw IllegalStateException(
+                "O arquivo $PRIVATE_KEY_FILE excede o tamanho máximo permitido.",
+            )
+            RegularFileReadResult.Unreadable -> throw IllegalStateException(
+                "Não foi possível ler a chave de venda em ${dir.absolutePath}.",
+            )
         }
         val privateKey = try {
+            if (privateBytes.isEmpty()) {
+                throw IllegalStateException("Não foi possível ler a chave de venda em ${dir.absolutePath}.")
+            }
             val generated = KeyFactory.getInstance("EC").generatePrivate(PKCS8EncodedKeySpec(privateBytes))
             generated as? ECPrivateKey
                 ?: throw IllegalStateException("O arquivo $PRIVATE_KEY_FILE não contém uma chave EC válida.")
@@ -139,13 +204,23 @@ class KeyVault internal constructor(
         return kid to privateKey
     }
 
+    private fun missingKeyMessage(): String =
+        "A chave de venda não foi encontrada em ${dir.absolutePath}. " +
+            "Se este computador é novo, copie para essa pasta a cópia de segurança (pen drive) " +
+            "da pasta AdegaFlow-Licencas. Sem a chave não é possível gerar códigos de ativação."
+
     /**
      * Acrescenta uma linha no registro local (`registro.csv`) com o código de ativação emitido.
      * O arquivo é UTF-8 com BOM (escrito só na criação) para o Excel do Windows ler os acentos
-     * do nome do cliente; `cliente` é opcional. As colunas `tipo`
-     * (`permanente`|`teste`|`mensal`|`trimestral`|`semestral`) e `vence` (ISO do `expiresAt`, vazio no
-     * permanente) ficam NO FIM da linha. Arquivo antigo de 5 colunas
-     * continua recebendo linhas e o cabeçalho dele NÃO é reescrito (só arquivo novo ganha o de 7).
+     * do nome do cliente; `cliente` é opcional. Quando o arquivo já existe com conteúdo (além de
+     * apenas BOM), preserva o encoding (`UTF-8`, `UTF-16LE`, `UTF-16BE`) e o delimitador real
+     * (`,`, `;` ou `\t`, respeitando diretiva `sep=`), grava antes uma cópia segura em
+     * `registro.csv.bak` (permissões restritas via [VaultFileSecurity] + `force(true)` + rename
+     * atômico), sincroniza a gravação com `force(true)` e reverte com `truncate(size)` se a escrita
+     * falhar no meio. As colunas `tipo` (`permanente`|`teste`|`mensal`|`trimestral`|`semestral`) e
+     * `vence` (ISO do `expiresAt`, vazio no permanente) ficam NO FIM da linha. Arquivo antigo de
+     * 5 colunas continua recebendo linhas e o cabeçalho dele NÃO é reescrito (só arquivo novo ou
+     * vazio/so-BOM ganha o de 7 com `,`).
      */
     fun record(
         deviceCode: String,
@@ -156,35 +231,83 @@ class KeyVault internal constructor(
         vence: String = "",
         emitidoEm: Instant = Instant.now(),
     ) {
+        recordWithWriter(
+            deviceCode = deviceCode,
+            licenseId = licenseId,
+            token = token,
+            cliente = cliente,
+            tipo = tipo,
+            vence = vence,
+            emitidoEm = emitidoEm,
+            writeBuffer = ::writeAll,
+        )
+    }
+
+    internal fun recordWithWriter(
+        deviceCode: String,
+        licenseId: String,
+        token: String,
+        cliente: String = "",
+        tipo: String = TYPE_PERMANENT,
+        vence: String = "",
+        emitidoEm: Instant = Instant.now(),
+        writeBuffer: (FileChannel, ByteBuffer) -> Unit,
+    ) {
         require(tipo in VALID_TYPES) { "Tipo de registro inválido." }
-        Files.createDirectories(dir.toPath())
+        VaultFileSecurity.createRestrictedDirectory(dir.toPath())
         val timestamp = emitidoEm.truncatedTo(ChronoUnit.SECONDS).toString()
+        val registerPath = registerFile.toPath().toAbsolutePath().normalize()
+        val mutex = registerMonitor(registerPath)
 
-        val row = buildString {
-            append(csvCell(timestamp))
-            append(',')
-            append(csvCell(cliente.trim()))
-            append(',')
-            append(csvCell(deviceCode))
-            append(',')
-            append(csvCell(licenseId))
-            append(',')
-            append(csvCell(token))
-            append(',')
-            append(csvCell(tipo))
-            append(',')
-            append(csvCell(vence))
-            append('\n')
-        }
-
-        val path = registerFile.toPath().toAbsolutePath().normalize()
-        synchronized(registerMonitor(path)) {
-            FileChannel.open(
-                path,
-                StandardOpenOption.CREATE,
-                StandardOpenOption.READ,
-                StandardOpenOption.WRITE,
-            ).use { channel ->
+        synchronized(mutex) {
+            if (Files.isSymbolicLink(registerPath)) {
+                throw IllegalStateException(
+                    "O arquivo $REGISTER_FILE não pode ser um link simbólico. Nada foi gravado.",
+                )
+            }
+            if (!Files.exists(registerPath, LinkOption.NOFOLLOW_LINKS)) {
+                try {
+                    VaultFileSecurity.writeRestrictedNewFile(registerPath, ByteArray(0))
+                } catch (_: FileAlreadyExistsException) {
+                    // Outro processo criou registro.csv entre a checagem e a abertura: segue para abri-lo.
+                }
+            }
+            val openedChannel = try {
+                FileChannel.open(
+                    registerPath,
+                    StandardOpenOption.READ,
+                    StandardOpenOption.WRITE,
+                    LinkOption.NOFOLLOW_LINKS,
+                )
+            } catch (e: IOException) {
+                if (Files.isSymbolicLink(registerPath)) {
+                    throw IllegalStateException(
+                        "O arquivo $REGISTER_FILE não pode ser um link simbólico. Nada foi gravado.",
+                        e,
+                    )
+                }
+                throw e
+            }
+            openedChannel.use { channel ->
+                val attrs = try {
+                    Files.readAttributes(registerPath, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+                } catch (e: IOException) {
+                    if (Files.isSymbolicLink(registerPath)) {
+                        throw IllegalStateException(
+                            "O arquivo $REGISTER_FILE não pode ser um link simbólico. Nada foi gravado.",
+                            e,
+                        )
+                    }
+                    throw e
+                }
+                if (attrs.isSymbolicLink || Files.isSymbolicLink(registerPath)) {
+                    throw IllegalStateException(
+                        "O arquivo $REGISTER_FILE não pode ser um link simbólico. Nada foi gravado.",
+                    )
+                }
+                if (!attrs.isRegularFile || attrs.isOther) {
+                    throw AccessDeniedException(registerPath.toString())
+                }
                 val fileLock = try {
                     channel.lock()
                 } catch (e: OverlappingFileLockException) {
@@ -194,17 +317,195 @@ class KeyVault internal constructor(
                     )
                 }
                 fileLock.use {
-                    val originalSize = channel.size()
-                    val payload = if (originalSize == 0L) {
-                        "$UTF8_BOM$CSV_HEADER\n$row"
-                    } else {
-                        val lastByte = ByteBuffer.allocate(1)
-                        val read = channel.read(lastByte, originalSize - 1L)
-                        val needsLeadingNewline =
-                            read == 1 && lastByte.get(0) != LF_BYTE && lastByte.get(0) != CR_BYTE
-                        if (needsLeadingNewline) "\n$row" else row
+                    val size = channel.size()
+                    val encoding: RegisterEncoding
+                    val needsHeader: Boolean
+                    val needsLeadingNewline: Boolean
+                    when {
+                        size == 0L -> {
+                            encoding = RegisterEncoding.UTF8
+                            needsHeader = true
+                            needsLeadingNewline = false
+                        }
+                        size == 1L -> {
+                            encoding = RegisterEncoding.UTF8
+                            needsHeader = false
+                            val lastByte = ByteBuffer.allocate(1)
+                            readFullyAt(channel, lastByte, 0L)
+                            val b = lastByte.get(0)
+                            needsLeadingNewline = b != LF_BYTE && b != CR_BYTE
+                        }
+                        else -> {
+                            val headerLen = minOf(size, 4L).toInt()
+                            val header = ByteBuffer.allocate(headerLen)
+                            readFullyAt(channel, header, 0L)
+                            val b0 = header.get(0)
+                            val b1 = header.get(1)
+                            val isUtf32Le = headerLen == 4 &&
+                                b0 == 0xFF.toByte() &&
+                                b1 == 0xFE.toByte() &&
+                                header.get(2) == 0x00.toByte() &&
+                                header.get(3) == 0x00.toByte()
+                            val isUtf32Be = headerLen == 4 &&
+                                b0 == 0x00.toByte() &&
+                                b1 == 0x00.toByte() &&
+                                header.get(2) == 0xFE.toByte() &&
+                                header.get(3) == 0xFF.toByte()
+                            if (isUtf32Le || isUtf32Be) {
+                                throw IllegalStateException(
+                                    "O arquivo $REGISTER_FILE usa UTF-32, formato não suportado. Nada foi gravado.",
+                                )
+                            }
+                            encoding = when {
+                                b0 == 0xFF.toByte() && b1 == 0xFE.toByte() -> RegisterEncoding.UTF16_LE
+                                b0 == 0xFE.toByte() && b1 == 0xFF.toByte() -> RegisterEncoding.UTF16_BE
+                                else -> RegisterEncoding.UTF8
+                            }
+                            if (encoding == RegisterEncoding.UTF8) {
+                                val isUtf8BomOnly = size == 3L &&
+                                    b0 == 0xEF.toByte() &&
+                                    b1 == 0xBB.toByte() &&
+                                    header.get(2) == 0xBF.toByte()
+                                if (isUtf8BomOnly) {
+                                    // Arquivo contém apenas o BOM UTF-8: escreve cabeçalho + linha sem repetir o BOM.
+                                    needsHeader = true
+                                    needsLeadingNewline = false
+                                } else {
+                                    needsHeader = false
+                                    val lastByte = ByteBuffer.allocate(1)
+                                    readFullyAt(channel, lastByte, size - 1L)
+                                    val last = lastByte.get(0)
+                                    needsLeadingNewline = last != LF_BYTE && last != CR_BYTE
+                                }
+                            } else {
+                                if (size % 2L != 0L) {
+                                    throw IllegalStateException(
+                                        "O arquivo $REGISTER_FILE em ${encoding.charset.name()} está desalinhado (tamanho ímpar em bytes). Nada foi gravado.",
+                                    )
+                                }
+                                if (size == 2L) {
+                                    // Arquivo contém apenas o BOM UTF-16: escreve cabeçalho + linha sem repetir o BOM.
+                                    needsHeader = true
+                                    needsLeadingNewline = false
+                                } else {
+                                    needsHeader = false
+                                    val lastTwo = ByteBuffer.allocate(2)
+                                    readFullyAt(channel, lastTwo, size - 2L)
+                                    val u0 = lastTwo.get(0).toInt() and 0xFF
+                                    val u1 = lastTwo.get(1).toInt() and 0xFF
+                                    val lastUnit = if (encoding == RegisterEncoding.UTF16_LE) {
+                                        u0 or (u1 shl 8)
+                                    } else {
+                                        (u0 shl 8) or u1
+                                    }
+                                    if (lastUnit.toChar().isHighSurrogate()) {
+                                        throw IllegalStateException(
+                                            "O arquivo $REGISTER_FILE em ${encoding.charset.name()} termina com caractere incompleto. Nada foi gravado.",
+                                        )
+                                    }
+                                    needsLeadingNewline = lastUnit != '\n'.code && lastUnit != '\r'.code
+                                }
+                            }
+                        }
                     }
-                    appendWithRollback(channel, originalSize, payload)
+
+                    val delimiter = if (needsHeader) {
+                        ','
+                    } else {
+                        when (
+                            val detected = RegisterCsvReader.detectDelimiter(
+                                channel = channel,
+                                size = size,
+                                isUtf16 = encoding != RegisterEncoding.UTF8,
+                                charset = encoding.charset,
+                            )
+                        ) {
+                            is RegisterCsvReader.DelimiterDetection.Found -> detected.delimiter
+                            RegisterCsvReader.DelimiterDetection.None -> ','
+                            RegisterCsvReader.DelimiterDetection.Conflict -> throw IllegalStateException(
+                                "O arquivo $REGISTER_FILE possui diretivas sep= conflitantes. Nada foi gravado.",
+                            )
+                            RegisterCsvReader.DelimiterDetection.InvalidEncoding -> throw IllegalStateException(
+                                "O arquivo $REGISTER_FILE em ${encoding.charset.name()} contém caracteres inválidos. Nada foi gravado.",
+                            )
+                            RegisterCsvReader.DelimiterDetection.LineTooLong -> throw IllegalStateException(
+                                "O arquivo $REGISTER_FILE possui uma linha inicial acima do limite suportado. Nada foi gravado.",
+                            )
+                        }
+                    }
+
+                    if (size > 0L && !needsHeader) {
+                        // Sob Windows, FileChannel.lock() sobre registro.csv bloqueia rename sobre o
+                        // próprio arquivo travado; por isso mantemos o lock no registro.csv, gravamos
+                        // backup atômico restrito em registro.csv.bak antes de escrever e aplicamos
+                        // force(true) + truncate(size) em caso de falha parcial no append.
+                        val backupPath = registerPath.resolveSibling(REGISTER_BACKUP_FILE)
+                        val tempBackup = registerPath.resolveSibling("$REGISTER_BACKUP_FILE.${UUID.randomUUID()}.tmp")
+                        var primaryError: Throwable? = null
+                        try {
+                            VaultFileSecurity.writeRestrictedNewFile(tempBackup, channel, size)
+                            moveManifestAtomically(tempBackup, backupPath)
+                        } catch (e: IOException) {
+                            val backupError = RegisterBackupException(e)
+                            primaryError = backupError
+                            throw backupError
+                        } catch (e: Throwable) {
+                            primaryError = e
+                            throw e
+                        } finally {
+                            try {
+                                Files.deleteIfExists(tempBackup)
+                            } catch (cleanupError: Throwable) {
+                                primaryError?.addSuppressed(cleanupError)
+                            }
+                        }
+                    }
+
+                    val payload = buildString {
+                        if (needsHeader) {
+                            if (encoding == RegisterEncoding.UTF8 && size == 0L) {
+                                append(UTF8_BOM)
+                            }
+                            append(CSV_HEADER)
+                            append('\n')
+                        } else if (needsLeadingNewline) {
+                            append('\n')
+                        }
+                        append(csvCell(timestamp, delimiter))
+                        append(delimiter)
+                        append(csvCell(cliente.trim(), delimiter))
+                        append(delimiter)
+                        append(csvCell(deviceCode, delimiter))
+                        append(delimiter)
+                        append(csvCell(licenseId, delimiter))
+                        append(delimiter)
+                        append(csvCell(token, delimiter))
+                        append(delimiter)
+                        append(csvCell(tipo, delimiter))
+                        append(delimiter)
+                        append(csvCell(vence, delimiter))
+                        append('\n')
+                    }
+
+                    // UTF_8, UTF_16LE e UTF_16BE nunca emitem BOM em toByteArray().
+                    val buffer = ByteBuffer.wrap(payload.toByteArray(encoding.charset))
+                    var writeStarted = false
+                    try {
+                        channel.position(size)
+                        writeStarted = true
+                        writeBuffer(channel, buffer)
+                        channel.force(true)
+                    } catch (e: Throwable) {
+                        if (writeStarted) {
+                            try {
+                                channel.truncate(size)
+                                channel.force(true)
+                            } catch (rollbackError: Throwable) {
+                                e.addSuppressed(rollbackError)
+                            }
+                        }
+                        throw e
+                    }
                 }
             }
         }
@@ -224,22 +525,50 @@ class KeyVault internal constructor(
      */
     fun paidHistory(deviceId: UUID): PaidHistory = PaidRegisterReader.read(registerFile.toPath(), deviceId)
 
+    private fun writeAll(channel: FileChannel, buffer: ByteBuffer) {
+        while (buffer.hasRemaining()) {
+            channel.write(buffer)
+        }
+    }
+
+    private fun readFullyAt(channel: FileChannel, buffer: ByteBuffer, position: Long) {
+        var pos = position
+        while (buffer.hasRemaining()) {
+            val read = channel.read(buffer, pos)
+            if (read == -1) {
+                throw IOException("Leitura incompleta de $REGISTER_FILE na posição $pos.")
+            }
+            pos += read
+        }
+    }
+
+    private enum class RegisterEncoding(val charset: Charset) {
+        UTF8(Charsets.UTF_8),
+        UTF16_LE(Charsets.UTF_16LE),
+        UTF16_BE(Charsets.UTF_16BE),
+    }
+
+    private fun isValidKid(kid: String): Boolean =
+        kid.isNotBlank() &&
+            kid.length <= 128 &&
+            kid.none { it.isWhitespace() || it.code < 0x20 || it == '"' || it == '\\' }
+
     /**
      * Uma célula por linha: quebras de linha ASCII/Unicode (`\r\n`, `\r`, `\n`, `\u000B`, `\u000C`,
      * `\u0085`, `\u2028`, `\u2029`) viram espaço e demais controles C0/DEL/C1 (exceto `\t`) são
      * removidos; início de fórmula (`=`, `+`, `-`, `@`, `\t`, `\r`), mesmo após espaços Unicode,
-     * BOM (`\uFEFF`) ou marcas invisíveis (`CharCategory.FORMAT`), ganha apóstrofo antes da regra
-     * de aspas; vírgula e aspas pedem aspas e dobram as aspas.
+     * BOM (`\uFEFF`) ou marcas invisíveis (`CharCategory.FORMAT`), ganha apóstrofo para evitar
+     * CSV Formula Injection; delimitador real e aspas pedem aspas e dobram as aspas.
      */
-    private fun csvCell(value: String): String {
+    private fun csvCell(value: String, delimiter: Char): String {
         val rawClean = sanitizeCsvValue(value)
         val startsWithFormula =
             startsWithFormulaTrigger(value) || startsWithFormulaTrigger(rawClean)
-        val neutralized = if (startsWithFormula) "'$rawClean" else rawClean
-        return if (neutralized.contains(',') || neutralized.contains('"')) {
-            "\"${neutralized.replace("\"", "\"\"")}\""
+        val clean = if (startsWithFormula) "'$rawClean" else rawClean
+        return if (clean.contains(delimiter) || clean.contains('"')) {
+            "\"${clean.replace("\"", "\"\"")}\""
         } else {
-            neutralized
+            clean
         }
     }
 
@@ -275,7 +604,7 @@ class KeyVault internal constructor(
         while (i < text.length) {
             val cp = Character.codePointAt(text, i)
             if (!isIgnoredFormulaPrefix(cp)) {
-                return cp <= 0xFFFF && cp.toChar() in FORMULA_PREFIXES
+                return cp <= 0xFFFF && cp.toChar() in FORMULA_TRIGGERS
             }
             i += Character.charCount(cp)
         }
@@ -303,6 +632,7 @@ class KeyVault internal constructor(
         const val PRIVATE_KEY_FILE = "chave-venda.pk8"
         const val KID_FILE = "chave-venda.kid"
         const val REGISTER_FILE = "registro.csv"
+        const val REGISTER_BACKUP_FILE = "registro.csv.bak"
         const val CSV_HEADER = "data,cliente,codigo_aparelho,license_id,codigo_ativacao,tipo,vence"
         const val TYPE_PERMANENT = "permanente"
         const val TYPE_TRIAL = "teste"
@@ -310,16 +640,16 @@ class KeyVault internal constructor(
         const val TYPE_QUARTERLY = "trimestral"
         const val TYPE_SEMIANNUAL = "semestral"
         private val VALID_TYPES = setOf(TYPE_PERMANENT, TYPE_TRIAL, TYPE_MONTHLY, TYPE_QUARTERLY, TYPE_SEMIANNUAL)
-        private val FORMULA_PREFIXES = setOf('=', '+', '-', '@', '\t', '\r')
-        private val registerLocks = ConcurrentHashMap<Path, Any>()
-        internal const val MAX_PRIVATE_KEY_FILE_BYTES = 64L * 1024L
-        internal const val MAX_KID_FILE_BYTES = 64L * 1024L
+        private val FORMULA_TRIGGERS = charArrayOf('=', '+', '-', '@', '\t', '\r')
+        private val REGISTER_LOCKS = ConcurrentHashMap<Path, Any>()
         private const val UTF8_BOM = "\uFEFF"
         private const val LF_BYTE: Byte = 0x0A
         private const val CR_BYTE: Byte = 0x0D
+        internal const val MAX_KID_FILE_BYTES = 4096L
+        internal const val MAX_PRIVATE_KEY_FILE_BYTES = 4096L
 
         internal fun registerMonitor(path: Path): Any =
-            registerLocks.computeIfAbsent(path.toAbsolutePath().normalize()) { Any() }
+            REGISTER_LOCKS.computeIfAbsent(path.toAbsolutePath().normalize()) { Any() }
 
         /**
          * Escreve [payload] no final de [channel] e força o flush em disco. Se a gravação ou o `force`
@@ -362,31 +692,11 @@ private class ZeroableByteArrayOutputStream(initialSize: Int) : ByteArrayOutputS
 }
 
 /**
- * Cria atomicamente um arquivo novo (`CREATE_NEW` + `WRITE`), grava [bytes] por completo e executa
- * `force(true)` (fsync) antes de fechar. Se algo falhar após criar o arquivo, tenta apagá-lo antes
- * de relançar; nunca apaga um arquivo preexistente ([FileAlreadyExistsException]).
+ * Delegação mantida para compatibilidade com [BatKeyVaultHardening05101Test]: cria atomicamente
+ * um arquivo novo com permissão restrita ao dono e `force(true)` via [VaultFileSecurity].
  */
 internal fun writeNewFileWithFsync(path: Path, bytes: ByteArray) {
-    FileChannel.open(
-        path,
-        StandardOpenOption.CREATE_NEW,
-        StandardOpenOption.WRITE,
-    ).use { ch ->
-        try {
-            val buffer = ByteBuffer.wrap(bytes)
-            while (buffer.hasRemaining()) {
-                ch.write(buffer)
-            }
-            ch.force(true)
-        } catch (error: Throwable) {
-            try {
-                Files.deleteIfExists(path)
-            } catch (cleanupError: Throwable) {
-                error.addSuppressed(cleanupError)
-            }
-            throw error
-        }
-    }
+    VaultFileSecurity.writeRestrictedNewFile(path, bytes)
 }
 
 /**

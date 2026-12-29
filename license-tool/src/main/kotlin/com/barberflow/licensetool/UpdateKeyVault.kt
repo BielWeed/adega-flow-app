@@ -3,7 +3,9 @@ package com.barberflow.licensetool
 import java.io.File
 import java.nio.file.FileAlreadyExistsException
 import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.Path
+import java.nio.file.StandardOpenOption
 import java.security.KeyFactory
 import java.security.KeyPairGenerator
 import java.security.SecureRandom
@@ -29,7 +31,13 @@ class UpdateKeyVault internal constructor(
     constructor(dir: File) : this(
         dir = dir,
         publicKeyWriter = { path, content ->
-            writeNewFileWithFsync(path, content.toByteArray(Charsets.UTF_8))
+            Files.writeString(
+                path,
+                content,
+                Charsets.UTF_8,
+                StandardOpenOption.CREATE_NEW,
+                StandardOpenOption.WRITE,
+            )
         },
     )
 
@@ -45,13 +53,15 @@ class UpdateKeyVault internal constructor(
      * `.pk8` recém-criada para não deixar o par pela metade.
      */
     fun create(): String {
-        if (privateKeyFile.exists() || publicKeyFile.exists()) {
+        if (Files.exists(privateKeyFile.toPath(), LinkOption.NOFOLLOW_LINKS) ||
+            Files.exists(publicKeyFile.toPath(), LinkOption.NOFOLLOW_LINKS)
+        ) {
             throw IllegalStateException(
                 "Já existe uma chave de atualização nesta pasta (${dir.absolutePath}). Por segurança, nada foi substituído.",
             )
         }
 
-        Files.createDirectories(dir.toPath())
+        VaultFileSecurity.createRestrictedDirectory(dir.toPath())
 
         val pair = KeyPairGenerator.getInstance("EC").apply {
             initialize(ECGenParameterSpec("secp256r1"))
@@ -60,7 +70,7 @@ class UpdateKeyVault internal constructor(
         val publicBase64 = Base64.getEncoder().encodeToString(pair.public.encoded)
         val privateBytes = pair.private.encoded
         try {
-            writeNewFileWithFsync(privateKeyFile.toPath(), privateBytes)
+            VaultFileSecurity.writeRestrictedNewFile(privateKeyFile.toPath(), privateBytes)
         } catch (_: FileAlreadyExistsException) {
             throw IllegalStateException(
                 "Já existe uma chave de atualização nesta pasta (${dir.absolutePath}). Por segurança, nada foi substituído.",
@@ -72,10 +82,15 @@ class UpdateKeyVault internal constructor(
         try {
             publicKeyWriter(publicKeyFile.toPath(), publicBase64)
         } catch (_: FileAlreadyExistsException) {
-            runCatching { Files.deleteIfExists(privateKeyFile.toPath()) }
-            throw IllegalStateException(
+            val exists = IllegalStateException(
                 "Já existe uma chave de atualização nesta pasta (${dir.absolutePath}). Por segurança, nada foi substituído.",
             )
+            try {
+                Files.deleteIfExists(privateKeyFile.toPath())
+            } catch (cleanupError: Throwable) {
+                exists.addSuppressed(cleanupError)
+            }
+            throw exists
         } catch (e: Throwable) {
             try {
                 Files.deleteIfExists(privateKeyFile.toPath())
@@ -90,20 +105,35 @@ class UpdateKeyVault internal constructor(
 
     /** Carrega e valida a chave privada EC P-256 de `chave-atualizacao.pk8`. */
     fun loadPrivateKey(): ECPrivateKey {
-        if (!privateKeyFile.isFile) {
-            throw IllegalStateException(
+        val privateKeyPath = privateKeyFile.toPath()
+        val privateBytes = when (
+            val result = VaultFileSecurity.readRegularFileBytesNoFollow(privateKeyPath, MAX_PRIVATE_KEY_FILE_BYTES)
+        ) {
+            is RegularFileReadResult.Ok -> result.bytes
+            RegularFileReadResult.Missing -> throw IllegalStateException(
                 "A chave de atualização ($PRIVATE_KEY_FILE) não foi encontrada em ${dir.absolutePath}. " +
                     "Confira o --pasta: ela fica em Documents\\AdegaFlow-Release (ou na cópia de segurança " +
                     "dessa pasta, no pen drive). Não crie outra: os aparelhos instalados recusam chave nova.",
             )
-        }
-
-        val privateBytes = try {
-            readBytesLimited(privateKeyFile.toPath(), KeyVault.MAX_PRIVATE_KEY_FILE_BYTES, PRIVATE_KEY_FILE)
-        } catch (e: IllegalArgumentException) {
-            throw IllegalStateException("O arquivo $PRIVATE_KEY_FILE excede o tamanho máximo permitido.", e)
+            RegularFileReadResult.SymbolicLink -> throw IllegalStateException(
+                "O arquivo $PRIVATE_KEY_FILE não pode ser um link simbólico.",
+            )
+            RegularFileReadResult.NotRegular -> throw IllegalStateException(
+                VaultFileSecurity.formatNotRegularMessage(
+                    "Não foi possível ler a chave de atualização em ${dir.absolutePath}.",
+                ),
+            )
+            RegularFileReadResult.TooLarge -> throw IllegalStateException(
+                "O arquivo $PRIVATE_KEY_FILE excede o tamanho máximo permitido.",
+            )
+            RegularFileReadResult.Unreadable -> throw IllegalStateException(
+                "Não foi possível ler a chave de atualização em ${dir.absolutePath}.",
+            )
         }
         val privateKey = try {
+            if (privateBytes.isEmpty()) {
+                throw IllegalStateException("Não foi possível ler a chave de atualização em ${dir.absolutePath}.")
+            }
             val generated = KeyFactory.getInstance("EC").generatePrivate(PKCS8EncodedKeySpec(privateBytes))
             generated as? ECPrivateKey
                 ?: throw IllegalStateException("O arquivo $PRIVATE_KEY_FILE não contém uma chave EC válida.")
@@ -131,22 +161,36 @@ class UpdateKeyVault internal constructor(
      */
     fun loadPublicKey(privateKey: ECPrivateKey): ECPublicKey {
         requireP256(privateKey.params)
-        if (!publicKeyFile.isFile) {
-            throw IllegalStateException(
+        val publicKeyPath = publicKeyFile.toPath()
+        val publicBytes = when (
+            val result = VaultFileSecurity.readRegularFileBytesNoFollow(publicKeyPath, MAX_PUBLIC_KEY_FILE_BYTES)
+        ) {
+            is RegularFileReadResult.Ok -> result.bytes
+            RegularFileReadResult.Missing -> throw IllegalStateException(
                 "A chave pública de atualização ($PUBLIC_KEY_FILE) não foi encontrada em ${dir.absolutePath}. " +
                     "Restaure o par completo da cópia de segurança (pen drive). Não crie outra chave: " +
                     "os aparelhos instalados recusam chave nova.",
             )
+            RegularFileReadResult.SymbolicLink -> throw IllegalStateException(
+                "O arquivo $PUBLIC_KEY_FILE não pode ser um link simbólico.",
+            )
+            RegularFileReadResult.TooLarge -> throw IllegalStateException(
+                "O arquivo $PUBLIC_KEY_FILE não contém uma chave pública EC P-256 válida (esperado X.509 SPKI em base64).",
+            )
+            RegularFileReadResult.NotRegular -> throw IllegalStateException(
+                VaultFileSecurity.formatNotRegularMessage(
+                    "Não foi possível ler a chave pública de atualização em ${dir.absolutePath}.",
+                ),
+            )
+            RegularFileReadResult.Unreadable -> throw IllegalStateException(
+                "Não foi possível ler a chave pública de atualização em ${dir.absolutePath}.",
+            )
         }
+
         val raw = try {
-            String(readBytesLimited(publicKeyFile.toPath(), MAX_PUBLIC_KEY_FILE_BYTES, PUBLIC_KEY_FILE), Charsets.UTF_8)
+            decodeStrictUtf8(publicBytes, PUBLIC_KEY_FILE, subject = "Arquivo")
                 .trimStart('\uFEFF')
                 .trim()
-        } catch (e: IllegalArgumentException) {
-            throw IllegalStateException(
-                "O arquivo $PUBLIC_KEY_FILE não contém uma chave pública EC P-256 válida (esperado X.509 SPKI em base64).",
-                e,
-            )
         } catch (_: Exception) {
             throw IllegalStateException("Não foi possível ler a chave pública de atualização em ${dir.absolutePath}.")
         }
@@ -194,6 +238,7 @@ class UpdateKeyVault internal constructor(
         const val PUBLIC_KEY_FILE = "chave-atualizacao.pub"
         private const val MAX_PUBLIC_KEY_BASE64_LENGTH = 1024
         private const val MAX_PUBLIC_KEY_FILE_BYTES = 4096L
+        private const val MAX_PRIVATE_KEY_FILE_BYTES = 4096L
         private const val PAIR_CHALLENGE_BYTES = 32
         private val SECURE_RANDOM = SecureRandom()
     }

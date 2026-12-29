@@ -5,7 +5,11 @@ import java.io.FileInputStream
 import java.net.URI
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
+import java.nio.charset.CharacterCodingException
+import java.nio.charset.CodingErrorAction
+import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
+import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
 import java.security.KeyFactory
@@ -187,6 +191,42 @@ object UpdateManifestValidator {
             downloadUrl = downloadUrl,
             sha256 = sha256,
         )
+    }
+
+    /**
+     * Valida a assinatura ECDSA de um manifesto de referência (`--anterior` ou `--canal`) sem impor
+     * janela de validade temporal (um manifesto anterior publicado há meses pode já ter expirado).
+     */
+    internal fun verifyReferenceSignature(
+        envelope: String,
+        publicKey: ECPublicKey,
+        titleLabel: String,
+    ) {
+        val clean = envelope.trimStart('\uFEFF')
+        require(clean.toByteArray(Charsets.UTF_8).size <= MAX_ENVELOPE_BYTES) {
+            "Envelope do $titleLabel excede o tamanho máximo permitido."
+        }
+        val outer = parseStrictObject(clean)
+        require(outer.keys == EXPECTED_OUTER_KEYS) {
+            "Envelope do $titleLabel deve conter exatamente 'payload' e 'signature'."
+        }
+        val payloadBytes = decodeBase64Strict(outer.strictString("payload"), "payload", titleLabel)
+        val signatureBytes = decodeBase64Strict(outer.strictString("signature"), "signature", titleLabel)
+        require(payloadBytes.size in 1..MAX_PAYLOAD_BYTES && signatureBytes.size in MIN_SIGNATURE_BYTES..MAX_SIGNATURE_BYTES) {
+            "Tamanho de payload ou assinatura inválido no $titleLabel."
+        }
+        val signatureValid = try {
+            Signature.getInstance("SHA256withECDSA").run {
+                initVerify(publicKey)
+                update(payloadBytes)
+                verify(signatureBytes)
+            }
+        } catch (_: java.security.SignatureException) {
+            false
+        }
+        require(signatureValid) {
+            "Assinatura ECDSA do $titleLabel não confere com a chave pública."
+        }
     }
 
     /** Lê o `versionCode` de um manifesto anterior já publicado (para impedir publicar versão menor ou igual). */
@@ -491,18 +531,51 @@ class UpdateManifestPublisher(
             }
         }
 
-        if (previousFile != null) {
+        val previousText = if (previousFile != null) {
             require(previousFile.isFile) {
                 "Manifesto anterior não encontrado: ${previousFile.path}"
             }
-            val previousText = String(
+            decodeStrictUtf8(
                 readBytesLimited(previousFile.toPath(), MAX_MANIFEST_FILE_BYTES, "Manifesto anterior"),
-                Charsets.UTF_8,
+                "manifesto anterior",
+                subject = "Arquivo",
             )
+        } else {
+            null
+        }
+
+        val channelText = if (channelFile != null) {
+            require(channelFile.isFile) {
+                "Manifesto do canal não encontrado: ${channelFile.path}"
+            }
+            decodeStrictUtf8(
+                readBytesLimited(channelFile.toPath(), MAX_MANIFEST_FILE_BYTES, "Manifesto do canal"),
+                "manifesto do canal",
+                subject = "Arquivo",
+            )
+        } else {
+            null
+        }
+
+        if (previousText != null) {
+            UpdateManifestValidator.verifyReferenceSignature(
+                envelope = previousText,
+                publicKey = publicKey,
+                titleLabel = "manifesto anterior",
+            )
+        }
+        if (channelText != null) {
+            UpdateManifestValidator.verifyReferenceSignature(
+                envelope = channelText,
+                publicKey = publicKey,
+                titleLabel = "manifesto do canal",
+            )
+        }
+
+        if (previousText != null) {
             val (previousVersionCode, previousIssuedAt) = UpdateManifestValidator.readPreviousManifest(
                 envelope = previousText,
                 expectedPackageName = metadata.applicationId,
-                publicKeyBase64 = publicKeyBase64,
             )
             require(metadata.versionCode > previousVersionCode) {
                 "A versão nova (${metadata.versionCode}) precisa ser maior que a do manifesto anterior ($previousVersionCode)."
@@ -510,18 +583,10 @@ class UpdateManifestPublisher(
             requireNewerIssuedAt(issuedAt, previousIssuedAt, "manifesto anterior")
         }
 
-        if (channelFile != null) {
-            require(channelFile.isFile) {
-                "Manifesto do canal não encontrado: ${channelFile.path}"
-            }
-            val channelText = String(
-                readBytesLimited(channelFile.toPath(), MAX_MANIFEST_FILE_BYTES, "Manifesto do canal"),
-                Charsets.UTF_8,
-            )
+        if (channelText != null) {
             val channelIssuedAt = UpdateManifestValidator.readIssuedAtFromManifest(
                 envelope = channelText,
                 expectedPackageName = metadata.applicationId,
-                publicKeyBase64 = publicKeyBase64,
             )
             requireNewerIssuedAt(issuedAt, channelIssuedAt, "manifesto do canal")
         }
@@ -586,7 +651,11 @@ class UpdateManifestPublisher(
                 }
                 ch.force(true)
             }
-            val reopenedTemp = Files.readString(tempPath, Charsets.UTF_8)
+            val reopenedTemp = decodeStrictUtf8(
+                Files.readAllBytes(tempPath),
+                "temporário do manifesto",
+                subject = "Arquivo",
+            )
             val verifiedTemp = UpdateManifestValidator.verifyEnvelope(
                 envelope = reopenedTemp,
                 expectedPackageName = metadata.applicationId,
@@ -596,13 +665,17 @@ class UpdateManifestPublisher(
             check(verifiedTemp == expectedPayload) {
                 "Falha na auto-conferência ao reabrir o arquivo temporário."
             }
-            Files.move(tempPath, targetPath, StandardCopyOption.REPLACE_EXISTING)
+            moveManifestAtomically(tempPath, targetPath)
         } finally {
             Files.deleteIfExists(tempPath)
         }
 
         // Reabre o arquivo final gravado e confirma novamente com a chave pública.
-        val finalContent = Files.readString(targetPath, Charsets.UTF_8)
+        val finalContent = decodeStrictUtf8(
+            Files.readAllBytes(targetPath),
+            "manifesto final",
+            subject = "Arquivo",
+        )
         val finalVerified = UpdateManifestValidator.verifyEnvelope(
             envelope = finalContent,
             expectedPackageName = metadata.applicationId,
@@ -660,6 +733,34 @@ class UpdateManifestPublisher(
         const val MAX_METADATA_BYTES = 1L * 1024L * 1024L
         const val MAX_MANIFEST_FILE_BYTES = 1L * 1024L * 1024L
         private val BR_DATE_TIME: DateTimeFormatter = DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm:ss", Locale.ROOT)
+    }
+}
+
+internal fun decodeStrictUtf8(
+    bytes: ByteArray,
+    label: String,
+    subject: String = "Payload do",
+): String = try {
+    Charsets.UTF_8.newDecoder()
+        .onMalformedInput(CodingErrorAction.REPORT)
+        .onUnmappableCharacter(CodingErrorAction.REPORT)
+        .decode(ByteBuffer.wrap(bytes))
+        .toString()
+} catch (error: CharacterCodingException) {
+    throw IllegalArgumentException("$subject $label não é UTF-8 válido.", error)
+}
+
+internal fun moveManifestAtomically(
+    source: Path,
+    target: Path,
+    move: (Path, Path, Array<out StandardCopyOption>) -> Unit = { from, to, options ->
+        Files.move(from, to, *options)
+    },
+) {
+    try {
+        move(source, target, arrayOf(StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE))
+    } catch (_: AtomicMoveNotSupportedException) {
+        move(source, target, arrayOf(StandardCopyOption.REPLACE_EXISTING))
     }
 }
 

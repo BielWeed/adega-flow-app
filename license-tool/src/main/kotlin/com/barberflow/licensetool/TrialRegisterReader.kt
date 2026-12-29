@@ -1,13 +1,6 @@
 package com.barberflow.licensetool
 
-import java.io.ByteArrayOutputStream
-import java.io.IOException
-import java.nio.ByteBuffer
-import java.nio.channels.FileChannel
-import java.nio.channels.OverlappingFileLockException
-import java.nio.file.NoSuchFileException
 import java.nio.file.Path
-import java.nio.file.StandardOpenOption
 import java.time.Instant
 import java.util.Base64
 import java.util.UUID
@@ -17,7 +10,7 @@ sealed class TrialHistory {
     /** Nenhum teste anterior (inclui registro ainda inexistente). */
     object None : TrialHistory()
 
-    /** Não deu para conferir (arquivo ilegível, grande demais ou com linha acima do teto). */
+    /** Não deu para conferir (arquivo ilegível, grande demais, cabeçalho ambíguo ou linha acima do teto). */
     object Unknown : TrialHistory()
 
     /** [count] testes distintos do aparelho; [latestIssuedAt] é a emissão do mais recente. */
@@ -25,100 +18,41 @@ sealed class TrialHistory {
 }
 
 /**
- * Lê o `registro.csv` só para descobrir se o aparelho já fez teste. Não depende de cabeçalho, separador, BOM,
- * data nem codificação: em cada linha procura o próprio código de ativação (prefixo fixo do cabeçalho ES256),
- * decodifica o payload e confere `plan == "trial"` e o mesmo `deviceId`. Qualquer candidato ruim é ignorado e a
- * leitura segue; o que impede a conferência inteira (I/O, tamanho) vira [TrialHistory.Unknown].
+ * Lê o `registro.csv` só para descobrir se o aparelho já fez teste. Usa [RegisterCsvReader] para respeitar
+ * aspas e colunas e extrair o código somente da coluna de token (`codigo_ativacao`/`token`), nunca da coluna
+ * `cliente`. Qualquer candidato ruim é ignorado e a leitura segue; o que impede a conferência inteira (I/O,
+ * tamanho, cabeçalho ambíguo ou aspas não fechadas) vira [TrialHistory.Unknown].
  */
 internal object TrialRegisterReader {
     /** Base64url de `{"alg":"ES256",` (`eyJhbGci...`): o app e o gerador ancoram o código neste prefixo. */
     val TOKEN_PREFIX: String = Base64.getUrlEncoder().withoutPadding()
         .encodeToString("{\"alg\":\"ES256\",".toByteArray(Charsets.US_ASCII))
 
-    private const val MAX_FILE_BYTES = 16L * 1024 * 1024
-    private const val MAX_LINE_CHARS = 200_000
-    private const val MAX_TOKEN_CHARS = 16_384
-    private const val STREAM_CHUNK_BYTES = 16 * 1024
-
     fun read(file: Path, deviceId: UUID): TrialHistory {
-        val text = try {
-            readLatin1WithoutZeros(file, MAX_FILE_BYTES)
-        } catch (_: NoSuchFileException) {
-            return TrialHistory.None
-        } catch (_: Exception) {
-            return TrialHistory.Unknown
-        }
-
-        var skippedLongLine = false
         val seen = LinkedHashMap<String, Instant>()
-        forEachLine(text) { line ->
-            if (line.length > MAX_LINE_CHARS) {
-                skippedLongLine = true
-                return@forEachLine
-            }
-            forEachTokenInLine(line, MAX_TOKEN_CHARS) { token ->
-                if (token in seen) return@forEachTokenInLine
-                trialIssuedAt(token, deviceId)?.let { seen[token] = it }
-            }
+        val outcome = RegisterCsvReader.scanTokens(
+            file = file,
+            failOnLongLine = false,
+            failOnOversizedToken = false,
+        ) { token ->
+            if (token in seen) return@scanTokens
+            trialIssuedAt(token, deviceId)?.let { seen[token] = it }
         }
-        if (seen.isNotEmpty()) return TrialHistory.Found(seen.values.max(), seen.size)
-        return if (skippedLongLine) TrialHistory.Unknown else TrialHistory.None
-    }
 
-    /**
-     * Lê em streaming filtrando `0x00` sem boxing (`List<Byte>`) e respeitando [maxBytes] mesmo se o arquivo
-     * crescer durante a leitura. Latin-1 transforma qualquer byte em um caractere sem falhar; tirar os NULs
-     * converte o arquivo "Unicode" (UTF-16) do Excel em ASCII para o código de ativação.
-     */
-    internal fun readLatin1WithoutZeros(file: Path, maxBytes: Long): String {
-        synchronized(KeyVault.registerMonitor(file)) {
-            FileChannel.open(file, StandardOpenOption.READ).use { channel ->
-                val fileLock = try {
-                    channel.lock(0L, Long.MAX_VALUE, /* shared = */ true)
-                } catch (e: OverlappingFileLockException) {
-                    throw IOException("Não foi possível travar $file para leitura.", e)
-                }
-                fileLock.use {
-                    val buffer = ByteArray(STREAM_CHUNK_BYTES)
-                    val byteBuffer = ByteBuffer.wrap(buffer)
-                    val out = ByteArrayOutputStream()
-                    var total = 0L
-                    while (true) {
-                        byteBuffer.clear()
-                        val read = channel.read(byteBuffer)
-                        if (read == -1) break
-                        total += read
-                        if (total > maxBytes) throw IllegalStateException("Arquivo excede o limite máximo.")
-                        var writeStart = 0
-                        for (i in 0 until read) {
-                            if (buffer[i] == 0.toByte()) {
-                                if (i > writeStart) out.write(buffer, writeStart, i - writeStart)
-                                writeStart = i + 1
-                            }
-                        }
-                        if (writeStart < read) out.write(buffer, writeStart, read - writeStart)
-                    }
-                    return out.toString(Charsets.ISO_8859_1.name())
-                }
+        return when (outcome) {
+            RegisterCsvReader.ScanOutcome.Missing -> TrialHistory.None
+            RegisterCsvReader.ScanOutcome.Unreadable -> TrialHistory.Unknown
+            is RegisterCsvReader.ScanOutcome.Completed -> when {
+                seen.isNotEmpty() -> TrialHistory.Found(seen.values.max(), seen.size)
+                outcome.skippedLongLine -> TrialHistory.Unknown
+                else -> TrialHistory.None
             }
-        }
-    }
-
-    internal inline fun forEachLine(text: String, action: (String) -> Unit) {
-        var start = 0
-        val length = text.length
-        while (start < length) {
-            var end = start
-            while (end < length && text[end] != '\n' && text[end] != '\r') end++
-            if (end > start) action(text.substring(start, end))
-            while (end < length && (text[end] == '\n' || text[end] == '\r')) end++
-            start = end
         }
     }
 
     /**
      * Varredura estritamente linear O(n) de candidatos `<TOKEN_PREFIX>*.<payload>.<assinatura>` dentro de [line],
-     * sem regex com retrocesso.
+     * sem regex com retrocesso (mantida para `RegisterReadersHardeningTest`).
      */
     internal fun forEachTokenInLine(line: String, maxTokenChars: Int, onToken: (String) -> Unit) {
         val length = line.length
