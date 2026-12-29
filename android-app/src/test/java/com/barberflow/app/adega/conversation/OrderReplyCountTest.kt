@@ -213,6 +213,77 @@ class OrderReplyCountTest {
         }
     }
 
+    private fun acao(bloco: suspend (InMemoryAdega) -> Unit): suspend (InMemoryAdega) -> Unit = bloco
+
+    @Test
+    fun `escreve as conversas como o cliente ve`() = runBlocking {
+        val out = StringBuilder()
+        suspend fun conversa(
+            titulo: String,
+            conhecido: Boolean,
+            entradas: List<String>,
+            antes: suspend (InMemoryAdega) -> Unit = {},
+            noMeio: Map<Int, suspend (InMemoryAdega) -> Unit> = emptyMap(),
+        ) {
+            val adega = partyCatalog().toInMemory(nextOrderNumber = 1, zone = ZONE)
+            if (conhecido) seedKnownCustomer(adega, "c", "wa:c")
+            antes(adega)
+            var key = 0
+            val runner = OrderTurnRunner(adega, adega, adega, adega, adega, adega, DefaultStoreStatusProvider, newOrderKey = { "o-${++key}" })
+            runner.setDetectedPhone("wa:c", TEST_PHONE)
+            var now = BASE_NOW_MS
+            var respostas = 0
+            var letras = 0
+            val corpo = StringBuilder()
+            entradas.forEachIndexed { i, texto ->
+                noMeio[i]?.invoke(adega)
+                now += TURN_STEP_MS
+                val midia = when (texto) {
+                    "[audio]" -> OrderInput("🎤 Mensagem de voz", MediaKind.AUDIO)
+                    "[pin]" -> OrderInput("📍 Localização", MediaKind.LOCATION)
+                    else -> OrderInput(texto, MediaKind.TEXT)
+                }
+                val r = runner.run("wa:c", "c", midia, now, withEmojis = true, timeoutMinutes = 30)
+                corpo.append("\nCLIENTE> ").append(texto).append("\n")
+                corpo.append("[").append(r.step).append("]\n").append(r.reply ?: "(sem resposta)").append("\n")
+                if (!r.reply.isNullOrBlank()) { respostas++; letras += r.reply!!.length }
+            }
+            out.append("\n\n######## ").append(titulo).append(" | respostas=").append(respostas).append(" letras=").append(letras).append("\n").append(corpo)
+        }
+        val retirada: suspend (InMemoryAdega) -> Unit = { a ->
+            a.saveNeighborhood(com.barberflow.app.adega.domain.Neighborhood("nb-ret", "Retirar na loja", 0L, sortOrder = 9, isPickup = true))
+        }
+        val novo = listOf("Oi", "Ana Paula", "1")
+        conversa("1 novo, 2 fardos, pix", false, novo + listOf("1", "1", "3", "2", "1", "1", "Rua das Acácias, 450, casa 2", "1", "1", "3"))
+        conversa("2 volta: repete ultimo pedido", true, listOf("Oi", "2", "1", "1", "1"))
+        conversa("3 volta: pedido novo, dinheiro com troco", true, listOf("Oi", "1", "1", "2", "3", "6", "1", "1", "4", "500", "1"))
+        conversa("4 novo, retirada", false, novo + listOf("1", "1", "3", "1", "1", "5", "1", "1"), antes = retirada)
+        conversa("5 volta, retirada", true, listOf("Oi", "1", "1", "1", "3", "1", "1", "2", "5", "1", "1"), antes = retirada)
+        conversa(
+            "6 item acaba no meio", true, listOf("Oi", "1", "1", "1", "3", "1", "4", "2", "3", "1", "1", "1", "1", "1", "1", "1"),
+            noMeio = mapOf(
+                4 to acao { a -> a.setVariantInStock(SampleCatalog.VAR_HEINEKEN_FARDO_ID, Temperature.COLD, false) },
+                8 to acao { a -> a.setProductInStock(SampleCatalog.PROD_BRAHMA_ID, false) },
+                12 to acao { a -> a.setProductInStock(SampleCatalog.PROD_HEINEKEN_ID, false) },
+            ),
+        )
+        conversa(
+            "7 respostas erradas", false,
+            listOf("Oi", "quero uma cerveja", "me chama de Bia", "tenho 30", "sim", "1", "heineken", "1", "gelada", "3", "duas", "2", "só isso", "1", "centro", "1", "rua", "Rua A, 10, portão", "pix", "1", "confirmo", "1"),
+        )
+        conversa("8 tres erros seguidos", true, listOf("Oi", "1", "blz", "manda ai", "heineken gelada", "oi", "0"))
+        conversa("9 audio, status, loja, menu", true, listOf("Oi", "[audio]", "status", "1", "[audio]", "[pin]", "1", "0", "4", "alguem ai", "0", "3"))
+        conversa("10 pedido abaixo do minimo", false, novo + listOf("5", "1", "1", "1", "4", "1", "1", "1", "1"))
+        conversa("10b abaixo do minimo de fato", false, novo + listOf("1", "2", "2", "1", "1", "4", "1", "3", "1", "1"))
+        conversa("11 loja fechada", true, listOf("Oi", "1", "0"), antes = { a -> a.setOpen(false) })
+        conversa("12 menor de idade", false, listOf("Oi", "Ana Paula", "2", "1", "1", "1", "1"))
+        conversa("13 volta: outro endereco", true, listOf("Oi", "2", "2", "2", "Rua B, 20, casa", "2", "1"))
+        conversa("14 voltas: tira, muda e volta", true, listOf("Oi", "1", "1", "1", "voltar", "voltar", "voltar", "1", "1", "1", "3", "3", "1", "1", "1", "1", "2", "6", "1", "1", "1", "2", "1", "1", "1"))
+        conversa("15 varias categorias de um item so", true, listOf("Oi", "1", "5", "1", "1", "3", "1", "1", "1", "1", "1", "1", "1"))
+        java.io.File("build").mkdirs()
+        java.io.File("build/conversas.txt").writeText(out.toString())
+    }
+
     private data class ScriptRun(
         val adega: InMemoryAdega,
         val replies: Int,
