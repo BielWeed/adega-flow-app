@@ -4,6 +4,7 @@ import com.barberflow.app.adega.conversation.OrderConversationState
 import com.barberflow.app.adega.conversation.OrderCustomerWrites
 import com.barberflow.app.adega.conversation.OrderSessionStore
 import com.barberflow.app.adega.conversation.StoredOrderSession
+import com.barberflow.app.adega.data.isPickupNeighborhood
 import com.barberflow.app.adega.domain.AttentionReason
 import com.barberflow.app.adega.domain.CITY_NEIGHBORHOOD_ID
 import com.barberflow.app.adega.domain.CatalogRepository
@@ -362,12 +363,17 @@ class InMemoryAdega(
             stockChanged = true
         }
         if (stockChanged) refreshCatalog()
-        customersById[draft.clientId] = customerProfile.copy(
-            savedAddress = draft.deliveryAddress,
-            savedReference = draft.deliveryReference.ifBlank { null },
-            savedNeighborhoodId = priced.neighborhood.id,
-            lastOrderAt = now,
-        )
+        // Mesma regra do banco de verdade: retirada não troca o endereço de casa salvo.
+        customersById[draft.clientId] = if (isPickupNeighborhood(priced.neighborhood)) {
+            customerProfile.copy(lastOrderAt = now)
+        } else {
+            customerProfile.copy(
+                savedAddress = draft.deliveryAddress,
+                savedReference = draft.deliveryReference.ifBlank { null },
+                savedNeighborhoodId = priced.neighborhood.id,
+                lastOrderAt = now,
+            )
+        }
         refreshOrders()
         return CreateOrderResult.Created(created)
     }

@@ -1868,6 +1868,8 @@ class LocalDataTransfer internal constructor(
         var deliveryFeeCents: Long? = null
         var sortOrder: Int? = null
         var active: Boolean? = null
+        // Cópia de versão anterior à 0.4.54 não traz o campo: entra como entrega, igual a antes.
+        var isPickup = false
         while (stream.hasNext()) {
             when (stream.nextName()) {
                 "id" -> id = readStrictString(stream, "id")
@@ -1875,6 +1877,7 @@ class LocalDataTransfer internal constructor(
                 "deliveryFeeCents" -> deliveryFeeCents = readStrictLong(stream, "deliveryFeeCents")
                 "sortOrder" -> sortOrder = readStrictInt(stream, "sortOrder")
                 "active" -> active = readStrictFlag(stream, "active")
+                "isPickup" -> isPickup = readStrictFlag(stream, "isPickup")
                 else -> stream.skipValue()
             }
         }
@@ -1885,6 +1888,7 @@ class LocalDataTransfer internal constructor(
             deliveryFeeCents = requireField(deliveryFeeCents, "deliveryFeeCents"),
             sortOrder = requireField(sortOrder, "sortOrder"),
             active = requireField(active, "active"),
+            isPickup = isPickup,
         ).also { it.toDomain() }
     }
 

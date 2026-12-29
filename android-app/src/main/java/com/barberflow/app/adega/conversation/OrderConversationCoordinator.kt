@@ -4,6 +4,7 @@ import androidx.room.withTransaction
 import com.barberflow.app.adega.data.storeRegistered
 import com.barberflow.app.adega.domain.OrderRules
 import com.barberflow.app.adega.domain.OrderStatus
+import com.barberflow.app.adega.domain.PICKUP_ADDRESS
 import com.barberflow.app.clientes.SEARCH_WHITESPACE
 import com.barberflow.app.clientes.trimUnicodeSpaces
 import com.barberflow.app.contatos.stripIgnoredNameProbeCodePoints
@@ -526,7 +527,7 @@ class OrderConversationCoordinator(
     // Em RETURNABLE_BOTTLE nascido de endereço digitado, addressLocked fica false e returnToPaymentAfterBottle é true;
     // quem distingue do endereço salvo reaproveitado é addressPromptOutboxId, gravado só com fromTypedAddress.
     private fun acceptsAddressBurst(state: OrderConversationState): Boolean =
-        state.address != null && (
+        state.address != null && state.address != PICKUP_ADDRESS && (
             (state.step == OrderStep.PAYMENT && !state.addressLocked) ||
                 state.step == OrderStep.RETURNABLE_BOTTLE
         )

@@ -188,7 +188,7 @@ class IndexMigration4To5Test {
     }
 
     @Test
-    fun `v4 migrates to v5 creating all 10 indexes and preserving every row`() = runBlocking {
+    fun `v4 migrates to the current version creating all 10 indexes and preserving every row`() = runBlocking {
         val v4 = createVersion4()
         val sqlite = v4.writableDatabase
         seedVersion4Data(sqlite)
@@ -205,7 +205,7 @@ class IndexMigration4To5Test {
             .build()
         try {
             val readable = db.openHelper.readableDatabase
-            assertEquals(5, readable.version)
+            assertEquals(6, readable.version)
             for ((table, expected) in expectedNewIndices) {
                 val actual = indexNames(readable, table)
                 for (idx in expected) {
@@ -260,9 +260,9 @@ class IndexMigration4To5Test {
     }
 
     @Test
-    fun `fresh install matches sealed 5 json identityHash and index_list`() {
-        val schema = JSONObject(schemaFile(5).readText(Charsets.UTF_8)).getJSONObject("database")
-        assertEquals(5, schema.getInt("version"))
+    fun `fresh install matches sealed 6 json identityHash and index_list`() {
+        val schema = JSONObject(schemaFile(6).readText(Charsets.UTF_8)).getJSONObject("database")
+        assertEquals(6, schema.getInt("version"))
         val expectedHash = schema.getString("identityHash")
 
         val fresh = Room.databaseBuilder(context, AppDatabase::class.java, name)
@@ -271,7 +271,7 @@ class IndexMigration4To5Test {
             .build()
         try {
             val readable = fresh.openHelper.readableDatabase
-            assertEquals(5, readable.version)
+            assertEquals(6, readable.version)
             val actualHash = readable.query("SELECT identity_hash FROM room_master_table WHERE id = 42").use {
                 assertTrue(it.moveToFirst())
                 it.getString(0)
@@ -412,7 +412,7 @@ class IndexMigration4To5Test {
     }
 
     @Test
-    fun `backup export erase restore works cleanly on schema v5`() = runBlocking {
+    fun `backup export erase restore works cleanly on the current schema`() = runBlocking {
         val db = Room.databaseBuilder(context, AppDatabase::class.java, name)
             .addMigrations(*AppMigrations.ALL)
             .build()
@@ -429,7 +429,7 @@ class IndexMigration4To5Test {
             assertTrue(db.clientesDao().clientsFromContacts().isEmpty())
             assertNotNull(transfer.restoreJson(json))
 
-            assertEquals(5, db.openHelper.readableDatabase.version)
+            assertEquals(6, db.openHelper.readableDatabase.version)
             assertEquals(listOf("c-1"), db.clientesDao().clientsFromContacts().map { it.id })
             assertEquals(1, db.orders().order("o-1")?.orderNumber)
             // Sessões em andamento (`conversation_sessions`) são estado efêmero e são limpas na restauração.

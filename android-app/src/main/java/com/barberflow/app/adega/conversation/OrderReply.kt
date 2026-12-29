@@ -25,6 +25,8 @@ data class NeighborhoodLine(
     val deliveryFeeCents: Long,
     /** true no "Outro bairro" (taxa do resto da cidade): aparece como última opção da lista. */
     val isCityFallback: Boolean = false,
+    /** true em "o cliente vem buscar": não há taxa de entrega a mostrar. */
+    val isPickup: Boolean = false,
 )
 
 /** Variante de cabeçalho e título do resumo do carrinho. */
@@ -56,6 +58,7 @@ data class OrderStatusLine(
     val totalCents: Long,
     val eta: String,
     val deliveredAt: String? = null,
+    val isPickup: Boolean = false,
 )
 
 /**
@@ -198,6 +201,8 @@ sealed interface OrderReply {
         val savedAddress: String,
         val neighborhood: String,
         val feeCents: Long,
+        /** A loja oferece retirar na loja: a opção "outro endereço" avisa. */
+        val offersPickup: Boolean = false,
     ) : OrderReply
 
     /** Tentativa de repetir pedido sem histórico anterior (`repeat_no_history`). */
@@ -219,6 +224,8 @@ sealed interface OrderReply {
         val savedAddress: String,
         val neighborhood: String,
         val feeCents: Long,
+        /** A loja oferece retirar na loja: a opção "outro endereço" avisa. */
+        val offersPickup: Boolean = false,
     ) : OrderReply
 
     /**
@@ -282,6 +289,7 @@ sealed interface OrderReply {
         val eta: String,
         val bottle: BottleLine? = null,
         val cashChangeForCents: Long? = null,
+        val isPickup: Boolean = false,
     ) : OrderReply {
         val containsAlcohol: Boolean
             get() = cart.any { it.isAlcoholic }
@@ -325,6 +333,7 @@ sealed interface OrderReply {
         val containsAlcohol: Boolean = cart.any { it.isAlcoholic },
         val pixKey: String? = null,
         val pixHolder: String? = null,
+        val isPickup: Boolean = false,
     ) : OrderReply
 
     /** Aviso de loja fechada com horário de funcionamento formatado (`store_closed`). */
@@ -369,6 +378,7 @@ sealed interface OrderReply {
          * responder *4* para falar com a loja. Em passo de lista o número é escolha de item, e o texto manda "0" (menu principal) e depois "4".
          */
         val menuShortcuts: Boolean = false,
+        val isPickup: Boolean = false,
     ) : OrderReply
 
     /** Resposta ao comando STATUS sem pedido em andamento (`order_status_none`). */

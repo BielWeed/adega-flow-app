@@ -147,9 +147,10 @@ internal const val REJECT_CANCEL_REASON = "Recusado pela loja"
 @Volatile
 internal var pedidosNowEpochMs: () -> Long = System::currentTimeMillis
 
-internal fun statusMovedMessage(orderNumber: Int, to: OrderStatus): String = when (to) {
+internal fun statusMovedMessage(orderNumber: Int, to: OrderStatus, isPickup: Boolean = false): String = when (to) {
     OrderStatus.ACCEPTED -> "Pedido #$orderNumber aceito."
-    OrderStatus.OUT_FOR_DELIVERY -> "Pedido #$orderNumber saiu para entrega."
+    OrderStatus.OUT_FOR_DELIVERY ->
+        if (isPickup) "Pedido #$orderNumber pronto para retirada." else "Pedido #$orderNumber saiu para entrega."
     OrderStatus.DELIVERED -> "Pedido #$orderNumber entregue."
     OrderStatus.CANCELLED -> "Pedido #$orderNumber cancelado."
     OrderStatus.NEW -> ""

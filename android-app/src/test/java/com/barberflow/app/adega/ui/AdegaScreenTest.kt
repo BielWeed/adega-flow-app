@@ -699,6 +699,31 @@ class AdegaScreenTest : ShellHarness() {
     }
 
     @Test
+    fun `new pickup option turns the switch on by name and is saved free without asking a fee`() {
+        val repo = RoomStoreRepository(db)
+        val activity = launchAdega()
+        activity.click("Bairros e taxas")
+        activity.click("+ Bairro")
+        activity.shows("É retirada na loja", "Taxa de entrega")
+        activity.setText("Nome do bairro", "Retirar na loja")
+        activity.shows("O robô não pede endereço nem cobra taxa.", "Aceita retirada")
+        activity.doesNotShow("Taxa de entrega")
+        activity.click("Salvar")
+        val saved = awaitDb({ repo.neighborhoods() }, { it.size == 1 }).single()
+        assertTrue(saved.isPickup)
+        assertEquals(0L, saved.deliveryFeeCents)
+        activity.shows("Retirada · o robô não pede endereço")
+    }
+
+    @Test
+    fun `an old free pickup option warns that the robot still asks the address`() {
+        runBlocking { RoomStoreRepository(db).saveNeighborhood(Neighborhood("b-ret", "Retirar na loja", 0L)) }
+        val activity = launchAdega()
+        activity.click("Bairros e taxas")
+        activity.shows("Grátis · o robô ainda pede endereço")
+    }
+
+    @Test
     fun `delivery time with minimum above maximum is refused`() {
         val repo = RoomStoreRepository(db)
         val before = runBlocking { repo.settings() }

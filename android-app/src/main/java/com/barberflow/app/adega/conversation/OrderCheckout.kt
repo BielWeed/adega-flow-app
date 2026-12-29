@@ -12,6 +12,7 @@ import com.barberflow.app.adega.domain.OrderQuote
 import com.barberflow.app.adega.domain.OrderRejection
 import com.barberflow.app.adega.domain.OrderRules
 import com.barberflow.app.adega.domain.OrderWithItems
+import com.barberflow.app.adega.domain.PICKUP_ADDRESS
 import com.barberflow.app.adega.domain.PaymentMethod
 import com.barberflow.app.adega.domain.StoreSettings
 import com.barberflow.app.adega.domain.Temperature
@@ -101,6 +102,9 @@ internal object OrderCheckout {
     private fun isCityOnly(ctx: OrderTurnContext): Boolean =
         activeNeighborhoods(ctx).isEmpty() && ctx.settings.cityNeighborhood() != null
 
+    /** A loja oferece retirar: quem tem endereço salvo precisa saber disso sem abrir a lista de bairros. */
+    fun offersPickup(ctx: OrderTurnContext): Boolean = ctx.neighborhoods.any { it.active && it.isPickup }
+
     /** O passo antes de escolher o bairro (usado também pelo "voltar" no modo só-cidade, que pula a lista). */
     private fun backFromNeighborhood(state: OrderConversationState, ctx: OrderTurnContext): OrderDecision.Reply =
         when {
@@ -149,9 +153,40 @@ internal object OrderCheckout {
             )
         }
 
+    /** Escolheu retirar na loja: não há endereço a pedir, e a localização mandada antes não vale para este pedido. */
+    private fun selectPickup(
+        state: OrderConversationState,
+        pickup: Neighborhood,
+        ctx: OrderTurnContext,
+    ): OrderDecision.Reply = proceedAfterAddressEntry(
+        state.copy(
+            neighborhoodId = pickup.id,
+            address = PICKUP_ADDRESS,
+            hasLocationPin = false,
+            addressLocked = false,
+            returnToPaymentAfterBottle = false,
+            reviewedTotalCents = null,
+            menu = emptyList(),
+            page = 0,
+            invalidCount = 0,
+            mediaCount = 0,
+            softErrorCount = 0,
+        ),
+        ctx,
+    )
+
+    /** Retirada nunca leva endereço digitado nem localização, venha de onde vier (a dona pode ligar a chave no meio da conversa). */
+    private fun OrderConversationState.alignedWith(neighborhood: Neighborhood): OrderConversationState =
+        if (neighborhood.isPickup) {
+            copy(address = PICKUP_ADDRESS, hasLocationPin = false, addressLocked = false)
+        } else {
+            this
+        }
+
     fun savedAddressAndNeighborhood(ctx: OrderTurnContext): Pair<String, Neighborhood>? {
         val baseAddress = ctx.customer.savedAddress?.trim()?.takeIf { it.isNotBlank() } ?: return null
-        val neighborhood = activeNeighborhood(ctx, ctx.customer.savedNeighborhoodId) ?: return null
+        // "vou retirar" salvo como endereço por versões antigas não é endereço de entrega.
+        val neighborhood = activeNeighborhood(ctx, ctx.customer.savedNeighborhoodId)?.takeUnless { it.isPickup } ?: return null
         val reference = ctx.customer.savedReference?.trim()?.takeIf { it.isNotBlank() }
         val fullAddress = if (reference != null && !baseAddress.contains(reference, ignoreCase = true)) {
             "$baseAddress, $reference"
@@ -415,6 +450,7 @@ internal object OrderCheckout {
                 savedAddress = savedAddr,
                 neighborhood = savedNb.name,
                 feeCents = savedNb.deliveryFeeCents,
+                offersPickup = offersPickup(ctx),
             ),
         )
     }
@@ -644,6 +680,7 @@ internal object OrderCheckout {
                 savedAddress = savedAddr,
                 neighborhood = savedNb.name,
                 feeCents = savedNb.deliveryFeeCents,
+                offersPickup = offersPickup(ctx),
             ),
         )
     }
@@ -737,7 +774,12 @@ internal object OrderCheckout {
             ),
             reply = OrderReply.ChooseNeighborhood(
                 neighborhoods = pageItems.map {
-                    NeighborhoodLine(it.name, it.deliveryFeeCents, isCityFallback = it.id == CITY_NEIGHBORHOOD_ID)
+                    NeighborhoodLine(
+                        it.name,
+                        it.deliveryFeeCents,
+                        isCityFallback = it.id == CITY_NEIGHBORHOOD_ID,
+                        isPickup = it.isPickup,
+                    )
                 },
                 afterLocation = afterLocation,
                 hasMore = hasMore,
@@ -779,7 +821,9 @@ internal object OrderCheckout {
                 val nbId = token.removePrefix("nb:")
                 val nb = activeNeighborhood(ctx, nbId)
                     ?: return openNeighborhoods(state, ctx, page = 0, afterLocation = state.hasLocationPin).asRebuiltMenu()
-                if (state.hasLocationPin) {
+                if (nb.isPickup) {
+                    selectPickup(state, nb, ctx)
+                } else if (state.hasLocationPin) {
                     OrderDecision.Reply(
                         next = state.copy(
                             step = OrderStep.ADDRESS_LOCATION_COMPLEMENT,
@@ -833,6 +877,7 @@ internal object OrderCheckout {
             if (isCityOnly(ctx)) return backFromNeighborhood(state, ctx)
             return openNeighborhoods(state, ctx, page = 0, afterLocation = state.hasLocationPin)
         }
+        activeNeighborhood(ctx, state.neighborhoodId)?.takeIf { it.isPickup }?.let { return selectPickup(state, it, ctx) }
         val cleaned = input.text.trim().replace(WHITESPACE_COLLAPSE, " ")
         if (cleaned.length !in ADDRESS_MIN_LEN..ADDRESS_MAX_LEN) {
             return invalidFreeText(state, OrderReply.AddressInvalid, ctx)
@@ -860,6 +905,7 @@ internal object OrderCheckout {
             if (isCityOnly(ctx)) return backFromNeighborhood(state, ctx)
             return openNeighborhoods(state, ctx, page = 0, afterLocation = true)
         }
+        activeNeighborhood(ctx, state.neighborhoodId)?.takeIf { it.isPickup }?.let { return selectPickup(state, it, ctx) }
         val cleaned = input.text.trim().replace(WHITESPACE_COLLAPSE, " ")
         if (cleaned.length !in COMPLEMENT_MIN_LEN..COMPLEMENT_MAX_LEN) {
             return invalidFreeText(state, OrderReply.AddressInvalid, ctx)
@@ -906,7 +952,7 @@ internal object OrderCheckout {
                 return handoffHuman(state, ctx)
             }
             return OrderDecision.Reply(
-                next = state.copy(
+                next = state.alignedWith(nb).copy(
                     step = OrderStep.PAYMENT,
                     menu = listOf("pay:PIX"),
                     page = 0,
@@ -942,7 +988,7 @@ internal object OrderCheckout {
             }
         }
         return OrderDecision.Reply(
-            next = state.copy(
+            next = state.alignedWith(nb).copy(
                 step = OrderStep.PAYMENT,
                 menu = tokens,
                 page = 0,
@@ -971,6 +1017,14 @@ internal object OrderCheckout {
     ): OrderDecision.Reply {
         if (isBackCommand(normalized)) {
             return when {
+                // Retirada não tem passo de endereço para onde voltar: volta à escolha.
+                activeNeighborhood(ctx, state.neighborhoodId)?.isPickup == true -> openNeighborhoods(
+                    state.copy(neighborhoodId = null, address = null, hasLocationPin = false, reviewedTotalCents = null),
+                    ctx,
+                    page = 0,
+                    afterLocation = false,
+                )
+
                 state.addressLocked && savedAddressAndNeighborhood(ctx) != null -> openAddressChoice(state, ctx)
                 state.hasLocationPin -> OrderDecision.Reply(
                     next = state.copy(
@@ -1172,7 +1226,7 @@ internal object OrderCheckout {
         val nb = activeNeighborhood(ctx, state.neighborhoodId)
             ?: return openNeighborhoods(state, ctx, page = 0, afterLocation = state.hasLocationPin).asRebuiltMenu()
         val payment = state.paymentMethod ?: return openPayment(state, ctx)
-        val address = state.address?.takeIf { it.isNotBlank() }
+        val address = state.alignedWith(nb).address?.takeIf { it.isNotBlank() }
             ?: return openNeighborhoods(state, ctx, page = 0, afterLocation = state.hasLocationPin).asRebuiltMenu()
         val quoted = when (val result = quoteCart(state, ctx, nb.deliveryFeeCents)) {
             is CartQuote.Missing -> return removeUnavailableLine(state, result.line, ctx)
@@ -1215,7 +1269,7 @@ internal object OrderCheckout {
         }
         val changedItems = markedChangedPrices(refreshedCart)
         val review = buildReviewReply(quote, refreshedCart, state.customerBringsDeposit, nb, address, payment, changeFor, ctx)
-        val nextState = state.copy(
+        val nextState = state.alignedWith(nb).copy(
             step = OrderStep.REVIEW,
             orderKey = newOrderKey(),
             cart = refreshedCart,
@@ -1254,11 +1308,12 @@ internal object OrderCheckout {
             cart = refreshedCart,
             neighborhood = nb.name,
             deliveryFeeCents = quote.deliveryFeeCents,
-            addressDisplay = "$address — ${nb.name}",
+            addressDisplay = if (nb.isPickup) PICKUP_ADDRESS else "$address — ${nb.name}",
             paymentMethod = payment,
             eta = ctx.settings.estimatedDeliveryLabel,
             bottle = bottle,
             cashChangeForCents = safeChange,
+            isPickup = nb.isPickup,
         )
     }
 
@@ -1323,6 +1378,8 @@ internal object OrderCheckout {
             ?: return openNeighborhoods(state, ctx, page = 0, afterLocation = state.hasLocationPin).asRebuiltMenu()
         val address = state.address?.takeIf { it.isNotBlank() }
             ?: return openNeighborhoods(state, ctx, page = 0, afterLocation = state.hasLocationPin).asRebuiltMenu()
+        // O cliente conferiu um resumo de entrega e a opção virou retirada: ele confere o resumo novo antes de confirmar.
+        if (nb.isPickup && address != PICKUP_ADDRESS) return openReview(state, ctx, newOrderKey).asRebuiltMenu()
         val payment = state.paymentMethod ?: return openPayment(state, ctx)
         val quoted = when (val result = quoteCart(state, ctx, nb.deliveryFeeCents)) {
             is CartQuote.Missing -> return removeUnavailableLine(state, result.line, ctx)
@@ -1403,7 +1460,7 @@ internal object OrderCheckout {
             neighborhoodId = nb.id,
             deliveryAddress = address,
             deliveryReference = "",
-            hasLocationPin = state.hasLocationPin || dependsOnLocationPin(address),
+            hasLocationPin = !nb.isPickup && (state.hasLocationPin || dependsOnLocationPin(address)),
             paymentMethod = payment,
             cashChangeForCents = if (payment == PaymentMethod.CASH) changeFor else null,
             expectedTotalCents = reviewedTotal,
@@ -1544,7 +1601,7 @@ internal object OrderCheckout {
         } else {
             order.deliveryAddress
         }
-        val addressDisplay = "$baseAddress — ${order.neighborhoodName}"
+        val addressDisplay = if (order.isPickup) PICKUP_ADDRESS else "$baseAddress — ${order.neighborhoodName}"
         val pixKey = if (order.paymentMethod == PaymentMethod.PIX) {
             ctx.settings.pixKey.trim().takeIf { it.isNotBlank() }
         } else {
@@ -1569,6 +1626,7 @@ internal object OrderCheckout {
             containsAlcohol = order.containsAlcohol,
             pixKey = pixKey,
             pixHolder = pixHolder,
+            isPickup = order.isPickup,
         )
         return OrderDecision.Reply(
             next = OrderConversationState(

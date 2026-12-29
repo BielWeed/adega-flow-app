@@ -2,6 +2,7 @@ package com.barberflow.app.adega.conversation
 
 import com.barberflow.app.adega.domain.Cents
 import com.barberflow.app.adega.domain.OrderStatus
+import com.barberflow.app.adega.domain.PICKUP_ADDRESS
 import com.barberflow.app.adega.domain.PaymentMethod
 import com.barberflow.app.adega.domain.StoreHours
 import com.barberflow.app.adega.domain.Temperature
@@ -534,7 +535,7 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
         }
 
         is OrderReply.RepeatLastOrder -> joinBlocks(
-            "1️⃣ *Entregar no mesmo endereço*\n2️⃣ *Informar outro endereço*\n3️⃣ *Alterar itens do pedido*",
+            "1️⃣ *Entregar no mesmo endereço*\n2️⃣ *${otherAddressLabel(reply.offersPickup)}*\n3️⃣ *Alterar itens do pedido*",
             FOOTER_OPTION_WITH_MENU,
         )
 
@@ -552,14 +553,14 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
         }
 
         is OrderReply.AddressChoice -> joinBlocks(
-            "1️⃣ *Entregar neste endereço*\n2️⃣ *Informar outro endereço*",
+            "1️⃣ *Entregar neste endereço*\n2️⃣ *${otherAddressLabel(reply.offersPickup)}*",
             FOOTER_OPTION_WITH_MENU,
         )
 
         is OrderReply.ChooseNeighborhood -> {
             // "Outro bairro" (taxa para o resto da cidade) é a última opção da lista, no mesmo formato dos demais.
             val lines = reply.neighborhoods.map {
-                MenuLine(it.name, "— taxa ${Brl.format(it.deliveryFeeCents)}")
+                MenuLine(it.name, if (it.isPickup) "— sem taxa" else "— taxa ${Brl.format(it.deliveryFeeCents)}")
             }
             // No fim da lista de bairros todo número digitado é a escolha de um bairro: o caminho até a loja é "0" e depois "4".
             val footer = when {
@@ -793,16 +794,21 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
         val itemsBlock = joinBands(
             cartLines(reply.cart),
             "*Subtotal:* ${Brl.format(reply.subtotalCents)}",
-            bottleLine(reply.bottle),
-            "*Entrega (${safe(reply.neighborhood)}):* ${Brl.format(reply.deliveryFeeCents)}",
+            bottleLine(reply.bottle, reply.isPickup),
+            if (reply.isPickup) {
+                "*Retirada na loja:* sem taxa"
+            } else {
+                "*Entrega (${safe(reply.neighborhood)}):* ${Brl.format(reply.deliveryFeeCents)}"
+            },
             "*Total:* ${Brl.format(reply.totalCents)}",
         )
         val detailsBlock = joinBands(
-            "*Endereço:* ${reply.addressDisplay}",
+            if (reply.isPickup) "" else "*Endereço:* ${reply.addressDisplay}",
             "*Pagamento:* ${paymentDisplayReview(reply.paymentMethod)}",
             changeLine(reply.paymentMethod, reply.cashChangeForCents, reply.totalCents),
-            "*Previsão:* ${reply.eta}",
-            alcoholNotice(reply.containsAlcohol),
+            // A previsão da loja é de ENTREGA: para quem vem buscar ela prometeria um horário que ninguém calculou.
+            if (reply.isPickup) "" else "*Previsão:* ${reply.eta}",
+            alcoholNotice(reply.containsAlcohol, reply.isPickup),
         )
         return joinBlocks(itemsBlock, detailsBlock, options(reply))
     }
@@ -813,20 +819,20 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
             cartLines(reply.cart),
             "*Total:* ${Brl.format(reply.totalCents)} (${paymentDisplayFinal(reply.paymentMethod)})",
             changeLine(reply.paymentMethod, reply.cashChangeForCents, reply.totalCents),
-            bottleLine(reply.bottle),
-            "*Endereço:* ${reply.addressDisplay}",
-            "*Previsão de entrega:* ${reply.eta}",
+            bottleLine(reply.bottle, reply.isPickup),
+            if (reply.isPickup) "*$PICKUP_ADDRESS*" else "*Endereço:* ${reply.addressDisplay}",
+            if (reply.isPickup) "" else "*Previsão de entrega:* ${reply.eta}",
         )
         val pixBlock = if (reply.paymentMethod == PaymentMethod.PIX && !reply.pixKey.isNullOrBlank()) {
             val cleanKey = reply.pixKey.trim()
             val formattedKey = if ("```" !in cleanKey) "```$cleanKey```" else cleanKey
             val holderSuffix = reply.pixHolder?.let { safe(it).trim() }?.takeIf { it.isNotBlank() }?.let { " ($it)" }.orEmpty()
-            "${prefix("💸 ")}*Chave Pix:*$holderSuffix\n$formattedKey\nEnvie o comprovante aqui na conversa. A loja confere no banco antes de liberar a entrega."
+            "${prefix("💸 ")}*Chave Pix:*$holderSuffix\n$formattedKey\nEnvie o comprovante aqui na conversa. A loja confere no banco antes de liberar ${if (reply.isPickup) "a retirada" else "a entrega"}."
         } else {
             ""
         }
         val footer = "PEDIDO — NÃO É DOCUMENTO FISCAL.\n$TRACK_HINT"
-        return joinBlocks(header, summary, pixBlock, alcoholNotice(reply.containsAlcohol), footer)
+        return joinBlocks(header, summary, pixBlock, alcoholNotice(reply.containsAlcohol, reply.isPickup), footer)
     }
 
     private fun formatAlcoholCutoffMidOrder(reply: OrderReply.AlcoholCutoffMidOrder): String {
@@ -855,6 +861,7 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
             totalCents = reply.totalCents,
             eta = reply.eta,
             deliveredAt = reply.deliveredAt,
+            isPickup = reply.isPickup,
         )
         if (reply.others.isEmpty()) {
             val (label, detail) = statusLabelAndDetail(primary, reply.menuShortcuts)
@@ -913,10 +920,17 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
         }
 
         OrderStatus.ACCEPTED ->
-            "Em preparo" to "Pedido aceito! Estamos separando seus itens. Previsão: ${line.eta}."
+            "Em preparo" to if (line.isPickup) {
+                "Pedido aceito! Estamos separando seus itens."
+            } else {
+                "Pedido aceito! Estamos separando seus itens. Previsão: ${line.eta}."
+            }
 
-        OrderStatus.OUT_FOR_DELIVERY ->
+        OrderStatus.OUT_FOR_DELIVERY -> if (line.isPickup) {
+            "Pronto para retirada" to "Seu pedido está pronto! Pode vir buscar na loja."
+        } else {
             "Saiu para entrega" to "Seu pedido já está a caminho!"
+        }
 
         OrderStatus.DELIVERED -> {
             val detail = if (!line.deliveredAt.isNullOrBlank()) {
@@ -1006,9 +1020,13 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
             ""
         }
 
-    private fun bottleLine(bottle: BottleLine?): String = when (bottle) {
+    private fun otherAddressLabel(offersPickup: Boolean): String =
+        if (offersPickup) "Outro endereço ou retirar na loja" else "Informar outro endereço"
+
+    private fun bottleLine(bottle: BottleLine?, isPickup: Boolean): String = when (bottle) {
         null -> ""
-        is BottleLine.Exchange -> "*Casco:* trocar ${bottle.quantity} ${bottleWord(bottle.quantity)} na entrega"
+        is BottleLine.Exchange ->
+            "*Casco:* trocar ${bottle.quantity} ${bottleWord(bottle.quantity)} na ${if (isPickup) "retirada" else "entrega"}"
         is BottleLine.Charge -> "*Casco (${bottle.quantity}):* ${Brl.format(bottle.totalCents)}"
     }
 
@@ -1022,8 +1040,8 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
         }
     }
 
-    private fun alcoholNotice(containsAlcohol: Boolean): String = if (containsAlcohol) {
-        "${prefix("⚠️ ")}Pedido com bebida alcoólica: o documento com foto será conferido na entrega."
+    private fun alcoholNotice(containsAlcohol: Boolean, isPickup: Boolean): String = if (containsAlcohol) {
+        "${prefix("⚠️ ")}Pedido com bebida alcoólica: o documento com foto será conferido na ${if (isPickup) "retirada" else "entrega"}."
     } else {
         ""
     }

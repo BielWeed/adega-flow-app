@@ -339,6 +339,7 @@ class OrderStateMachine(
                 totalCents = order.totalCents,
                 eta = order.estimatedDeliveryLabel,
                 deliveredAt = formatEpochTime(order.deliveredAt, ctx.zone),
+                isPickup = order.isPickup,
             )
         }
         return OrderDecision.Reply(
@@ -355,6 +356,7 @@ class OrderStateMachine(
                 hiddenCount = openOrders.size - shown.size,
                 menuHint = canReturnToMenu,
                 menuShortcuts = menuNumberShortcutsActive(nextState, ctx),
+                isPickup = latest.isPickup,
             ),
         )
     }
@@ -3038,6 +3040,7 @@ private fun promptForStep(state: OrderConversationState, ctx: OrderTurnContext):
             savedAddress = saved?.first ?: state.address.orEmpty(),
             neighborhood = nb?.name.orEmpty(),
             feeCents = nb?.deliveryFeeCents ?: 0L,
+            offersPickup = OrderCheckout.offersPickup(ctx),
         )
     }
 
@@ -3047,6 +3050,7 @@ private fun promptForStep(state: OrderConversationState, ctx: OrderTurnContext):
             savedAddress = saved?.first.orEmpty(),
             neighborhood = saved?.second?.name.orEmpty(),
             feeCents = saved?.second?.deliveryFeeCents ?: 0L,
+            offersPickup = OrderCheckout.offersPickup(ctx),
         )
     }
 
@@ -3058,7 +3062,9 @@ private fun promptForStep(state: OrderConversationState, ctx: OrderTurnContext):
                     city?.let { NeighborhoodLine(it.name, it.deliveryFeeCents, isCityFallback = true) }
                 token.startsWith("nb:") -> {
                     val id = token.removePrefix("nb:")
-                    ctx.neighborhoods.firstOrNull { it.id == id }?.let { NeighborhoodLine(it.name, it.deliveryFeeCents) }
+                    ctx.neighborhoods.firstOrNull { it.id == id }?.let {
+                        NeighborhoodLine(it.name, it.deliveryFeeCents, isPickup = it.isPickup)
+                    }
                 }
                 else -> null
             }

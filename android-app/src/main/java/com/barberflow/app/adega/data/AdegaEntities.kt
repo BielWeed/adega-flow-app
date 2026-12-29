@@ -1,5 +1,6 @@
 package com.barberflow.app.adega.data
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
@@ -92,6 +93,7 @@ data class NeighborhoodEntity(
     val deliveryFeeCents: Long,
     val sortOrder: Int = 0,
     val active: Boolean = true,
+    @ColumnInfo(defaultValue = "0") val isPickup: Boolean = false,
 )
 
 @Entity(tableName = "store_settings")
@@ -325,6 +327,7 @@ fun NeighborhoodEntity.toDomain(): Neighborhood = Neighborhood(
     deliveryFeeCents = deliveryFeeCents,
     sortOrder = sortOrder,
     active = active,
+    isPickup = isPickup,
 )
 
 fun Neighborhood.toEntity(): NeighborhoodEntity = NeighborhoodEntity(
@@ -333,6 +336,7 @@ fun Neighborhood.toEntity(): NeighborhoodEntity = NeighborhoodEntity(
     deliveryFeeCents = deliveryFeeCents,
     sortOrder = sortOrder,
     active = active,
+    isPickup = isPickup,
 )
 
 fun StoreSettingsEntity.toDomain(): StoreSettings = StoreSettings(

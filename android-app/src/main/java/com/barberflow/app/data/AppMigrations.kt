@@ -75,7 +75,17 @@ object AppMigrations {
         }
     }
 
-    val ALL: Array<Migration> = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+    /**
+     * 5 -> 6: "É retirada na loja" (`neighborhoods.isPickup`). Os bairros que já existem ficam em `0` (entrega, igual a
+     * antes), inclusive os chamados "Retirar na loja": quem liga a chave é a dona, na tela Bairros e taxas.
+     */
+    val MIGRATION_5_6: Migration = object : Migration(5, 6) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            addColumnIfMissing(db, "neighborhoods", "isPickup", "INTEGER NOT NULL DEFAULT 0")
+        }
+    }
+
+    val ALL: Array<Migration> = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
 
     /** Devolve `true` quando a coluna foi criada agora, `false` quando já existia. */
     private fun addColumnIfMissing(db: SupportSQLiteDatabase, table: String, column: String, type: String): Boolean {

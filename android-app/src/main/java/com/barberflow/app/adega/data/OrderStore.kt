@@ -496,9 +496,12 @@ private val PICKUP_NEIGHBORHOOD_NAMES = setOf(
     "retirada",
 )
 
-internal fun isPickupNeighborhood(neighborhood: Neighborhood): Boolean {
-    if (neighborhood.deliveryFeeCents != 0L) return false
-    val normalized = Normalizer.normalize(neighborhood.name.trim().lowercase(Locale.ROOT), Normalizer.Form.NFD)
+/** Retirada marcada pela dona ou, sem a marca, um bairro grátis com nome de retirada. */
+internal fun isPickupNeighborhood(neighborhood: Neighborhood): Boolean =
+    neighborhood.isPickup || (neighborhood.deliveryFeeCents == 0L && isPickupName(neighborhood.name))
+
+internal fun isPickupName(name: String): Boolean {
+    val normalized = Normalizer.normalize(name.trim().lowercase(Locale.ROOT), Normalizer.Form.NFD)
         .replace(PICKUP_DIACRITICS_REGEX, "")
         .replace(PICKUP_SPACES_REGEX, " ")
     return normalized in PICKUP_NEIGHBORHOOD_NAMES ||

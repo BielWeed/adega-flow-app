@@ -107,20 +107,21 @@ internal object OrderMessages {
         return blocks.joinToString("\n\n")
     }
 
-    /** Monta a mensagem de "Avisar cliente" (saiu para entrega, `roteiro-conversa.md` §5). */
+    /** Monta a mensagem de "Avisar cliente" (saiu para entrega, `roteiro-conversa.md` §5; na retirada, pronto para buscar). */
     fun customerDispatchText(order: OrderWithItems, withEmojis: Boolean): String {
         val o = order.order
         val firstName = firstNameOf(o.customerNameSnapshot)
         val namePart = if (firstName.isNotEmpty()) ", $firstName" else ""
-        val header = if (withEmojis) {
-            "🛵 *Seu pedido #${o.orderNumber} saiu para entrega$namePart!*"
-        } else {
-            "*Seu pedido #${o.orderNumber} saiu para entrega$namePart!*"
+        val header = when {
+            o.isPickup && withEmojis -> "✅ *Seu pedido #${o.orderNumber} está pronto$namePart! Pode vir buscar na loja.*"
+            o.isPickup -> "*Seu pedido #${o.orderNumber} está pronto$namePart! Pode vir buscar na loja.*"
+            withEmojis -> "🛵 *Seu pedido #${o.orderNumber} saiu para entrega$namePart!*"
+            else -> "*Seu pedido #${o.orderNumber} saiu para entrega$namePart!*"
         }
 
         val paymentShort = when (o.paymentMethod) {
             PaymentMethod.PIX -> "Pix"
-            PaymentMethod.CARD -> "cartão na entrega"
+            PaymentMethod.CARD -> if (o.isPickup) "cartão na retirada" else "cartão na entrega"
             PaymentMethod.CASH -> "dinheiro"
         }
 
@@ -131,10 +132,12 @@ internal object OrderMessages {
             add("*Total:* ${AdegaMoney.format(o.totalCents)} ($paymentShort)")
             val changeFor = o.cashChangeForCents
             val changeDue = o.changeDueCents
-            if (o.paymentMethod == PaymentMethod.CASH && changeFor != null && changeDue != null) {
+            if (!o.isPickup && o.paymentMethod == PaymentMethod.CASH && changeFor != null && changeDue != null) {
                 add("O entregador leva *${AdegaMoney.format(changeDue)}* de troco (para ${AdegaMoney.format(changeFor)}).")
             }
-            if (o.needsBottleExchange && bottleQty > 0) {
+            if (o.isPickup && o.needsBottleExchange && bottleQty > 0) {
+                add("${if (withEmojis) "🔄 " else ""}Traga *$bottleQty $bottleWord* para trocar.")
+            } else if (o.needsBottleExchange && bottleQty > 0) {
                 add(
                     if (withEmojis) "🔄 Deixe *$bottleQty $bottleWord* separado(s) para trocar na entrega."
                     else "Deixe *$bottleQty $bottleWord* separado(s) para trocar na entrega.",

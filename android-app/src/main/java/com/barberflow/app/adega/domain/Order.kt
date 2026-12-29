@@ -67,6 +67,9 @@ data class Order(
         require(createdAt >= 0L) { "data inválida" }
     }
 
+    /** O cliente vem buscar na loja (não há endereço nem entregador). */
+    val isPickup: Boolean get() = deliveryFeeCents == 0L && deliveryAddress == PICKUP_ADDRESS
+
     /** Quanto o entregador leva de troco (null = sem troco). */
     val changeDueCents: Long? get() = cashChangeForCents?.let { it - totalCents }
 }

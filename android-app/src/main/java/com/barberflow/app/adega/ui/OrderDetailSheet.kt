@@ -513,7 +513,7 @@ internal fun OrderDetailSheet(
                 when (result) {
                     is StatusChangeResult.Moved -> {
                         executionState?.markCommitted()
-                        val successText = statusMovedMessage(result.order.orderNumber, target)
+                        val successText = statusMovedMessage(result.order.orderNumber, target, result.order.isPickup)
                         if (closeOnSuccess) {
                             updateScreenAfterSave {
                                 clearPendingAction()
@@ -759,7 +759,7 @@ internal fun OrderDetailSheet(
 
             if (order.needsBottleExchange) {
                 Text(
-                    text = "Trocar casco na entrega.",
+                    text = if (order.isPickup) "Trocar casco na retirada." else "Trocar casco na entrega.",
                     style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
                     color = SheetOchreText,
                 )
@@ -828,7 +828,11 @@ internal fun OrderDetailSheet(
             sheet.primaryAction?.let { primary ->
                 val (label, targetStatus, closeOnSuccess) = when (primary) {
                     OrderAction.ACCEPT -> Triple("Aceitar", OrderStatus.ACCEPTED, false)
-                    OrderAction.DISPATCH -> Triple("Saiu para entrega", OrderStatus.OUT_FOR_DELIVERY, false)
+                    OrderAction.DISPATCH -> Triple(
+                        if (order.isPickup) "Pronto para retirada" else "Saiu para entrega",
+                        OrderStatus.OUT_FOR_DELIVERY,
+                        false,
+                    )
                     OrderAction.DELIVER -> Triple("Entregue", OrderStatus.DELIVERED, true)
                     else -> null
                 } ?: return@let
@@ -966,6 +970,8 @@ internal fun OrderDetailSheet(
                         )
                     }
                 }
+                // Retirada não tem entregador: só "Avisar cliente" (que manda o "pode vir buscar").
+                if (order.isPickup) notifyCustomerButton(Modifier.fillMaxWidth())
                 val density = LocalDensity.current
                 val measurer = rememberTextMeasurer()
                 val labelStyle = MaterialTheme.typography.labelLarge
@@ -975,7 +981,7 @@ internal fun OrderDetailSheet(
                         measurer.measure("Mandar ao", labelStyle).size.width,
                     )
                 }
-                BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                if (!order.isPickup) BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
                     // 10 dp do vão entre os botões e 20 dp do padding horizontal de cada botão; se "entregador" ou "Mandar ao" não couber, empilha.
                     val halfTextWidthPx = with(density) { ((maxWidth - 10.dp) / 2 - 20.dp).toPx() }
                     if (courierWordPx > halfTextWidthPx) {

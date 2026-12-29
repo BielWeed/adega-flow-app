@@ -74,6 +74,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.barberflow.app.LocalOperationalExecutionState
+import com.barberflow.app.adega.data.isPickupName
+import com.barberflow.app.adega.data.isPickupNeighborhood
 import com.barberflow.app.adega.domain.Neighborhood
 import com.barberflow.app.adega.domain.StoreHours
 import com.barberflow.app.adega.domain.StoreSettings
@@ -415,6 +417,9 @@ internal fun AdegaNeighborhoodsSheet(
     var nameText by rememberSaveable { mutableStateOf("") }
     var feeText by rememberSaveable { mutableStateOf("0,00") }
     var active by rememberSaveable { mutableStateOf(true) }
+    var pickup by rememberSaveable { mutableStateOf(false) }
+    // Bairro novo com nome de retirada já liga a chave; depois que a dona mexe nela, o nome não manda mais.
+    var pickupTouched by rememberSaveable { mutableStateOf(false) }
     var nameError by rememberSaveable { mutableStateOf<String?>(null) }
     var feeError by rememberSaveable { mutableStateOf<String?>(null) }
     var sheetError by rememberSaveable { mutableStateOf<String?>(null) }
@@ -457,7 +462,7 @@ internal fun AdegaNeighborhoodsSheet(
     ) {
         if (!editingOpen) {
             Text(
-                text = "Defina a taxa de cada bairro. Para retirada, cadastre \"Retirar na loja\" com taxa R$ 0,00.",
+                text = "Defina a taxa de cada bairro. Para retirada, cadastre \"Retirar na loja\" e ligue \"É retirada na loja\".",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -471,6 +476,8 @@ internal fun AdegaNeighborhoodsSheet(
                     nameText = ""
                     feeText = "0,00"
                     active = true
+                    pickup = false
+                    pickupTouched = false
                     nameError = null
                     feeError = null
                     sheetError = null
@@ -506,12 +513,17 @@ internal fun AdegaNeighborhoodsSheet(
                                     color = MaterialTheme.colorScheme.surfaceVariant,
                                 )
                             }
-                            val feeLabel = if (item.deliveryFeeCents == 0L) {
-                                "Grátis"
-                            } else {
-                                AdegaMoney.format(item.deliveryFeeCents)
+                            val feeLabel = when {
+                                item.isPickup -> "Retirada · o robô não pede endereço"
+                                isPickupNeighborhood(item) -> "Grátis · o robô ainda pede endereço"
+                                item.deliveryFeeCents == 0L -> "Grátis"
+                                else -> AdegaMoney.format(item.deliveryFeeCents)
                             }
-                            val subtitle = if (item.active) feeLabel else "Não atendido · $feeLabel"
+                            val subtitle = when {
+                                item.active -> feeLabel
+                                item.isPickup -> "Pausada · Retirada"
+                                else -> "Não atendido · $feeLabel"
+                            }
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -523,6 +535,8 @@ internal fun AdegaNeighborhoodsSheet(
                                         nameText = item.name
                                         feeText = AdegaMoney.inputText(item.deliveryFeeCents)
                                         active = item.active
+                                        pickup = item.isPickup
+                                        pickupTouched = true
                                         nameError = null
                                         feeError = null
                                         sheetError = null
@@ -636,6 +650,7 @@ internal fun AdegaNeighborhoodsSheet(
                     if (isBusyNow()) return@OutlinedTextField
                     tracker.clear()
                     nameText = it
+                    if (!pickupTouched) pickup = isPickupName(it)
                     nameError = null
                     sheetError = null
                 },
@@ -659,7 +674,26 @@ internal fun AdegaNeighborhoodsSheet(
                 modifier = Modifier.fillMaxWidth(),
             )
 
-            OutlinedTextField(
+            SheetSwitchRow(
+                title = "É retirada na loja",
+                subtitle = if (pickup) {
+                    "O robô não pede endereço nem cobra taxa."
+                } else {
+                    "Ligue se nesta opção o cliente vem buscar."
+                },
+                checked = pickup,
+                enabled = !busyEffective,
+                onCheckedChange = {
+                    if (isBusyNow()) return@SheetSwitchRow
+                    tracker.clear()
+                    pickup = it
+                    pickupTouched = true
+                    feeError = null
+                    sheetError = null
+                },
+            )
+
+            if (!pickup) OutlinedTextField(
                 value = feeText,
                 onValueChange = {
                     if (isBusyNow()) return@OutlinedTextField
@@ -690,11 +724,12 @@ internal fun AdegaNeighborhoodsSheet(
             )
 
             SheetSwitchRow(
-                title = "Atende este bairro",
-                subtitle = if (active) {
-                    "O robô oferece entrega para este bairro."
-                } else {
-                    "Pausado: o robô não oferece este bairro."
+                title = if (pickup) "Aceita retirada" else "Atende este bairro",
+                subtitle = when {
+                    pickup && active -> "O robô oferece retirar na loja."
+                    pickup -> "Pausada: o robô não oferece a retirada."
+                    active -> "O robô oferece entrega para este bairro."
+                    else -> "Pausado: o robô não oferece este bairro."
                 },
                 checked = active,
                 enabled = !busyEffective,
@@ -712,7 +747,7 @@ internal fun AdegaNeighborhoodsSheet(
                 onClick = {
                     if (isBusyNow()) return@SheetPrimaryButton
                     val trimmedName = nameText.trim()
-                    val parsedFee = AdegaMoney.parseBrlCents(feeText)
+                    val parsedFee = if (pickup) 0L else AdegaMoney.parseBrlCents(feeText)
                     val nextNameError = when {
                         trimmedName.isEmpty() -> "Informe o nome do bairro."
                         trimmedName.length > 60 -> "Use no máximo 60 caracteres."
@@ -730,6 +765,7 @@ internal fun AdegaNeighborhoodsSheet(
                                 deliveryFeeCents = parsedFee,
                                 sortOrder = editingSortOrder,
                                 active = active,
+                                isPickup = pickup,
                             )
                         } catch (_: IllegalArgumentException) {
                             sheetError = "Confira o nome e a taxa do bairro."

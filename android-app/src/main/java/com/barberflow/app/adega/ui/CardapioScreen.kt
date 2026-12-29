@@ -244,6 +244,16 @@ internal fun productStockBadges(
     }
 }
 
+/**
+ * Não sobrou nada deste produto para vender: desligado inteiro, ou todas as embalagens ativas em falta ou esgotadas.
+ * Falta parcial (só a gelada, ou uma embalagem de duas) não conta: o robô ainda vende o produto.
+ */
+internal fun isProductOutOfStock(product: Product, variants: List<ProductVariant>): Boolean {
+    if (!product.inStock) return true
+    val active = variants.filter { it.productId == product.id && it.active }
+    return active.isNotEmpty() && active.all { it.isSoldOut || variantMissingText(product, it) == MISSING_ALL }
+}
+
 /** Aba Cardápio (tela 02): busca sem acento, chips de categoria, em falta num toque e edição em folha. */
 @Composable
 internal fun CardapioScreen(db: AppDatabase, host: ScreenHost) {
@@ -310,9 +320,6 @@ internal fun CardapioScreen(db: AppDatabase, host: ScreenHost) {
     val activeProducts = remember(snapshot.products) {
         snapshot.products.filter { it.active }
     }
-    val outOfStockCount = remember(activeProducts) {
-        activeProducts.count { !it.inStock }
-    }
     val displayedProducts = remember(snapshot.products, effectiveCategoryId, query) {
         filterCardapioProducts(snapshot.products, effectiveCategoryId, query)
     }
@@ -320,6 +327,9 @@ internal fun CardapioScreen(db: AppDatabase, host: ScreenHost) {
         snapshot.variants
             .sortedBy { it.sortOrder }
             .groupBy { it.productId }
+    }
+    val outOfStockCount = remember(activeProducts, variantsByProduct) {
+        activeProducts.count { isProductOutOfStock(it, variantsByProduct[it.id].orEmpty()) }
     }
 
     val editingProduct = editingProductId?.let { id -> snapshot.product(id) }

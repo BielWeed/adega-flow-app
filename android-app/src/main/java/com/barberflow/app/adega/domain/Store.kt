@@ -113,18 +113,29 @@ data class StoreHours(
 const val CITY_NEIGHBORHOOD_ID: String = "@resto-da-cidade"
 const val CITY_NEIGHBORHOOD_NAME: String = "Outro bairro"
 
-/** Bairro atendido e a taxa de entrega dele (0 = grátis; "Retirar na loja" é um bairro a R$ 0,00). */
+/**
+ * Endereço gravado no pedido de quem vem buscar. É ele, congelado no pedido, que diz que o pedido é retirada
+ * ([Order.isPickup]): desligar a chave ou renomear a opção depois não muda pedido antigo.
+ */
+const val PICKUP_ADDRESS: String = "Retirada na loja"
+
+/**
+ * Bairro atendido e a taxa de entrega dele (0 = grátis). Com [isPickup] a opção é "o cliente vem buscar": o robô não
+ * pede endereço e nunca cobra taxa.
+ */
 data class Neighborhood(
     val id: String,
     val name: String,
     val deliveryFeeCents: Long,
     val sortOrder: Int = 0,
     val active: Boolean = true,
+    val isPickup: Boolean = false,
 ) {
     init {
         require(id.isNotBlank()) { "id vazio" }
         require(name.isNotBlank() && name.length <= 60) { "nome do bairro inválido" }
         require(Cents.isValid(deliveryFeeCents)) { "taxa inválida" }
+        require(!isPickup || deliveryFeeCents == 0L) { "retirada com taxa" }
     }
 }
 

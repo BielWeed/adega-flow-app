@@ -1265,6 +1265,24 @@ class CardapioScreenTest : ShellHarness() {
         val activity = launchCardapio()
         activity.shows("Heineken 350 ml", "Gelada em falta", "Brahma 350 ml")
         activity.doesNotShow("Natural em falta")
+        // Falta parcial: o robô ainda vende a natural, então o topo não conta.
+        activity.shows("2 produtos · 0 em falta")
+    }
+
+    @Test
+    fun `header counts a product whose only package is missing`() {
+        val repo = RoomCatalogRepository(db)
+        runBlocking {
+            repo.saveCategory(Category("cat-beer", "Cervejas", sortOrder = 1))
+            repo.saveProduct(Product("p-miss", "cat-beer", "Heineken 350 ml", isAlcoholic = true, sortOrder = 1))
+            repo.saveVariant(
+                ProductVariant("v-miss", "p-miss", "Lata", 650L, 690L, naturalInStock = false, coldInStock = false),
+            )
+            repo.saveProduct(Product("p-ok", "cat-beer", "Brahma 350 ml", isAlcoholic = true, sortOrder = 2))
+            repo.saveVariant(ProductVariant("v-ok", "p-ok", "Lata", naturalPriceCents = 490L, coldPriceCents = 550L))
+        }
+
+        launchCardapio().shows("Em falta", "2 produtos · 1 em falta")
     }
 
     private fun ShellTestActivity.awaitSwitchEnabled(description: String) {
