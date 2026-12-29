@@ -4,7 +4,11 @@
 set -Eeuo pipefail
 
 SDK="${ANDROID_HOME:-C:/Users/Gabriel/Documents/android_RN14/android}"
-export JAVA_HOME="${JAVA_HOME:-C:/Program Files/Java/jdk-23}"
+JAVA_HOME="${JAVA_HOME:-C:/Program Files/Java/jdk-23}"
+if [[ "$(uname -s 2>/dev/null || true)" =~ ^(MINGW|MSYS|CYGWIN) ]] && command -v cygpath >/dev/null 2>&1; then
+  JAVA_HOME="$(cygpath -w "$JAVA_HOME")"
+fi
+export JAVA_HOME
 SDKMANAGER="$SDK/cmdline-tools/latest/bin/sdkmanager.bat"
 PS="C:/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"
 CT_ZIP_FILE=""
