@@ -254,7 +254,7 @@ class ParsersUnicodeContatos0453Test {
             4_000L,
             androidx.core.app.Person.Builder().setName("Lucas").setKey("peer-lucas").build(),
         ).setData("image/jpeg", Uri.parse("content://media/1"))
-        val imageNotif = Notification.Builder(context, "test")
+        val imageNotif = NotificationCompat.Builder(context, "test")
             .setSmallIcon(android.R.drawable.ic_dialog_info)
             .setShortcutId("chat-1")
             .setStyle(
