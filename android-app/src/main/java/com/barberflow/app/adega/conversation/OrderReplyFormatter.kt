@@ -808,7 +808,7 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
         val detailsBlock = joinBands(
             if (reply.isPickup) "" else "*Endereço:* ${reply.addressDisplay}",
             "*Pagamento:* ${paymentDisplayReview(reply.paymentMethod)}",
-            changeLine(reply.paymentMethod, reply.cashChangeForCents, reply.totalCents),
+            changeLine(reply.paymentMethod, reply.cashChangeForCents, reply.totalCents, reply.isPickup),
             // A previsão da loja é de ENTREGA: para quem vem buscar ela prometeria um horário que ninguém calculou.
             if (reply.isPickup) "" else "*Previsão:* ${reply.eta}",
             alcoholNotice(reply.containsAlcohol, reply.isPickup),
@@ -821,7 +821,7 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
         val summary = joinBands(
             cartLines(reply.cart),
             "*Total:* ${Brl.format(reply.totalCents)} (${paymentDisplayFinal(reply.paymentMethod)})",
-            changeLine(reply.paymentMethod, reply.cashChangeForCents, reply.totalCents),
+            changeLine(reply.paymentMethod, reply.cashChangeForCents, reply.totalCents, reply.isPickup),
             bottleLine(reply.bottle, reply.isPickup),
             if (reply.isPickup) "*$PICKUP_ADDRESS*" else "*Endereço:* ${reply.addressDisplay}",
             if (reply.isPickup) "" else "*Previsão de entrega:* ${reply.eta}",
@@ -1033,11 +1033,11 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
         is BottleLine.Charge -> "*Casco (${bottle.quantity}):* ${Brl.format(bottle.totalCents)}"
     }
 
-    private fun changeLine(method: PaymentMethod, changeForCents: Long?, totalCents: Long): String {
+    private fun changeLine(method: PaymentMethod, changeForCents: Long?, totalCents: Long, isPickup: Boolean): String {
         if (method != PaymentMethod.CASH || changeForCents == null) return ""
         val changeDueCents = changeForCents - totalCents
         return if (changeDueCents > 0L) {
-            "*Troco para:* ${Brl.format(changeForCents)} (levar ${Brl.format(changeDueCents)})"
+            "*Troco para:* ${Brl.format(changeForCents)} (${if (isPickup) "troco de" else "levar"} ${Brl.format(changeDueCents)})"
         } else {
             "*Troco para:* ${Brl.format(changeForCents)}"
         }

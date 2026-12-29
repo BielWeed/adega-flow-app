@@ -1132,6 +1132,7 @@ internal object OrderCheckout {
                 } else {
                     val nb = activeNeighborhood(ctx, state.neighborhoodId)
                         ?: return openNeighborhoods(state, ctx, page = 0, afterLocation = state.hasLocationPin).asRebuiltMenu()
+                    reaskIfPickupBecameDelivery(state, nb, ctx)?.let { return it }
                     val totalCents = when (val quoted = quoteCart(state, ctx, nb.deliveryFeeCents)) {
                         is CartQuote.Missing -> return removeUnavailableLine(state, quoted.line, ctx)
                         CartQuote.Overflow -> return handoffHuman(state, ctx)

@@ -73,7 +73,15 @@ class RetiradaNaLoja0454Test {
         val payment = atPayment(on)
         val card = (payment.menu.indexOf("pay:CARD") + 1).toString()
         val review = reply(payment, card, on)
-        for (again in listOf(reply(payment, card, off), reply(review.next, "1", off))) {
+        val cashChange = (payment.menu.indexOf("pay:CASH_CHANGE") + 1).toString()
+        val change = reply(payment, cashChange, on)
+        for (again in listOf(
+            reply(payment, card, off),
+            reply(payment, cashChange, off),
+            reply(change.next, "500", off),
+            reply(change.next, "voltar", off),
+            reply(review.next, "1", off),
+        )) {
             assertEquals(OrderStep.NEIGHBORHOOD, again.next.step)
             assertNull(again.next.address)
             assertNull(again.next.neighborhoodId)
@@ -94,8 +102,8 @@ class RetiradaNaLoja0454Test {
         val review = reply(change.next, "500", ctx)
         assertEquals(OrderStep.REVIEW, review.next.step)
         val text = formatter.format(review.reply!!)
-        assertTrue(text, text.contains("na retirada"))
-        assertFalse(text, text.contains("entrega"))
+        assertTrue(text, text.contains("na retirada") && text.contains("(troco de "))
+        assertFalse(text, text.contains("entrega") || text.contains("levar"))
         val place = machine.handle(review.next, OrderInput("1"), ctx) as OrderDecision.PlaceOrder
         assertEquals(PICKUP_ADDRESS, place.draft.deliveryAddress)
     }
