@@ -5,11 +5,14 @@ import android.app.RemoteInput
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Parcelable
 import android.os.RemoteException
 import android.os.UserHandle
 import androidx.core.app.NotificationCompat
 import androidx.core.app.Person
-import com.barberflow.app.contatos.stripIgnoredNameProbeCodePoints
+import androidx.core.os.BundleCompat
+import com.barberflow.app.contatos.contactDisplayName
+import com.barberflow.app.contatos.isIgnoredNameProbeCodePoint
 import kotlinx.coroutines.CancellationException
 import java.security.MessageDigest
 import java.util.Locale
@@ -53,9 +56,17 @@ object OperationalNotificationParser {
     private const val PACKAGE = "com.whatsapp.w4b"
     private const val MAX_EVENTS = 25
     private const val MAX_BODY = 4096
-    private const val MAX_IDENTITY = 1024
+    internal const val MAX_IDENTITY = 1024
     private const val WHATSAPP_JID_SUFFIX = "@s.whatsapp.net"
     private const val TEL_URI_PREFIX = "tel:"
+
+    internal data class SelfProfile(
+        val keys: Set<String>,
+        val uris: Set<String>,
+        val displayName: String?,
+    ) {
+        val hasIdentity: Boolean get() = keys.isNotEmpty() || uris.isNotEmpty()
+    }
 
     private data class ParsedMessage(
         val body: String,
@@ -150,24 +161,36 @@ object OperationalNotificationParser {
     /** Metadata identifies an app conversation, not an authenticated customer. A local binding is still required. */
     fun parse(packageName: String, profileSerial: Long, notification: Notification): OperationalBatch? {
         if (packageName != PACKAGE || profileSerial < 0 || notification.flags and Notification.FLAG_GROUP_SUMMARY != 0) return null
-        @Suppress("DEPRECATION")
-        val rawMessages = notification.extras?.getParcelableArray(Notification.EXTRA_MESSAGES)
+        val rawMessages = notification.extras?.let {
+            BundleCompat.getParcelableArray(it, Notification.EXTRA_MESSAGES, Parcelable::class.java)
+        }
         if (rawMessages != null && rawMessages.size > MAX_EVENTS) return null
         val style = NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(notification) ?: return null
         if (style.isGroupConversation || style.conversationTitle != null) return null
         val messages = style.messages
         if (messages.isEmpty() || messages.size > MAX_EVENTS) return null
         val shortcut = notification.shortcutId
-        if (shortcut != null && (shortcut.isBlank() || shortcut.length > MAX_IDENTITY)) return null
+        if (shortcut != null && (shortcut.isBlank() || shortcut.length > MAX_IDENTITY || isNonPersonalJid(shortcut))) return null
         // Core 1.15's compat extractor restores only the display name for platform-built styles.
-        val identityUser = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            @Suppress("DEPRECATION")
-            val platformUser = notification.extras.getParcelable<android.app.Person>(Notification.EXTRA_MESSAGING_PERSON)
-            if (platformUser == null) style.user else Person.Builder().setName(platformUser.name)
-                .setKey(platformUser.key).setUri(platformUser.uri).build()
-        } else style.user
-        val self = personIdentity(identityUser)
-        val selfName = identityUser.name?.toString()?.trim()?.takeIf(::hasVisibleBody)
+        val platformUser = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val extras = notification.extras
+            if (extras != null && extras.containsKey(Notification.EXTRA_MESSAGING_PERSON)) {
+                @Suppress("DEPRECATION")
+                val rawUser = extras.get(Notification.EXTRA_MESSAGING_PERSON)
+                if (rawUser != null && rawUser !is android.app.Person) return null
+                BundleCompat.getParcelable(extras, Notification.EXTRA_MESSAGING_PERSON, android.app.Person::class.java)
+                    ?.let {
+                        Person.Builder().setName(it.name).setKey(it.key).setUri(it.uri).build()
+                    }
+            } else {
+                null
+            }
+        } else {
+            null
+        }
+        if (hasNonPersonalJid(style.user) || (platformUser != null && hasNonPersonalJid(platformUser))) return null
+        val self = selfProfile(style, platformUser)
+        val selfName = self.displayName
         val peers = mutableSetOf<Pair<OperationalIdentitySource, String>>()
         var label = "Conversa"
         var hasPeerMessage = false
@@ -179,24 +202,29 @@ object OperationalNotificationParser {
         for ((index, message) in messages.withIndex()) {
             val rawBundle = alignedRaw?.get(index) as? Bundle
             val rawMime = rawBundle?.getString("type")
-            @Suppress("DEPRECATION")
-            val rawUri = rawBundle?.getParcelable<Uri>("uri")
+            val rawUri = if (rawBundle != null && rawBundle.containsKey("uri")) {
+                @Suppress("DEPRECATION")
+                val rawValue = rawBundle.get("uri")
+                if (rawValue != null && rawValue !is Uri) return null
+                BundleCompat.getParcelable(rawBundle, "uri", Uri::class.java)
+            } else {
+                null
+            }
             val mime = message.dataMimeType ?: rawMime
             val hasMediaData = mime != null || message.dataUri != null || rawUri != null
             if (message.timestamp <= 0) return null
             val person = message.person
+            if (person != null && hasNonPersonalJid(person)) return null
             val identity = person?.let { personIdentity(it) }
-            val senderName = person?.name?.toString()?.trim()?.takeIf(::hasVisibleBody)
-            val own = person == null ||
-                (self != null && identity == self) ||
-                (identity == null && !selfName.isNullOrEmpty() && senderName == selfName)
+            val senderName = person?.let { normalizedVisibleName(it.name) }
+            val own = person == null || isOwnPerson(person, self)
             if (!own) {
                 if (identity == null) {
                     // WhatsApp omits key/uri for a sender it has not linked to a phonebook contact (new chats),
                     // and may also omit key/uri on the self Person (leaving only its display name, e.g. "Você").
                     // The conversation shortcut still identifies the 1:1 chat while our own messages stay
                     // distinguishable through either a self identity or a non-empty self display name.
-                    if (shortcut == null || (self == null && selfName.isNullOrEmpty())) return null
+                    if (shortcut == null || (!self.hasIdentity && selfName.isNullOrEmpty())) return null
                     // One anonymous sender per batch, always named and never with our own name: anything else is ambiguous.
                     if (selfName.isNullOrEmpty() || senderName.isNullOrEmpty() || senderName == selfName) return null
                     if (anonymousName != null && anonymousName != senderName) return null
@@ -227,7 +255,7 @@ object OperationalNotificationParser {
                 } else {
                     return null
                 }
-            val media = hasMediaData || (isNonTextBody(body) && (own || !(isTypedAddress(body) || isTypedForbiddenSign(body))))
+            val media = hasMediaData || isNonTextBody(body, own)
             val mediaKind = mediaKindOf(body, mime, rawBody, media, hasMediaData, own)
             // Anexo real = a notificação traz mime/uri (hasMediaData). Só o texto parecer mídia não conta como anexo.
             parsed += ParsedMessage(body, message.timestamp, own, media, mediaKind, mediaFromBodyOnly = media && !hasMediaData)
@@ -258,44 +286,80 @@ object OperationalNotificationParser {
         return OperationalBatch(conversation, source, label, events, phone)
     }
 
-    private fun trimNonText(body: String): String = body.trim {
-        it.isWhitespace() || it == '\uFE0F' || it == '\u200E' || it == '\u200F' || it == '\uFEFF'
+    /** Identificadores de grupo, lista de transmissão ou canal não podem ser tratados como conversa 1:1. */
+    private val NON_PERSONAL_JID_MARKERS = listOf("@g.us", "@broadcast", "@newsletter")
+
+    internal fun isNonPersonalJid(raw: String): Boolean {
+        val normalized = stripOperationalProbeCodePoints(raw)
+            .filterNot { it.isISOControl() }
+            .trim { it.isWhitespace() || Character.isSpaceChar(it) || it <= '\u0020' }
+            .lowercase(Locale.ROOT)
+        return NON_PERSONAL_JID_MARKERS.any { normalized.contains(it) }
+    }
+
+    internal fun hasNonPersonalJid(person: Person): Boolean {
+        val key = person.key
+        val uri = person.uri
+        return (key != null && isNonPersonalJid(key)) || (uri != null && isNonPersonalJid(uri))
     }
 
     private fun isBlankOrVariation(c: Char): Boolean =
         c.isISOControl() ||
             c.isWhitespace() ||
             Character.isSpaceChar(c) ||
-            c == '\u00A0' || c == '\u2007' || c == '\u202F' || c == '\uFE0F'
+            c == '\u00A0' || c == '\u2007' || c == '\u202F' || c == '\uFE0E' || c == '\uFE0F'
+
+    /** Estende [isIgnoredNameProbeCodePoint] com seletores de variação suplementares VS17–VS256 (`Mn`, não `Cf`). */
+    private fun isIgnoredOperationalProbeCodePoint(cp: Int): Boolean =
+        cp in 0xE0100..0xE01EF || isIgnoredNameProbeCodePoint(cp)
+
+    private fun stripOperationalProbeCodePoints(value: String, preserveKeycap: Boolean = false): String =
+        buildString(value.length) {
+            var i = 0
+            while (i < value.length) {
+                val cp = Character.codePointAt(value, i)
+                val count = Character.charCount(cp)
+                if ((preserveKeycap && cp == 0x20E3) || !isIgnoredOperationalProbeCodePoint(cp)) {
+                    append(value, i, i + count)
+                }
+                i += count
+            }
+        }
 
     /**
-     * Indica se [body] contém conteúdo visível após ignorar marcas invisíveis/bidi, ZWJ, seletores de variação,
-     * fillers invisíveis e tags Unicode (`Cf`) via [stripIgnoredNameProbeCodePoints] (preservados no `rawBody`
-     * original para não quebrar emojis ZWJ/bandeiras), além de caracteres de controle (`\p{Cc}`) e espaços
-     * (incluindo NBSP, figure space e narrow NBSP).
+     * Indica se [body] contém conteúdo visível após ignorar marcas invisíveis/bidi, ZWJ, seletores de variação
+     * (incluindo VS17–VS256 `U+E0100..U+E01EF`), fillers invisíveis e tags Unicode (`Cf`) via
+     * [isIgnoredOperationalProbeCodePoint] (preservados no `rawBody` original para não quebrar emojis ZWJ/bandeiras),
+     * além de caracteres de controle (`\p{Cc}`) e espaços (incluindo NBSP, figure space e narrow NBSP).
      */
-    private fun hasVisibleBody(body: String): Boolean =
-        stripIgnoredNameProbeCodePoints(body).any { !isBlankOrVariation(it) }
+    internal fun hasVisibleBody(body: String): Boolean =
+        stripOperationalProbeCodePoints(body).any { !isBlankOrVariation(it) }
 
-    private fun isNonTextBody(body: String): Boolean {
-        val trimmed = trimNonText(body)
+    /**
+     * Remove os code points ignorados de [isIgnoredOperationalProbeCodePoint] preservando `U+20E3` (keycap),
+     * usado apenas na sondagem de [isNonTextBody] sem alterar o `rawBody` devolvido no evento.
+     */
+    private fun stripNonTextProbeCodePoints(value: String): String =
+        stripOperationalProbeCodePoints(value, preserveKeycap = true)
+
+    private fun isNonTextBody(body: String, own: Boolean): Boolean {
+        val trimmed = stripNonTextProbeCodePoints(body).trim(::isBlankOrVariation)
         if (trimmed.isEmpty()) return false
+        if (!own && (isTypedAddress(trimmed) || isTypedForbiddenSign(trimmed))) return false
         if (NON_TEXT_PREFIXES.any { trimmed.startsWith(it) }) return true
-        val normalized = trimmed.replace("\uFE0F", "").trimEnd('.').lowercase(Locale.ROOT)
+        val normalized = trimmed.trimEnd('.').lowercase(Locale.ROOT)
         return normalized in NON_TEXT_EXACT_BODIES || isReaction(normalized)
     }
 
     /** Cliente que enfeita o endereço com 📍: sem isto o robô pediria só o complemento e a rua sumiria do pedido. */
-    private fun isTypedAddress(body: String): Boolean {
-        val trimmed = trimNonText(body)
-        return trimmed.startsWith(PREFIX_LOCATION) && TYPED_ADDRESS.containsMatchIn(trimNonText(trimmed.removePrefix(PREFIX_LOCATION)))
-    }
+    private fun isTypedAddress(trimmed: String): Boolean =
+        trimmed.startsWith(PREFIX_LOCATION) &&
+            TYPED_ADDRESS.containsMatchIn(trimmed.removePrefix(PREFIX_LOCATION).trim(::isBlankOrVariation))
 
     /** "🚫 sem gelo, por favor" é do cliente. Só é mensagem apagada o 🚫 sozinho ou com uma frase que fala de apagar mensagem. */
-    private fun isTypedForbiddenSign(body: String): Boolean {
-        val trimmed = trimNonText(body)
+    private fun isTypedForbiddenSign(trimmed: String): Boolean {
         if (!trimmed.startsWith(PREFIX_DELETED)) return false
-        val rest = trimmed.removePrefix(PREFIX_DELETED).lowercase(Locale.ROOT)
+        val rest = trimmed.removePrefix(PREFIX_DELETED).trim(::isBlankOrVariation).lowercase(Locale.ROOT)
         return rest.any { it.isLetterOrDigit() } && !(SPEAKS_OF_DELETING.containsMatchIn(rest) && SPEAKS_OF_MESSAGE.containsMatchIn(rest))
     }
 
@@ -312,10 +376,10 @@ object OperationalNotificationParser {
 
     private fun mediaKindOf(body: String, mime: String?, rawText: String?, media: Boolean, hasMediaData: Boolean, own: Boolean): MediaKind {
         if (!media) return MediaKind.TEXT
-        val trimmed = trimNonText(body)
-        val normalizedExact = trimmed.replace("\uFE0F", "").trimEnd('.').lowercase(Locale.ROOT)
+        val trimmed = stripNonTextProbeCodePoints(body).trim(::isBlankOrVariation)
+        val normalizedExact = trimmed.trimEnd('.').lowercase(Locale.ROOT)
         if (!hasMediaData &&
-            ((trimmed.startsWith(PREFIX_DELETED) && (own || !isTypedForbiddenSign(body))) || normalizedExact in DELETED_EXACT_BODIES)
+            ((trimmed.startsWith(PREFIX_DELETED) && (own || !isTypedForbiddenSign(trimmed))) || normalizedExact in DELETED_EXACT_BODIES)
         ) {
             return MediaKind.DELETED
         }
@@ -328,7 +392,7 @@ object OperationalNotificationParser {
                 normalizedMime.startsWith("audio/") -> return MediaKind.AUDIO
                 normalizedMime == "image/webp" -> return MediaKind.STICKER
                 normalizedMime.startsWith("image/") -> {
-                    if (trimmed.startsWith(PREFIX_LOCATION) && !isTypedAddress(body)) return MediaKind.LOCATION
+                    if (trimmed.startsWith(PREFIX_LOCATION) && !isTypedAddress(trimmed)) return MediaKind.LOCATION
                     return imageKindOf(trimmed, mime, rawText)
                 }
                 normalizedMime.startsWith("application/") -> return MediaKind.DOCUMENT
@@ -347,9 +411,8 @@ object OperationalNotificationParser {
 
     private fun imageKindOf(trimmed: String, mime: String?, rawText: String?): MediaKind {
         if (rawText.isNullOrBlank()) return MediaKind.IMAGE
-        val caption = trimNonText(trimmed.removePrefix(PREFIX_PHOTO))
-            .replace("\uFE0F", "")
-            .trim()
+        val caption = stripNonTextProbeCodePoints(trimmed.removePrefix(PREFIX_PHOTO))
+            .trim(::isBlankOrVariation)
             .lowercase(Locale.ROOT)
         val isSyntheticBody = (mime != null && trimmed.equals(mime.trim(), ignoreCase = true)) || trimmed == "media"
         return if (isSyntheticBody || caption.isEmpty() || caption in IMAGE_DEFAULT_CAPTIONS) {
@@ -378,14 +441,10 @@ object OperationalNotificationParser {
     }
 
     private fun normalizeContactNamePhone(raw: String): String? {
-        val cleaned = raw
-            .filterNot {
-                it == '\u200E' || it == '\u200F' || it == '\uFEFF' ||
-                    it in '\u202A'..'\u202E' || it in '\u2066'..'\u2069'
-            }
+        val cleaned = stripOperationalProbeCodePoints(raw)
             .replace('\u2010', '-')
             .replace('\u2011', '-')
-            .trim { it.isWhitespace() || Character.isSpaceChar(it) }
+            .trim { it.isWhitespace() || Character.isSpaceChar(it) || it <= '\u0020' }
         if (!cleaned.startsWith('+') || cleaned.indexOf('+', startIndex = 1) != -1) return null
         val remainder = cleaned.filterNot {
             it == '+' || it == '-' || it == '(' || it == ')' || it.isWhitespace() || Character.isSpaceChar(it)
@@ -396,14 +455,10 @@ object OperationalNotificationParser {
     }
 
     private fun normalizePhone(raw: String): String? {
-        val cleaned = raw
-            .filterNot {
-                it == '\u200E' || it == '\u200F' || it == '\uFEFF' ||
-                    it in '\u202A'..'\u202E' || it in '\u2066'..'\u2069'
-            }
+        val cleaned = stripOperationalProbeCodePoints(raw)
             .replace('\u2010', '-')
             .replace('\u2011', '-')
-            .trim { it.isWhitespace() || Character.isSpaceChar(it) }
+            .trim { it.isWhitespace() || Character.isSpaceChar(it) || it <= '\u0020' }
         if (cleaned.isEmpty()) return null
         if (!cleaned.all {
                 it in '0'..'9' || it.isWhitespace() || Character.isSpaceChar(it) ||
@@ -425,12 +480,59 @@ object OperationalNotificationParser {
         }
     }
 
-    private fun personIdentity(person: Person): Pair<OperationalIdentitySource, String>? {
+    internal fun validIdentityKey(key: String?): String? =
+        key?.takeIf { it.isNotBlank() && it.length <= MAX_IDENTITY && !isNonPersonalJid(it) }
+
+    internal fun validIdentityUri(uri: String?): String? =
+        uri?.takeIf {
+            it.isNotBlank() &&
+                it.length <= MAX_IDENTITY &&
+                !it.startsWith("name:", ignoreCase = true) &&
+                !isNonPersonalJid(it)
+        }
+
+    internal fun normalizedVisibleName(raw: CharSequence?): String? =
+        raw?.toString()?.let(::contactDisplayName)?.takeIf(::hasVisibleBody)
+
+    internal fun selfProfile(style: NotificationCompat.MessagingStyle, platformUser: Person?): SelfProfile {
+        val compatUser = style.user
+        val keys = setOfNotNull(
+            validIdentityKey(platformUser?.key),
+            validIdentityKey(compatUser.key),
+        )
+        val uris = setOfNotNull(
+            validIdentityUri(platformUser?.uri),
+            validIdentityUri(compatUser.uri),
+        )
+        val displayName = normalizedVisibleName(platformUser?.name) ?: normalizedVisibleName(compatUser.name)
+        return SelfProfile(keys, uris, displayName)
+    }
+
+    internal fun isOwnPerson(person: Person, self: SelfProfile): Boolean {
+        val key = person.key
+        val uri = person.uri
+        val validKey = validIdentityKey(key)
+        val validUri = validIdentityUri(uri)
+        if ((key != null && validKey == null) ||
+            (uri != null && validUri == null && (uri.length > MAX_IDENTITY || !uri.startsWith("name:", ignoreCase = true)))
+        ) {
+            return false
+        }
+        if (validKey != null && self.keys.isNotEmpty() && validKey !in self.keys) return false
+        if (validUri != null && self.uris.isNotEmpty() && validUri !in self.uris) return false
+        if (validKey != null && validKey in self.keys) return true
+        if (validUri != null && validUri in self.uris) return true
+        if (validKey != null || validUri != null) return false
+        val name = normalizedVisibleName(person.name)
+        return self.displayName != null && name == self.displayName
+    }
+
+    internal fun personIdentity(person: Person): Pair<OperationalIdentitySource, String>? {
         // Do not synthesize Person's legacy name URI: display names are never stable identity.
         val key = person.key
         val uri = person.uri
-        if ((key != null && (key.isBlank() || key.length > MAX_IDENTITY)) ||
-            (uri != null && (uri.isBlank() || uri.length > MAX_IDENTITY))) return null
+        if ((key != null && (key.isBlank() || key.length > MAX_IDENTITY || isNonPersonalJid(key))) ||
+            (uri != null && (uri.isBlank() || uri.length > MAX_IDENTITY || isNonPersonalJid(uri)))) return null
         return when {
             key != null -> OperationalIdentitySource.PERSON_KEY to key
             uri != null && !uri.startsWith("name:", ignoreCase = true) -> OperationalIdentitySource.PERSON_URI to uri

@@ -3,6 +3,7 @@ package com.barberflow.app.clientes
 import com.barberflow.app.adega.data.NeighborhoodEntity
 import com.barberflow.app.adega.domain.CITY_NEIGHBORHOOD_ID
 import com.barberflow.app.adega.domain.CITY_NEIGHBORHOOD_NAME
+import com.barberflow.app.contatos.isIgnoredNameProbeCodePoint
 import com.barberflow.app.data.ClientEntity
 import com.barberflow.app.messaging.safeTake
 import java.text.Collator
@@ -96,11 +97,11 @@ internal fun stripControlAndInvisibleMarks(raw: String, preserveZwj: Boolean = f
     }
 }
 
-private fun isPhoneDisallowedCodePoint(cp: Int): Boolean {
-    if (cp == 0x2028 || cp == 0x2029 || Character.isISOControl(cp)) return true
-    val type = Character.getType(cp)
-    return type == Character.FORMAT.toInt() || type == Character.SURROGATE.toInt()
-}
+private fun isPhoneDisallowedCodePoint(cp: Int): Boolean =
+    cp == 0x2028 ||
+        cp == 0x2029 ||
+        Character.isISOControl(cp) ||
+        isIgnoredNameProbeCodePoint(cp)
 
 /**
  * Reconhece espaços ASCII e Unicode (`\u0085`, `\u00A0`, `\u1680`, `\u2000-\u200A`,
@@ -116,8 +117,10 @@ private fun isPhoneWhitespace(ch: Char): Boolean =
     ch.isWhitespace() || Character.isSpaceChar(ch)
 
 /**
- * Remove marcas invisíveis/bidi/formato Unicode (`Cf`, incluindo ZWJ, `\u2061..\u2064` e tags suplementares
- * `U+E0001..U+E007F`), controles C0/DEL/C1, separadores `\u2028`/`\u2029` e surrogates soltos de textos de
+ * Remove marcas invisíveis/bidi/formato Unicode (`Cf`, incluindo ZWJ, `\u2061..\u2064` e tags
+ * suplementares `U+E0001..U+E007F`), seletores de variação (`U+FE00..U+FE0F`, `U+E0100..U+E01EF`),
+ * `U+20E3`, fillers (`U+034F`, `U+115F..U+1160`, `U+17B4..U+17B5`, `U+180E`, `U+2800`, `U+3164`,
+ * `U+FFA0`), controles C0/DEL/C1, separadores `\u2028`/`\u2029` e surrogates soltos de textos de
  * telefone, preservando pares substitutos válidos.
  */
 internal fun stripPhoneInvisibleAndControls(raw: String): String {
@@ -152,26 +155,12 @@ internal fun stripPhoneInvisibleAndControls(raw: String): String {
 private fun isTrimmedDisplaySpace(c: Char): Boolean =
     c.isWhitespace() || Character.isSpaceChar(c) || c <= '\u0020' || c == '\u0085'
 
-private fun isIgnoredDisplayNameProbeCodePoint(cp: Int): Boolean =
-    cp == 0x200D ||
-        cp in 0xFE00..0xFE0F || // inclui \uFE0E e \uFE0F
-        cp == 0x20E3 ||
-        cp == 0x034F ||
-        cp in 0x115F..0x1160 ||
-        cp in 0x17B4..0x17B5 ||
-        cp == 0x180E ||
-        cp == 0x2800 ||
-        cp == 0x3164 ||
-        cp == 0xFFA0 ||
-        cp in 0x2061..0x2064 ||
-        Character.getType(cp) == Character.FORMAT.toInt() // inclui tags Unicode suplementares U+E0000..U+E007F e demais Cf
-
 private fun stripProbeInvisibleCodePoints(value: String): String = buildString(value.length) {
     var i = 0
     while (i < value.length) {
         val cp = Character.codePointAt(value, i)
         val count = Character.charCount(cp)
-        if (!isIgnoredDisplayNameProbeCodePoint(cp)) {
+        if (!isIgnoredNameProbeCodePoint(cp)) {
             append(value, i, i + count)
         }
         i += count
@@ -203,6 +192,16 @@ internal const val MAX_PHONE_DIGITS = 15
 private const val BRAZIL_COMPLETE_PHONE_DIGITS = 10
 private const val MAX_DISPLAY_PHONE_LENGTH = 256
 
+private fun hasUnicodeLetter(value: String): Boolean {
+    var i = 0
+    while (i < value.length) {
+        val cp = Character.codePointAt(value, i)
+        if (Character.isLetter(cp)) return true
+        i += Character.charCount(cp)
+    }
+    return false
+}
+
 /**
  * Valida o telefone do cliente: vazio continua permitido; se preenchido, não aceita letras
  * e exige de 8 a 15 dígitos (0-9). Quando começa explicitamente com `+55`, exige DDD
@@ -213,7 +212,7 @@ internal fun isValidClientPhone(raw: String): Boolean {
     if (rawTrimmed.isEmpty()) return true
     val trimmed = stripPhoneInvisibleAndControls(rawTrimmed).trim(::isPhoneWhitespace)
     if (trimmed.isEmpty()) return false
-    if (trimmed.any { it.isLetter() }) return false
+    if (hasUnicodeLetter(trimmed)) return false
     val digits = digitsOnly(trimmed)
     if (startsWithExplicitBrazilDdi(trimmed, digits)) {
         return hasValidExplicitBrazilDdiDigits(digits)
@@ -225,7 +224,7 @@ internal fun isValidClientPhone(raw: String): Boolean {
 internal fun clientPhoneErrorText(raw: String): String {
     val trimmed = stripPhoneInvisibleAndControls(raw.trim(::isPhoneWhitespace)).trim(::isPhoneWhitespace)
     val digits = digitsOnly(trimmed)
-    return if (trimmed.none { it.isLetter() } && startsWithExplicitBrazilDdi(trimmed, digits) && !hasValidExplicitBrazilDdiDigits(digits)) {
+    return if (!hasUnicodeLetter(trimmed) && startsWithExplicitBrazilDdi(trimmed, digits) && !hasValidExplicitBrazilDdiDigits(digits)) {
         "Com +55, coloque o DDD: por exemplo +55 34 99999-9999."
     } else {
         "Informe de 8 a 15 dígitos, sem letras, ou deixe em branco."
@@ -268,9 +267,7 @@ private fun foreignDigitsForComparison(trimmed: String, digits: String): String 
     if (isDoubleZeroInternational(trimmed, digits)) digits.drop(2) else digits
 
 private fun startsWithExplicitBrazilDdi(trimmed: String, digits: String): Boolean =
-    trimmed.startsWith("+") &&
-        digits.startsWith("55") &&
-        trimmed.drop(1).trimStart { isPhoneWhitespace(it) || it == '(' }.startsWith("55")
+    trimmed.startsWith("+") && digits.startsWith("55")
 
 /**
  * Com `+55` explícito o DDD é obrigatório (12–13 dígitos contando o `55`, ou 13–14 dígitos com
@@ -539,8 +536,11 @@ internal fun findDuplicateClientByPhone(
     }
 }
 
-internal fun formatDuplicatePhoneWarning(clientName: String): String =
-    "Já existe um cliente com esse telefone: ${clientName.trim()}."
+internal fun formatDuplicatePhoneWarning(clientName: String): String {
+    val cleanName = stripControlAndInvisibleMarks(clientName, preserveZwj = true)
+        .trimUnicodeSpaces()
+    return "Já existe um cliente com esse telefone: $cleanName."
+}
 
 /** Ordena clientes em ordem alfabética pt-BR sem jogar minúsculas nem acentos para o fim da lista. */
 internal fun sortClientsForDisplay(clients: List<ClientEntity>): List<ClientEntity> {
@@ -548,7 +548,11 @@ internal fun sortClientsForDisplay(clients: List<ClientEntity>): List<ClientEnti
     val collator = PT_BR_COLLATOR.get()
     // A chave de ordenação é calculada uma vez por cliente e o Collator fica memoizado por thread.
     return clients
-        .map { client -> client.name.trim().let { name -> Triple(collator.getCollationKey(name), name, client) } }
+        .map { client ->
+            val name = stripControlAndInvisibleMarks(client.name, preserveZwj = true)
+                .trimUnicodeSpaces()
+            Triple(collator.getCollationKey(name), name, client)
+        }
         .sortedWith { a, b ->
             val byLocale = a.first.compareTo(b.first)
             if (byLocale != 0) return@sortedWith byLocale
@@ -559,13 +563,29 @@ internal fun sortClientsForDisplay(clients: List<ClientEntity>): List<ClientEnti
         .map { it.third }
 }
 
+/**
+ * Indica se [normalizedQuery] contém ao menos uma letra real, ignorando fillers (`\u115F`,
+ * `\u1160`, `\u3164`, `\uFFA0`) e demais code points de [isIgnoredNameProbeCodePoint].
+ */
+internal fun hasSearchTextLetter(normalizedQuery: String): Boolean {
+    var i = 0
+    while (i < normalizedQuery.length) {
+        val cp = Character.codePointAt(normalizedQuery, i)
+        if (!isIgnoredNameProbeCodePoint(cp) && Character.isLetter(cp)) {
+            return true
+        }
+        i += Character.charCount(cp)
+    }
+    return false
+}
+
 /** Filtra clientes por nome ou telefone sem diferenciar acento, maiúscula, máscara, DDI 55, zero de tronco ou 9º dígito. */
 internal fun filterClients(clients: List<ClientEntity>, query: String): List<ClientEntity> {
     val trimmed = SEARCH_WHITESPACE.replace(stripControlAndInvisibleMarks(query, preserveZwj = true), " ").trim()
     if (trimmed.isEmpty()) return clients
     val normalizedQuery = normalizeSearchText(trimmed)
     val queryDigits = digitsOnly(trimmed)
-    val matchByPhoneDigits = queryDigits.isNotEmpty() && normalizedQuery.none { it.isLetter() }
+    val matchByPhoneDigits = queryDigits.isNotEmpty() && !hasSearchTextLetter(normalizedQuery)
     return clients.filter { client ->
         normalizeSearchText(client.name).contains(normalizedQuery) ||
             normalizeSearchText(client.phone).contains(normalizedQuery) ||
@@ -577,7 +597,9 @@ internal fun filterClients(clients: List<ClientEntity>, query: String): List<Cli
 internal fun formatPhone(raw: String): String {
     val trimmed = stripPhoneInvisibleAndControls(raw).trim(::isPhoneWhitespace)
     if (trimmed.isEmpty()) return ""
-    if (trimmed.any { it.isLetter() || it == ',' || it == ';' || it == '#' || it == '*' }) {
+    if (hasUnicodeLetter(trimmed) ||
+        trimmed.any { it == ',' || it == ';' || it == '#' || it == '*' }
+    ) {
         return safeTake(trimmed, MAX_DISPLAY_PHONE_LENGTH)
     }
     if (trimmed.startsWith("00")) return safeTake(trimmed, MAX_DISPLAY_PHONE_LENGTH)

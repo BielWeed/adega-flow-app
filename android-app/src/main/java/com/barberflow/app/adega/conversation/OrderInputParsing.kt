@@ -1,7 +1,11 @@
 package com.barberflow.app.adega.conversation
 
 import com.barberflow.app.adega.domain.Cents
+import com.barberflow.app.clientes.SEARCH_WHITESPACE
+import com.barberflow.app.clientes.isUnicodeSpace
+import com.barberflow.app.clientes.trimUnicodeSpaces
 import com.barberflow.app.conversation.parseClientName
+import com.barberflow.app.conversation.trimStartToFirstLetter
 import java.text.Normalizer
 import java.util.Locale
 
@@ -13,9 +17,6 @@ sealed interface CashAnswer {
 }
 
 private val DIACRITICS_REGEX = Regex("\\p{M}+")
-private val WHITESPACE_REGEX = Regex("[\\s\\p{Zs}]+")
-private val INVISIBLE_FORMAT_REGEX =
-    Regex("[\\p{Cf}\u00AD\u034F\u061C\u180E\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFE0E\uFEFF]+")
 
 private const val KEYCAP_TEN = "\uD83D\uDD1F"
 private val ASCII_DIGITS_REGEX = Regex("^[0-9]+$")
@@ -137,9 +138,10 @@ private val NOT_A_NAME_START = Regex(
 private val HAS_PRODUCT_REGEX = Regex("\\btem\\s+(?:cervejas?|bebidas?|$PRODUCT_WORDS)\\b")
 
 /**
- * Marcas invisíveis de largura zero, direção bidirecional, fillers/format `Cf` (incluindo tags Unicode suplementares)
- * e BOM removidas nas pontas de comandos e números. Seletores de variação (`\uFE0E`/`\uFE0F`) ficam fora daqui para
- * manter `"1\uFE0E"` e `"1\uFE0F"` inválidos fora de keycaps; em comandos completos [INVISIBLE_FORMAT_REGEX] remove `\uFE0E`.
+ * Marcas invisíveis de largura zero, direção bidirecional, fillers/format `Cf` (incluindo tags Unicode suplementares),
+ * seletores de variação suplementares (`U+E0100..U+E01EF`) e BOM removidas nas pontas de comandos e números.
+ * Seletores de variação BMP (`\uFE0E`/`\uFE0F`) ficam fora daqui para manter `"1\uFE0E"` e `"1\uFE0F"` inválidos
+ * fora de keycaps; em comandos completos [stripCommandInvisibles] remove `\uFE0E`.
  */
 private fun isInvisibleFormatCodePoint(cp: Int): Boolean =
     cp == 0x00AD ||
@@ -150,11 +152,24 @@ private fun isInvisibleFormatCodePoint(cp: Int): Boolean =
         cp in 0x202A..0x202E ||
         cp in 0x2060..0x2064 ||
         cp in 0x2066..0x2069 ||
+        cp in 0xE0100..0xE01EF ||
         cp == 0xFEFF ||
         Character.getType(cp) == Character.FORMAT.toInt()
 
+private fun stripCommandInvisibles(text: String): String = buildString(text.length) {
+    var i = 0
+    while (i < text.length) {
+        val cp = Character.codePointAt(text, i)
+        val count = Character.charCount(cp)
+        if (cp != 0xFE0E && !isInvisibleFormatCodePoint(cp)) {
+            append(text, i, i + count)
+        }
+        i += count
+    }
+}
+
 private fun isEdgeFormatOrSpaceCodePoint(cp: Int): Boolean =
-    cp <= ' '.code || Character.isWhitespace(cp) || Character.isSpaceChar(cp) || isInvisibleFormatCodePoint(cp)
+    cp <= ' '.code || cp == 0x0085 || Character.isWhitespace(cp) || Character.isSpaceChar(cp) || isInvisibleFormatCodePoint(cp)
 
 /** Remove espaços/controles ASCII, espaços Unicode (incluindo NBSP) e marcas invisíveis/Cf/BOM das pontas sem partir pares substitutos. */
 private fun trimEdgeFormatAndSpace(text: String): String {
@@ -188,11 +203,12 @@ private fun trimStartEdgeFormatAndSpace(text: String): String {
  * espaços Unicode colapsados. Mesmo padrão que a antiga coordenadora da agenda usava.
  */
 internal fun normalizeCommand(text: String): String =
-    Normalizer.normalize(trimEdgeFormatAndSpace(text).lowercase(Locale.ROOT), Normalizer.Form.NFD)
-        .replace(DIACRITICS_REGEX, "")
-        .replace(INVISIBLE_FORMAT_REGEX, "")
-        .replace(WHITESPACE_REGEX, " ")
-        .trim()
+    stripCommandInvisibles(
+        Normalizer.normalize(trimEdgeFormatAndSpace(text).lowercase(Locale.ROOT), Normalizer.Form.NFD)
+            .replace(DIACRITICS_REGEX, ""),
+    )
+        .replace(SEARCH_WHITESPACE, " ")
+        .trimUnicodeSpaces()
 
 private fun stripCommandPunctuation(normalized: String): String =
     normalized.trimEnd { it in "?!.,;:" }.trim()
@@ -247,7 +263,7 @@ internal fun parseMenuNumber(text: String): Int? {
     var body = if (hasOuterStars) trimEdgeFormatAndSpace(trimmed.substring(1, trimmed.length - 1)) else trimmed
     if (body.isEmpty()) return null
 
-    val firstSpace = body.indexOfFirst { it == ' ' || it == '\t' || it.category == CharCategory.SPACE_SEPARATOR }
+    val firstSpace = body.indexOfFirst(::isUnicodeSpace)
     if (firstSpace > 0) {
         if (normalizeCommand(body.substring(0, firstSpace)) != "opcao") return null
         body = trimStartEdgeFormatAndSpace(body.substring(firstSpace))
@@ -332,10 +348,14 @@ private fun parseMoneyTokenToCents(token: String): Long? {
  */
 internal fun parseOrderClientName(text: String): String? {
     val parsed = parseClientName(text) ?: return null
-    val normalized = normalizeCommand(parsed).trimStart { !it.isLetter() }
+    val normalized = trimStartToFirstLetter(normalizeCommand(parsed))
     if (ADEGA_REJECTED_NAME_PREFIXES.any { prefix ->
-            normalized == prefix ||
-                (normalized.startsWith(prefix) && !normalized[prefix.length].isLetter())
+            if (normalized == prefix) {
+                true
+            } else {
+                normalized.startsWith(prefix) &&
+                    !Character.isLetter(Character.codePointAt(normalized, prefix.length))
+            }
         }
     ) {
         return null

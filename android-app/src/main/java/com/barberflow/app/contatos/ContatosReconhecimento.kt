@@ -2,6 +2,7 @@ package com.barberflow.app.contatos
 
 import com.barberflow.app.clientes.digitsOnly
 import com.barberflow.app.clientes.hasCompletePhoneKey
+import com.barberflow.app.clientes.hasSearchTextLetter
 import com.barberflow.app.clientes.normalizeSearchText
 import com.barberflow.app.clientes.phoneComparisonKey
 import com.barberflow.app.clientes.phoneMatchesDigitQuery
@@ -369,8 +370,16 @@ internal fun reconhecerContatos(
         .mapValues { (_, lista) -> lista.sortedBy { it.conversationId } }
     val marcadores: Set<String> = conversas.filter { isContactPreBlock(it) }.map { it.conversationId }.toSet()
     val marcadoresPorCliente = HashMap<String, String>()
+    val marcadoresPorNome = HashMap<String, String>()
     for (conversa in conversas) {
         if (!isContactPreBlock(conversa)) continue
+        if (isMatchableLabel(conversa.displayLabel)) {
+            val key = contactNameKey(conversa.displayLabel)
+            val existentePorNome = marcadoresPorNome[key]
+            if (existentePorNome == null || conversa.conversationId < existentePorNome) {
+                marcadoresPorNome[key] = conversa.conversationId
+            }
+        }
         val cid = conversa.clientId ?: continue
         val existente = marcadoresPorCliente[cid]
         if (existente == null || conversa.conversationId < existente) marcadoresPorCliente[cid] = conversa.conversationId
@@ -437,6 +446,7 @@ internal fun reconhecerContatos(
             preBlockId(contato.chave).takeIf { it in marcadores }
                 ?: (if (!repetido && grupo.size > 1) grupo.firstNotNullOfOrNull { preBlockId(it.chave).takeIf { id -> id in marcadores } } else null)
                 ?: clienteDoContato?.let { preBlockId("cliente:$it").takeIf { id -> id in marcadores } ?: marcadoresPorCliente[it] }
+                ?: (if (isMatchableLabel(contato.nome)) marcadoresPorNome[chaveDoNome] else null)
         }
         ContatoReconhecido(
             contato = contato,
@@ -472,7 +482,7 @@ internal fun buscarContatos(lista: List<ContatoReconhecido>, busca: String): Lis
     val termo = busca.trim()
     if (termo.isEmpty()) return lista
     val termoNormalizado = normalizeSearchText(termo)
-    val porDigitos = digitsOnly(termo).isNotEmpty() && termoNormalizado.none { it.isLetter() }
+    val porDigitos = digitsOnly(termo).isNotEmpty() && !hasSearchTextLetter(termoNormalizado)
     return lista.filter { item ->
         normalizeSearchText(item.contato.nome).contains(termoNormalizado) ||
             item.contato.numeros.any { numero ->

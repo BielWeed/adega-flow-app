@@ -4,6 +4,9 @@ import androidx.room.withTransaction
 import com.barberflow.app.adega.data.storeRegistered
 import com.barberflow.app.adega.domain.OrderRules
 import com.barberflow.app.adega.domain.OrderStatus
+import com.barberflow.app.clientes.SEARCH_WHITESPACE
+import com.barberflow.app.clientes.trimUnicodeSpaces
+import com.barberflow.app.contatos.stripIgnoredNameProbeCodePoints
 import com.barberflow.app.contatos.takeCodePointsSafe
 import com.barberflow.app.conversation.ConversationStyles
 import com.barberflow.app.conversation.HumanWaiting
@@ -19,7 +22,6 @@ import com.barberflow.app.messaging.InboundTurn
 import com.barberflow.app.messaging.InboundTurnResult
 import com.barberflow.app.messaging.MediaKind
 
-private val WHITESPACE_COLLAPSE = Regex("\\s+")
 private val ADDRESS_EXPLICIT_HOUSE_NUMBER = Regex(
     "(?i)(?:,\\s*\\d|\\b(?:n[º°.]|n[uú]m(?:ero)?\\.?|casa|cs|ap(?:to?)?\\.?|bl(?:oco)?\\.?|lote|lt)\\s*\\d)",
 )
@@ -297,7 +299,9 @@ class OrderConversationCoordinator(
                 state.addressPromptOutboxId == pendingPrompt.id &&
                 !isValidOptionAfterAddress(state, turn.body, normalized)
             ) {
-                val addition = turn.body.trim().replace(WHITESPACE_COLLAPSE, " ")
+                val addition = stripIgnoredNameProbeCodePoints(turn.body)
+                    .replace(SEARCH_WHITESPACE, " ")
+                    .trimUnicodeSpaces()
                 if (addition.isNotEmpty()) {
                     val mergedAddress = takeCodePointsSafe("${state.address}, $addition", OrderRules.MAX_TEXT_CHARS)
                     runner.saveSession(
