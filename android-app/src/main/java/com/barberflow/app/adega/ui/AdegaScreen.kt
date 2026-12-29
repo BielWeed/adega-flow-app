@@ -33,6 +33,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -108,6 +109,13 @@ private data class LoadedPreferences(
 @Composable
 internal fun AdegaScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
     val executionState = LocalOperationalExecutionState.current
+    val currentExecutionState by rememberUpdatedState(executionState)
+    val busyNow by rememberUpdatedState(host.busy)
+    val hostOrExecBusy = host.busy || executionState?.busy == true
+    fun isBusyNow(): Boolean =
+        busyNow ||
+            currentExecutionState?.busy == true ||
+            currentExecutionState?.inFlight?.get() == true
     val repo = remember(db) { RoomStoreRepository(db) }
     var readRetry by remember(db) { mutableIntStateOf(0) }
     var readFailed by remember(db, readRetry) { mutableStateOf(false) }
@@ -169,6 +177,7 @@ internal fun AdegaScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
         successMessage: String,
         update: (StoreSettings) -> StoreSettings,
     ) {
+        if (isBusyNow()) return
         host.execute {
             val guarded = finishDespiteRotation {
                 val current = repo.settings()
@@ -186,25 +195,28 @@ internal fun AdegaScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
         onSuccess: () -> Unit,
         update: (StoreSettings) -> StoreSettings,
     ) -> Unit = { successMessage, onError, onSuccess, update ->
-        host.execute {
-            var pixNotice: String? = null
-            val result = runInsideOverlay(onError = onError) {
-                val guarded = finishDespiteRotation {
-                    val current = repo.settings()
-                    val candidate = update(current)
-                    applyPixGuard(current, candidate).also { repo.saveSettings(it.settings) }
+        if (!isBusyNow()) {
+            host.execute {
+                var pixNotice: String? = null
+                val result = runInsideOverlay(onError = onError) {
+                    val guarded = finishDespiteRotation {
+                        val current = repo.settings()
+                        val candidate = update(current)
+                        applyPixGuard(current, candidate).also { repo.saveSettings(it.settings) }
+                    }
+                    executionState?.markCommitted()
+                    pixNotice = guarded.notice
+                    updateScreenAfterSave { onSuccess() }
+                    successMessage
                 }
-                executionState?.markCommitted()
-                pixNotice = guarded.notice
-                updateScreenAfterSave { onSuccess() }
-                successMessage
+                pixNotice?.let { throw FeedbackNotice(it) }
+                result
             }
-            pixNotice?.let { throw FeedbackNotice(it) }
-            result
         }
     }
 
     fun saveEmojisEnabled(enabled: Boolean) {
+        if (isBusyNow()) return
         host.execute {
             finishDespiteRotation {
                 db.withTransaction {
@@ -230,7 +242,7 @@ internal fun AdegaScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
         TabHeader(
             overline = overline,
             title = "Sua adega",
-            onOpenInstalacao = host::openInstalacao,
+            onOpenInstalacao = { if (!isBusyNow()) host.openInstalacao() },
         )
 
         if (readFailed) {
@@ -264,7 +276,7 @@ internal fun AdegaScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
             val hours = hoursOrNull
             val neighborhoods = neighborhoodsOrNull
             if (settings != null && hours != null && neighborhoods != null && prefsState.loaded) {
-                val enabled = !host.busy
+                val enabled = !hostOrExecBusy
                 val minOrderText = if (settings.minOrderCents == 0L) {
                     "Sem mínimo"
                 } else {
@@ -286,21 +298,21 @@ internal fun AdegaScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
                         title = "Bairros e taxas",
                         value = neighborhoodsLabel(neighborhoods, storeSettingsState.entity?.cityDeliveryFeeCents),
                         enabled = enabled,
-                        onClick = { activeSheetName = AdegaSheet.NEIGHBORHOODS.name },
+                        onClick = { if (!isBusyNow()) activeSheetName = AdegaSheet.NEIGHBORHOODS.name },
                     )
                     RowDivider()
                     SettingsValueRow(
                         title = "Pedido mínimo",
                         value = minOrderText,
                         enabled = enabled,
-                        onClick = { activeSheetName = AdegaSheet.MIN_ORDER.name },
+                        onClick = { if (!isBusyNow()) activeSheetName = AdegaSheet.MIN_ORDER.name },
                     )
                     RowDivider()
                     SettingsValueRow(
                         title = "Tempo de entrega",
                         value = deliveryTimeLabel(settings),
                         enabled = enabled,
-                        onClick = { activeSheetName = AdegaSheet.DELIVERY_TIME.name },
+                        onClick = { if (!isBusyNow()) activeSheetName = AdegaSheet.DELIVERY_TIME.name },
                     )
                 }
 
@@ -317,11 +329,13 @@ internal fun AdegaScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
                         },
                         enabled = enabled,
                         onOpenSheet = {
+                            if (isBusyNow()) return@PixRow
                             pixActivateOnSave = false
                             activeSheetName = AdegaSheet.PIX.name
                         },
                         onToggle = { turnOn ->
                             tapGuard.afterScreenChange {
+                                if (isBusyNow()) return@afterScreenChange
                                 if (turnOn) {
                                     // Telefone salvo por versão antiga que não recebe Pix: abre a folha, que explica e pede outra chave.
                                     if (settings.pixKey.isBlank() || savedPixKeyNeedsChange(settings.pixKey)) {
@@ -364,6 +378,7 @@ internal fun AdegaScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
                         enabled = enabled,
                         onCheckedChange = { checked ->
                             tapGuard.afterScreenChange {
+                                if (isBusyNow()) return@afterScreenChange
                                 saveSettingsDirect("Pagamento atualizado.") {
                                     it.copy(acceptCardOnDelivery = checked)
                                 }
@@ -377,6 +392,7 @@ internal fun AdegaScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
                         enabled = enabled,
                         onCheckedChange = { checked ->
                             tapGuard.afterScreenChange {
+                                if (isBusyNow()) return@afterScreenChange
                                 saveSettingsDirect("Pagamento atualizado.") {
                                     it.copy(acceptCash = checked)
                                 }
@@ -391,14 +407,14 @@ internal fun AdegaScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
                         title = "Horário de funcionamento",
                         value = hoursLabel(settings.useSchedule, hours),
                         enabled = enabled,
-                        onClick = { activeSheetName = AdegaSheet.HOURS.name },
+                        onClick = { if (!isBusyNow()) activeSheetName = AdegaSheet.HOURS.name },
                     )
                     RowDivider()
                     SettingsValueRow(
                         title = "Parar álcool a partir de",
                         value = alcoholLabel(settings),
                         enabled = enabled,
-                        onClick = { activeSheetName = AdegaSheet.ALCOHOL.name },
+                        onClick = { if (!isBusyNow()) activeSheetName = AdegaSheet.ALCOHOL.name },
                     )
                     RowDivider()
                     SettingsSwitchRow(
@@ -407,6 +423,7 @@ internal fun AdegaScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
                         enabled = enabled,
                         onCheckedChange = { checked ->
                             tapGuard.afterScreenChange {
+                                if (isBusyNow()) return@afterScreenChange
                                 saveSettingsDirect(
                                     if (checked) "Exigência de Pix para cliente novo ativada."
                                     else "Exigência de Pix para cliente novo desativada.",
@@ -422,7 +439,7 @@ internal fun AdegaScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
                         title = "Nome da adega",
                         value = storeNameText,
                         enabled = enabled,
-                        onClick = { activeSheetName = AdegaSheet.STORE_NAME.name },
+                        onClick = { if (!isBusyNow()) activeSheetName = AdegaSheet.STORE_NAME.name },
                     )
                     RowDivider()
                     SettingsSwitchRow(
@@ -430,7 +447,10 @@ internal fun AdegaScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
                         checked = emojisEnabled,
                         enabled = enabled,
                         onCheckedChange = { checked ->
-                            tapGuard.afterScreenChange { saveEmojisEnabled(checked) }
+                            tapGuard.afterScreenChange {
+                                if (isBusyNow()) return@afterScreenChange
+                                saveEmojisEnabled(checked)
+                            }
                         },
                     )
                     RowDivider()
@@ -463,14 +483,16 @@ internal fun AdegaScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
         when (activeSheet) {
             AdegaSheet.NEIGHBORHOODS -> AdegaNeighborhoodsSheet(
                 neighborhoods = neighborhoods,
-                busy = host.busy,
+                busy = hostOrExecBusy,
                 onSaveNeighborhood = { neighborhood, onError, onSaved ->
-                    host.execute {
-                        runInsideOverlay(onError = onError) {
-                            finishDespiteRotation { repo.saveNeighborhood(neighborhood) }
-                            executionState?.markCommitted()
-                            updateScreenAfterSave { onSaved() }
-                            ""
+                    if (!isBusyNow()) {
+                        host.execute {
+                            runInsideOverlay(onError = onError) {
+                                finishDespiteRotation { repo.saveNeighborhood(neighborhood) }
+                                executionState?.markCommitted()
+                                updateScreenAfterSave { onSaved() }
+                                ""
+                            }
                         }
                     }
                 },
@@ -480,83 +502,89 @@ internal fun AdegaScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
             )
             AdegaSheet.MIN_ORDER -> AdegaMinOrderSheet(
                 settings = settings,
-                busy = host.busy,
+                busy = hostOrExecBusy,
                 onSaveSettings = saveSettingsFromSheet,
                 onDismiss = closeSheet,
             )
             AdegaSheet.DELIVERY_TIME -> AdegaDeliveryTimeSheet(
                 settings = settings,
-                busy = host.busy,
+                busy = hostOrExecBusy,
                 onSaveSettings = saveSettingsFromSheet,
                 onDismiss = closeSheet,
             )
             AdegaSheet.PIX -> AdegaPixSheet(
                 settings = settings,
                 activateOnSave = pixActivateOnSave,
-                busy = host.busy,
+                busy = hostOrExecBusy,
                 onSaveSettings = saveSettingsFromSheet,
                 onDismiss = closeSheet,
             )
             AdegaSheet.HOURS -> AdegaStoreHoursSheet(
                 settings = settings,
                 hours = hours,
-                busy = host.busy,
+                busy = hostOrExecBusy,
                 onToggleUseSchedule = { useSchedule, onError, onNotice ->
-                    val originalSchedule = scheduleBeforeToggle ?: settings.useSchedule
-                    val originalOpen = openBeforeToggle ?: settings.isOpen
-                    scheduleBeforeToggle = originalSchedule
-                    openBeforeToggle = originalOpen
-                    host.execute {
-                        var postCommitNotice: String? = null
-                        val result = runInsideOverlay(onError = onError) {
-                            val guarded = finishDespiteRotation {
-                                val current = repo.settings()
-                                // O mesmo relógio que o robô usa: o fuso da loja, nunca o do celular.
-                                val shifts = repo.hours()
-                                val storeTime = Instant.ofEpochMilli(pedidosNowEpochMs())
-                                    .atZone(resolveStoreTimeZone(db)).toLocalDateTime()
-                                val toggled = current.copy(
-                                    useSchedule = useSchedule,
-                                    isOpen = isOpenAfterScheduleToggle(
+                    if (!isBusyNow()) {
+                        val originalSchedule = scheduleBeforeToggle ?: settings.useSchedule
+                        val originalOpen = openBeforeToggle ?: settings.isOpen
+                        scheduleBeforeToggle = originalSchedule
+                        openBeforeToggle = originalOpen
+                        host.execute {
+                            var postCommitNotice: String? = null
+                            val result = runInsideOverlay(onError = onError) {
+                                val guarded = finishDespiteRotation {
+                                    val current = repo.settings()
+                                    // O mesmo relógio que o robô usa: o fuso da loja, nunca o do celular.
+                                    val shifts = repo.hours()
+                                    val storeTime = Instant.ofEpochMilli(pedidosNowEpochMs())
+                                        .atZone(resolveStoreTimeZone(db)).toLocalDateTime()
+                                    val toggled = current.copy(
                                         useSchedule = useSchedule,
-                                        isOpen = current.isOpen,
-                                        originalSchedule = originalSchedule,
-                                        originalOpen = originalOpen,
-                                        outsideShift = shifts.isNotEmpty() &&
-                                            !StoreAvailability.isWithinHours(shifts, storeTime),
-                                    ),
-                                )
-                                applyPixGuard(current, toggled).also {
-                                    repo.saveSettings(it.settings)
+                                        isOpen = isOpenAfterScheduleToggle(
+                                            useSchedule = useSchedule,
+                                            isOpen = current.isOpen,
+                                            originalSchedule = originalSchedule,
+                                            originalOpen = originalOpen,
+                                            outsideShift = shifts.isNotEmpty() &&
+                                                !StoreAvailability.isWithinHours(shifts, storeTime),
+                                        ),
+                                    )
+                                    applyPixGuard(current, toggled).also {
+                                        repo.saveSettings(it.settings)
+                                    }
                                 }
+                                executionState?.markCommitted()
+                                guarded.notice?.let { notice ->
+                                    val mostrou = updateScreenAfterSave { onNotice(notice) }
+                                    if (!mostrou) postCommitNotice = notice
+                                }
+                                ""
                             }
-                            executionState?.markCommitted()
-                            guarded.notice?.let { notice ->
-                                val mostrou = updateScreenAfterSave { onNotice(notice) }
-                                if (!mostrou) postCommitNotice = notice
-                            }
-                            ""
+                            postCommitNotice?.let { throw FeedbackNotice(it) }
+                            result
                         }
-                        postCommitNotice?.let { throw FeedbackNotice(it) }
-                        result
                     }
                 },
                 onSaveShift = { shift, onError, onSaved ->
-                    host.execute {
-                        runInsideOverlay(onError = onError) {
-                            finishDespiteRotation { repo.saveHours(shift) }
-                            executionState?.markCommitted()
-                            updateScreenAfterSave { onSaved() }
-                            ""
+                    if (!isBusyNow()) {
+                        host.execute {
+                            runInsideOverlay(onError = onError) {
+                                finishDespiteRotation { repo.saveHours(shift) }
+                                executionState?.markCommitted()
+                                updateScreenAfterSave { onSaved() }
+                                ""
+                            }
                         }
                     }
                 },
                 onDeleteShift = { id, onError ->
-                    host.execute {
-                        runInsideOverlay(onError = onError) {
-                            finishDespiteRotation { repo.deleteHours(id) }
-                            executionState?.markCommitted()
-                            ""
+                    if (!isBusyNow()) {
+                        host.execute {
+                            runInsideOverlay(onError = onError) {
+                                finishDespiteRotation { repo.deleteHours(id) }
+                                executionState?.markCommitted()
+                                ""
+                            }
                         }
                     }
                 },
@@ -564,13 +592,13 @@ internal fun AdegaScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
             )
             AdegaSheet.ALCOHOL -> AdegaAlcoholCutoffSheet(
                 settings = settings,
-                busy = host.busy,
+                busy = hostOrExecBusy,
                 onSaveSettings = saveSettingsFromSheet,
                 onDismiss = closeSheet,
             )
             AdegaSheet.STORE_NAME -> AdegaStoreNameSheet(
                 settings = settings,
-                busy = host.busy,
+                busy = hostOrExecBusy,
                 onSaveSettings = saveSettingsFromSheet,
                 onDismiss = closeSheet,
             )

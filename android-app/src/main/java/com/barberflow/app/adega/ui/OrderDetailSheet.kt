@@ -236,6 +236,13 @@ internal fun OrderDetailSheet(
     val appContext = context.applicationContext
     val messagingSettings = remember(appContext) { MessagingSettings(appContext) }
     val executionState = LocalOperationalExecutionState.current
+    val currentExecutionState by rememberUpdatedState(executionState)
+    val busyNow by rememberUpdatedState(host.busy)
+    val hostOrExecBusy = host.busy || executionState?.busy == true
+    fun isBusyNow(): Boolean =
+        busyNow ||
+            currentExecutionState?.busy == true ||
+            currentExecutionState?.inFlight?.get() == true
     val executionFailureSeq = executionState?.failureSeq ?: 0
     val executionCommitSeq = executionState?.commitSeq ?: 0
     val orderStore = remember(db) { OrderStore(db) }
@@ -330,7 +337,7 @@ internal fun OrderDetailSheet(
         if (errorMessage != null) {
             OrderLoadErrorSheet(
                 message = errorMessage,
-                busy = host.busy,
+                busy = hostOrExecBusy,
                 retrying = isLoadingOrder,
                 onRetry = { reloadTick += 1 },
                 onDismiss = onDismiss,
@@ -402,10 +409,9 @@ internal fun OrderDetailSheet(
     val sheet = remember(currentOrder, nowEpochMs, zone) {
         orderSheetModel(currentOrder, nowEpochMs, zone)
     }
-    val busyNow by rememberUpdatedState(host.busy)
     val sheetState = rememberModalBottomSheetState(
         skipPartiallyExpanded = true,
-        confirmValueChange = { target -> target != SheetValue.Hidden || !busyNow },
+        confirmValueChange = { target -> target != SheetValue.Hidden || !isBusyNow() },
     )
 
     fun clearNotice() {
@@ -437,18 +443,22 @@ internal fun OrderDetailSheet(
         acaoAlvoStatus = targetStatus?.name
     }
 
-    LaunchedEffect(executionState, host.busy, acaoEmCurso, falhaSeqAoIniciar, executionFailureSeq) {
+    LaunchedEffect(executionState, host.busy, executionState?.busy, acaoEmCurso, falhaSeqAoIniciar, executionFailureSeq) {
         if (executionState == null || acaoEmCurso == null || host.busy) return@LaunchedEffect
+        if (currentExecutionState?.busy == true || currentExecutionState?.inFlight?.get() == true) {
+            return@LaunchedEffect
+        }
         if (executionFailureSeq < falhaSeqAoIniciar) {
             falhaSeqAoIniciar = executionFailureSeq
         } else if (executionFailureSeq != falhaSeqAoIniciar) {
             clearPendingAction()
-            executionState.claimFailure()?.let { showNotice(it, isWarning = true) }
+            currentExecutionState?.claimFailure()?.let { showNotice(it, isWarning = true) }
         }
     }
     LaunchedEffect(
         executionState,
         host.busy,
+        executionState?.busy,
         acaoEmCurso,
         acaoFechaFolha,
         acaoAlvoStatus,
@@ -461,6 +471,9 @@ internal fun OrderDetailSheet(
     ) {
         val acao = acaoEmCurso ?: return@LaunchedEffect
         if (executionState == null || host.busy || executionFailureSeq != falhaSeqAoIniciar) return@LaunchedEffect
+        if (currentExecutionState?.busy == true || currentExecutionState?.inFlight?.get() == true) {
+            return@LaunchedEffect
+        }
         if (executionCommitSeq < commitSeqAoIniciar) {
             commitSeqAoIniciar = executionCommitSeq
         }
@@ -478,12 +491,13 @@ internal fun OrderDetailSheet(
                 onDismiss()
             } else {
                 reloadTick += 1
-                executionState.claimNotice()?.let { showNotice(it, isWarning = false) }
+                currentExecutionState?.claimNotice()?.let { showNotice(it, isWarning = false) }
             }
         }
     }
 
     fun moveOrderFromSheet(target: OrderStatus, closeOnSuccess: Boolean, cancelReason: String? = null) {
+        if (isBusyNow()) return
         clearNotice()
         startPendingAction(acao = "move", closeOnSuccess = closeOnSuccess, targetStatus = target)
         host.execute {
@@ -553,9 +567,9 @@ internal fun OrderDetailSheet(
 
     val fechamento = rememberFechamentoDaFolha(
         sheetState = sheetState,
-        podeFechar = !host.busy,
-        onFechar = { if (!busyNow) onDismiss() },
-        podeFecharAoVivo = { !busyNow && executionState?.busy != true },
+        podeFechar = !hostOrExecBusy,
+        onFechar = { if (!isBusyNow()) onDismiss() },
+        podeFecharAoVivo = { !isBusyNow() },
     )
     ModalBottomSheet(
         onDismissRequest = fechamento.aoDispensar,
@@ -708,7 +722,7 @@ internal fun OrderDetailSheet(
             loadError?.let { errorMessage ->
                 OrderReadErrorCard(
                     message = errorMessage,
-                    busy = host.busy,
+                    busy = hostOrExecBusy,
                     retrying = isLoadingOrder,
                     onRetry = { reloadTick += 1 },
                 )
@@ -820,8 +834,13 @@ internal fun OrderDetailSheet(
                 } ?: return@let
 
                 Button(
-                    onClick = { tapGuard.tap { moveOrderFromSheet(target = targetStatus, closeOnSuccess = closeOnSuccess) } },
-                    enabled = !host.busy,
+                    onClick = {
+                        tapGuard.tap {
+                            if (isBusyNow()) return@tap
+                            moveOrderFromSheet(target = targetStatus, closeOnSuccess = closeOnSuccess)
+                        }
+                    },
+                    enabled = !hostOrExecBusy,
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = 52.dp),
@@ -844,10 +863,11 @@ internal fun OrderDetailSheet(
             val showSecondaryActions =
                 order.status == OrderStatus.ACCEPTED || order.status == OrderStatus.OUT_FOR_DELIVERY
             if (showSecondaryActions) {
-                val canNotifyCustomer = !host.busy && order.status == OrderStatus.OUT_FOR_DELIVERY
+                val canNotifyCustomer = !hostOrExecBusy && order.status == OrderStatus.OUT_FOR_DELIVERY
                 val sendToCourierButton: @Composable (Modifier) -> Unit = { buttonModifier ->
                     OutlinedButton(
                         onClick = {
+                            if (isBusyNow()) return@OutlinedButton
                             clearNotice()
                             startPendingAction(acao = "share", closeOnSuccess = false)
                             host.execute {
@@ -873,7 +893,7 @@ internal fun OrderDetailSheet(
                                 }
                             }
                         },
-                        enabled = !host.busy,
+                        enabled = !hostOrExecBusy,
                         modifier = buttonModifier.heightIn(min = 48.dp),
                         shape = RoundedCornerShape(14.dp),
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
@@ -894,6 +914,7 @@ internal fun OrderDetailSheet(
                 val notifyCustomerButton: @Composable (Modifier) -> Unit = { buttonModifier ->
                     Button(
                         onClick = {
+                            if (isBusyNow()) return@Button
                             clearNotice()
                             startPendingAction(acao = "notify", closeOnSuccess = false)
                             host.execute {
@@ -981,7 +1002,7 @@ internal fun OrderDetailSheet(
                 if (bindingsReadFailed || clientReadFailed) {
                     OrderReadErrorCard(
                         message = ORDER_BINDINGS_READ_FAILED_MESSAGE,
-                        busy = host.busy,
+                        busy = hostOrExecBusy,
                         onRetry = { bindingsRetry += 1 },
                     )
                 }
@@ -1002,13 +1023,14 @@ internal fun OrderDetailSheet(
                         )
                     }
                 } else {
-                    val canBlock = !host.busy &&
+                    val canBlock = !hostOrExecBusy &&
                         !bindingsReadFailed &&
                         !clientReadFailed &&
                         allBindings != null &&
                         activeOrderClient != null
                     OutlinedButton(
                         onClick = {
+                            if (isBusyNow()) return@OutlinedButton
                             val bindingsSnapshot = allBindings ?: return@OutlinedButton
                             val clientSnapshot = activeOrderClient ?: return@OutlinedButton
                             if (bindingsReadFailed || clientReadFailed) return@OutlinedButton
@@ -1050,11 +1072,12 @@ internal fun OrderDetailSheet(
             if (order.status.isOpen) {
                 TextButton(
                     onClick = {
+                        if (isBusyNow()) return@TextButton
                         // "Confirmar cancelamento" pode surgir sob o dedo, e pedido cancelado não volta.
                         tapGuard.screenChanged()
                         confirmCancel = true
                     },
-                    enabled = !host.busy,
+                    enabled = !hostOrExecBusy,
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = 48.dp),
@@ -1069,8 +1092,8 @@ internal fun OrderDetailSheet(
                 }
             } else {
                 TextButton(
-                    onClick = { if (!busyNow) onDismiss() },
-                    enabled = !host.busy,
+                    onClick = { if (!isBusyNow()) onDismiss() },
+                    enabled = !hostOrExecBusy,
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = 48.dp),
@@ -1085,7 +1108,7 @@ internal fun OrderDetailSheet(
 
     if (confirmCancel) {
         AlertDialog(
-            onDismissRequest = { if (!host.busy) confirmCancel = false },
+            onDismissRequest = { if (!isBusyNow()) confirmCancel = false },
             title = { Text("Cancelar o pedido #${order.orderNumber}?") },
             text = {
                 Text(
@@ -1097,9 +1120,10 @@ internal fun OrderDetailSheet(
             },
             confirmButton = {
                 TextButton(
-                    enabled = !host.busy,
+                    enabled = !hostOrExecBusy,
                     onClick = {
                         tapGuard.tap {
+                            if (isBusyNow()) return@tap
                             confirmCancel = false
                             moveOrderFromSheet(
                                 target = OrderStatus.CANCELLED,
@@ -1115,8 +1139,8 @@ internal fun OrderDetailSheet(
             },
             dismissButton = {
                 TextButton(
-                    enabled = !host.busy,
-                    onClick = { confirmCancel = false },
+                    enabled = !hostOrExecBusy,
+                    onClick = { if (!isBusyNow()) confirmCancel = false },
                 ) {
                     Text("Voltar")
                 }
@@ -1136,10 +1160,11 @@ internal fun OrderDetailSheet(
         val expectedClientId = order.clientId
         BlockConfirmationDialog(
             name = sheet.card.customerName,
-            busy = host.busy,
+            busy = hostOrExecBusy,
             onConfirm = {
                 // Evita que o segundo toque em "Bloquear" caia no botão principal da folha quando o diálogo fecha.
                 tapGuard.tap {
+                    if (isBusyNow()) return@tap
                     confirmBlock = false
                     clearNotice()
                     startPendingAction(acao = "block", closeOnSuccess = false)
@@ -1179,7 +1204,7 @@ internal fun OrderDetailSheet(
                     }
                 }
             },
-            onDismiss = { if (!busyNow) confirmBlock = false },
+            onDismiss = { if (!isBusyNow()) confirmBlock = false },
         )
     }
 }
@@ -1283,16 +1308,22 @@ private fun OrderLoadErrorSheet(
     onDismiss: () -> Unit,
 ) {
     val executionState = LocalOperationalExecutionState.current
+    val currentExecutionState by rememberUpdatedState(executionState)
     val busyNow by rememberUpdatedState(busy)
+    val hostOrExecBusy = busy || executionState?.busy == true
+    fun isBusyNow(): Boolean =
+        busyNow ||
+            currentExecutionState?.busy == true ||
+            currentExecutionState?.inFlight?.get() == true
     val sheetState = rememberModalBottomSheetState(
         skipPartiallyExpanded = true,
-        confirmValueChange = { target -> target != SheetValue.Hidden || !busyNow },
+        confirmValueChange = { target -> target != SheetValue.Hidden || !isBusyNow() },
     )
     val fechamento = rememberFechamentoDaFolha(
         sheetState = sheetState,
-        podeFechar = !busy,
-        onFechar = { if (!busyNow) onDismiss() },
-        podeFecharAoVivo = { !busyNow && executionState?.busy != true },
+        podeFechar = !hostOrExecBusy,
+        onFechar = { if (!isBusyNow()) onDismiss() },
+        podeFecharAoVivo = { !isBusyNow() },
     )
     ModalBottomSheet(
         onDismissRequest = fechamento.aoDispensar,
@@ -1317,13 +1348,13 @@ private fun OrderLoadErrorSheet(
         ) {
             OrderReadErrorCard(
                 message = message,
-                busy = busy,
+                busy = hostOrExecBusy,
                 retrying = retrying,
                 onRetry = onRetry,
             )
             TextButton(
-                onClick = { if (!busyNow) onDismiss() },
-                enabled = !busy,
+                onClick = { if (!isBusyNow()) onDismiss() },
+                enabled = !hostOrExecBusy,
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 48.dp),

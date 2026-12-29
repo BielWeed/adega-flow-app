@@ -76,6 +76,13 @@ internal fun CategoryEditSheet(
 ) {
     val formKey = "${existing?.id ?: "new"}-$sessionKey"
     val executionState = LocalOperationalExecutionState.current
+    val currentExecutionState by rememberUpdatedState(executionState)
+    val busyNow by rememberUpdatedState(host.busy)
+    val hostOrExecBusy = host.busy || executionState?.busy == true
+    fun isBusyNow(): Boolean =
+        busyNow ||
+            currentExecutionState?.busy == true ||
+            currentExecutionState?.inFlight?.get() == true
     val executionFailureSeq = executionState?.failureSeq ?: 0
     val executionCommitSeq = executionState?.commitSeq ?: 0
     val repo = remember(db) { RoomCatalogRepository(db) }
@@ -93,17 +100,34 @@ internal fun CategoryEditSheet(
     var falhaSeqAoIniciar by rememberSaveable(formKey) { mutableIntStateOf(0) }
     var commitSeqAoIniciar by rememberSaveable(formKey) { mutableIntStateOf(0) }
 
-    LaunchedEffect(executionState, host.busy, salvando, falhaSeqAoIniciar, executionFailureSeq) {
+    LaunchedEffect(executionState, host.busy, executionState?.busy, salvando, falhaSeqAoIniciar, executionFailureSeq) {
         if (executionState == null || !salvando || host.busy) return@LaunchedEffect
+        if (currentExecutionState?.busy == true || currentExecutionState?.inFlight?.get() == true) {
+            return@LaunchedEffect
+        }
         if (executionFailureSeq < falhaSeqAoIniciar) {
             falhaSeqAoIniciar = executionFailureSeq
         } else if (executionFailureSeq != falhaSeqAoIniciar) {
             salvando = false
-            executionState.claimFailure()?.let { saveError = it }
+            currentExecutionState?.claimFailure()?.let { saveError = it }
         }
     }
-    LaunchedEffect(executionState, host.busy, salvando, falhaSeqAoIniciar, executionFailureSeq, commitSeqAoIniciar, executionCommitSeq) {
-        if (executionState == null || !salvando || host.busy || executionFailureSeq != falhaSeqAoIniciar) return@LaunchedEffect
+    LaunchedEffect(
+        executionState,
+        host.busy,
+        executionState?.busy,
+        salvando,
+        falhaSeqAoIniciar,
+        executionFailureSeq,
+        commitSeqAoIniciar,
+        executionCommitSeq,
+    ) {
+        if (executionState == null || !salvando || host.busy || executionFailureSeq != falhaSeqAoIniciar) {
+            return@LaunchedEffect
+        }
+        if (currentExecutionState?.busy == true || currentExecutionState?.inFlight?.get() == true) {
+            return@LaunchedEffect
+        }
         if (executionCommitSeq < commitSeqAoIniciar) {
             commitSeqAoIniciar = executionCommitSeq
         }
@@ -113,16 +137,15 @@ internal fun CategoryEditSheet(
         }
     }
 
-    val busyNow by rememberUpdatedState(host.busy)
     val sheetState = rememberModalBottomSheetState(
         skipPartiallyExpanded = true,
-        confirmValueChange = { target -> target != SheetValue.Hidden || !busyNow },
+        confirmValueChange = { target -> target != SheetValue.Hidden || !isBusyNow() },
     )
     val fechamento = rememberFechamentoDaFolha(
         sheetState = sheetState,
-        podeFechar = !host.busy,
-        onFechar = { if (!busyNow) onDismiss() },
-        podeFecharAoVivo = { !busyNow && executionState?.busy != true },
+        podeFechar = !hostOrExecBusy,
+        onFechar = { if (!isBusyNow()) onDismiss() },
+        podeFecharAoVivo = { !isBusyNow() },
     )
     ModalBottomSheet(
         onDismissRequest = fechamento.aoDispensar,
@@ -153,6 +176,7 @@ internal fun CategoryEditSheet(
             OutlinedTextField(
                 value = name,
                 onValueChange = {
+                    if (isBusyNow()) return@OutlinedTextField
                     salvando = false
                     name = it
                     if (nameError != null) nameError = null
@@ -160,7 +184,7 @@ internal fun CategoryEditSheet(
                 },
                 label = { Text("Nome da categoria") },
                 // O texto digitado durante a gravação nunca iria ao banco.
-                readOnly = host.busy,
+                readOnly = hostOrExecBusy,
                 placeholder = { Text("Ex.: Cervejas, Destilados, Gelo") },
                 singleLine = true,
                 isError = nameError != null,
@@ -182,6 +206,7 @@ internal fun CategoryEditSheet(
             OutlinedTextField(
                 value = sortOrderText,
                 onValueChange = {
+                    if (isBusyNow()) return@OutlinedTextField
                     salvando = false
                     sortOrderText = it
                     if (sortOrderError != null) sortOrderError = null
@@ -189,7 +214,7 @@ internal fun CategoryEditSheet(
                 },
                 label = { Text("Ordem") },
                 // O texto digitado durante a gravação nunca iria ao banco.
-                readOnly = host.busy,
+                readOnly = hostOrExecBusy,
                 placeholder = { Text("0") },
                 singleLine = true,
                 isError = sortOrderError != null,
@@ -216,9 +241,10 @@ internal fun CategoryEditSheet(
                     .heightIn(min = 56.dp)
                     .toggleable(
                         value = active,
-                        enabled = !host.busy,
+                        enabled = !hostOrExecBusy,
                         role = Role.Switch,
                         onValueChange = {
+                            if (isBusyNow()) return@toggleable
                             active = it
                             saveError = null
                         },
@@ -247,7 +273,7 @@ internal fun CategoryEditSheet(
                 }
                 Switch(
                     checked = active,
-                    enabled = !host.busy,
+                    enabled = !hostOrExecBusy,
                     onCheckedChange = null,
                     colors = cardapioSwitchColors(),
                 )
@@ -263,8 +289,9 @@ internal fun CategoryEditSheet(
             }
 
             Button(
-                enabled = !host.busy,
+                enabled = !hostOrExecBusy,
                 onClick = {
+                    if (isBusyNow()) return@Button
                     val trimmedName = name.trim()
                     val resolvedNameError = when {
                         trimmedName.isEmpty() -> "Informe o nome da categoria."
@@ -323,8 +350,8 @@ internal fun CategoryEditSheet(
             }
 
             TextButton(
-                enabled = !host.busy,
-                onClick = { if (!busyNow) onDismiss() },
+                enabled = !hostOrExecBusy,
+                onClick = { if (!isBusyNow()) onDismiss() },
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 48.dp),

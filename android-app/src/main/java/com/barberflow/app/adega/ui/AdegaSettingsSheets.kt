@@ -145,6 +145,22 @@ private class SheetSaveTracker(
  * o banco gravou ou traz o erro/aviso interno para dentro da folha recriada.
  */
 @Composable
+private fun rememberBusyGuard(busy: Boolean): Pair<Boolean, () -> Boolean> {
+    val executionState = LocalOperationalExecutionState.current
+    val currentExecutionState = rememberUpdatedState(executionState)
+    val busyNow = rememberUpdatedState(busy)
+    val busyEffective = busy || executionState?.busy == true
+    val isBusyNow: () -> Boolean = remember(currentExecutionState, busyNow) {
+        {
+            busyNow.value ||
+                currentExecutionState.value?.busy == true ||
+                currentExecutionState.value?.inFlight?.get() == true
+        }
+    }
+    return busyEffective to isBusyNow
+}
+
+@Composable
 private fun rememberSheetSaveTracker(
     busy: Boolean,
     onCommitted: (action: String, claimedNotice: String?) -> Unit,
@@ -152,6 +168,7 @@ private fun rememberSheetSaveTracker(
     claimNoticeOnCommit: (action: String) -> Boolean = { false },
 ): SheetSaveTracker {
     val executionState = LocalOperationalExecutionState.current
+    val currentExecutionState by rememberUpdatedState(executionState)
     val executionFailureSeq = executionState?.failureSeq ?: 0
     val executionCommitSeq = executionState?.commitSeq ?: 0
     var pendingAction by rememberSaveable { mutableStateOf<String?>(null) }
@@ -162,25 +179,40 @@ private fun rememberSheetSaveTracker(
     val currentOnFailed by rememberUpdatedState(onFailed)
     val currentClaimNotice by rememberUpdatedState(claimNoticeOnCommit)
 
-    LaunchedEffect(executionState, busy, pendingAction, failureSeqAtStart, executionFailureSeq) {
+    LaunchedEffect(executionState, busy, executionState?.busy, pendingAction, failureSeqAtStart, executionFailureSeq) {
         val action = pendingAction ?: return@LaunchedEffect
         if (executionState == null || busy) return@LaunchedEffect
+        if (currentExecutionState?.busy == true || currentExecutionState?.inFlight?.get() == true) {
+            return@LaunchedEffect
+        }
         if (executionFailureSeq < failureSeqAtStart) {
             failureSeqAtStart = executionFailureSeq
         } else if (executionFailureSeq != failureSeqAtStart) {
             pendingAction = null
-            executionState.claimFailure()?.let { currentOnFailed(action, it) }
+            currentExecutionState?.claimFailure()?.let { currentOnFailed(action, it) }
         }
     }
-    LaunchedEffect(executionState, busy, pendingAction, failureSeqAtStart, executionFailureSeq, commitSeqAtStart, executionCommitSeq) {
+    LaunchedEffect(
+        executionState,
+        busy,
+        executionState?.busy,
+        pendingAction,
+        failureSeqAtStart,
+        executionFailureSeq,
+        commitSeqAtStart,
+        executionCommitSeq,
+    ) {
         val action = pendingAction ?: return@LaunchedEffect
         if (executionState == null || busy || executionFailureSeq != failureSeqAtStart) return@LaunchedEffect
+        if (currentExecutionState?.busy == true || currentExecutionState?.inFlight?.get() == true) {
+            return@LaunchedEffect
+        }
         if (executionCommitSeq < commitSeqAtStart) {
             commitSeqAtStart = executionCommitSeq
         }
         if (executionCommitSeq != commitSeqAtStart) {
             pendingAction = null
-            val notice = if (currentClaimNotice(action)) executionState.claimNotice() else null
+            val notice = if (currentClaimNotice(action)) currentExecutionState?.claimNotice() else null
             currentOnCommitted(action, notice)
         }
     }
@@ -217,17 +249,16 @@ private fun SettingsModalSheet(
     passoAnterior: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    val executionState = LocalOperationalExecutionState.current
-    val busyNow by rememberUpdatedState(busy)
+    val (busyEffective, isBusyNow) = rememberBusyGuard(busy)
     val sheetState = rememberModalBottomSheetState(
         skipPartiallyExpanded = true,
-        confirmValueChange = { target -> target != SheetValue.Hidden || !busyNow },
+        confirmValueChange = { target -> target != SheetValue.Hidden || !isBusyNow() },
     )
     val fechamento = rememberFechamentoDaFolha(
         sheetState = sheetState,
-        podeFechar = !busy,
-        onFechar = { if (!busyNow) onDismiss() },
-        podeFecharAoVivo = { !busyNow && executionState?.busy != true },
+        podeFechar = !busyEffective,
+        onFechar = { if (!isBusyNow()) onDismiss() },
+        podeFecharAoVivo = { !isBusyNow() },
     )
     ModalBottomSheet(
         onDismissRequest = fechamento.aoDispensar,
@@ -371,6 +402,7 @@ internal fun AdegaNeighborhoodsSheet(
     ) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val (busyEffective, isBusyNow) = rememberBusyGuard(busy)
     // "Taxa para o resto da cidade": em branco = só os bairros da lista; 0,00 = entrega grátis para o resto.
     var cityFeeText by rememberSaveable {
         mutableStateOf(settings.cityDeliveryFeeCents?.let { AdegaMoney.inputText(it) }.orEmpty())
@@ -387,7 +419,7 @@ internal fun AdegaNeighborhoodsSheet(
     var feeError by rememberSaveable { mutableStateOf<String?>(null) }
     var sheetError by rememberSaveable { mutableStateOf<String?>(null) }
     val tracker = rememberSheetSaveTracker(
-        busy = busy,
+        busy = busyEffective,
         onCommitted = { action, _ ->
             if (action == "neighborhood") {
                 editingOpen = false
@@ -407,17 +439,19 @@ internal fun AdegaNeighborhoodsSheet(
     }
 
     val voltarParaBairros = {
-        tracker.clear()
-        editingOpen = false
-        editingId = null
-        nameError = null
-        feeError = null
-        sheetError = null
+        if (!isBusyNow()) {
+            tracker.clear()
+            editingOpen = false
+            editingId = null
+            nameError = null
+            feeError = null
+            sheetError = null
+        }
     }
 
     SettingsModalSheet(
         title = sheetTitle,
-        busy = busy,
+        busy = busyEffective,
         onDismiss = onDismiss,
         passoAnterior = if (editingOpen) voltarParaBairros else null,
     ) {
@@ -429,8 +463,9 @@ internal fun AdegaNeighborhoodsSheet(
             )
 
             OutlinedButton(
-                enabled = !busy,
+                enabled = !busyEffective,
                 onClick = {
+                    if (isBusyNow()) return@OutlinedButton
                     editingId = null
                     editingSortOrder = (neighborhoods.maxOfOrNull { it.sortOrder } ?: 0) + 1
                     nameText = ""
@@ -481,7 +516,8 @@ internal fun AdegaNeighborhoodsSheet(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .heightIn(min = 56.dp)
-                                    .clickable(enabled = !busy, role = Role.Button) {
+                                    .clickable(enabled = !busyEffective, role = Role.Button) {
+                                        if (isBusyNow()) return@clickable
                                         editingId = item.id
                                         editingSortOrder = item.sortOrder
                                         nameText = item.name
@@ -532,6 +568,7 @@ internal fun AdegaNeighborhoodsSheet(
             OutlinedTextField(
                 value = cityFeeText,
                 onValueChange = {
+                    if (isBusyNow()) return@OutlinedTextField
                     tracker.clear()
                     cityFeeText = it
                     cityFeeError = null
@@ -541,7 +578,7 @@ internal fun AdegaNeighborhoodsSheet(
                 prefix = { Text("R$ ") },
                 placeholder = { Text("Em branco = só os bairros da lista") },
                 singleLine = true,
-                enabled = !busy,
+                enabled = !busyEffective,
                 isError = cityFeeError != null,
                 supportingText = {
                     Text(
@@ -559,8 +596,9 @@ internal fun AdegaNeighborhoodsSheet(
             SheetErrorText(citySheetError)
 
             OutlinedButton(
-                enabled = !busy,
+                enabled = !busyEffective,
                 onClick = {
+                    if (isBusyNow()) return@OutlinedButton
                     val trimmed = cityFeeText.trim()
                     // Em branco tira a taxa (null); "0,00" é entrega grátis (0) e não se confunde com o em branco.
                     val parsed = if (trimmed.isEmpty()) null else AdegaMoney.parseBrlCents(trimmed)
@@ -590,11 +628,12 @@ internal fun AdegaNeighborhoodsSheet(
                 Text(text = "Salvar taxa", style = MaterialTheme.typography.labelLarge)
             }
 
-            SheetSecondaryButton(label = "Fechar", enabled = !busy, onClick = onDismiss)
+            SheetSecondaryButton(label = "Fechar", enabled = !busyEffective, onClick = { if (!isBusyNow()) onDismiss() })
         } else {
             OutlinedTextField(
                 value = nameText,
                 onValueChange = {
+                    if (isBusyNow()) return@OutlinedTextField
                     tracker.clear()
                     nameText = it
                     nameError = null
@@ -603,7 +642,7 @@ internal fun AdegaNeighborhoodsSheet(
                 label = { Text("Nome do bairro") },
                 placeholder = { Text("Ex.: Jardim América ou Retirar na loja") },
                 singleLine = true,
-                enabled = !busy,
+                enabled = !busyEffective,
                 isError = nameError != null,
                 supportingText = nameError?.let { msg ->
                     {
@@ -623,6 +662,7 @@ internal fun AdegaNeighborhoodsSheet(
             OutlinedTextField(
                 value = feeText,
                 onValueChange = {
+                    if (isBusyNow()) return@OutlinedTextField
                     tracker.clear()
                     feeText = it
                     feeError = null
@@ -632,7 +672,7 @@ internal fun AdegaNeighborhoodsSheet(
                 prefix = { Text("R$ ") },
                 placeholder = { Text("7,00") },
                 singleLine = true,
-                enabled = !busy,
+                enabled = !busyEffective,
                 isError = feeError != null,
                 supportingText = feeError?.let { msg ->
                     {
@@ -657,16 +697,20 @@ internal fun AdegaNeighborhoodsSheet(
                     "Pausado: o robô não oferece este bairro."
                 },
                 checked = active,
-                enabled = !busy,
-                onCheckedChange = { active = it },
+                enabled = !busyEffective,
+                onCheckedChange = {
+                    if (isBusyNow()) return@SheetSwitchRow
+                    active = it
+                },
             )
 
             SheetErrorText(sheetError)
 
             SheetPrimaryButton(
                 label = "Salvar",
-                enabled = !busy,
+                enabled = !busyEffective,
                 onClick = {
+                    if (isBusyNow()) return@SheetPrimaryButton
                     val trimmedName = nameText.trim()
                     val parsedFee = AdegaMoney.parseBrlCents(feeText)
                     val nextNameError = when {
@@ -713,7 +757,7 @@ internal fun AdegaNeighborhoodsSheet(
 
             SheetSecondaryButton(
                 label = "Voltar",
-                enabled = !busy,
+                enabled = !busyEffective,
                 onClick = voltarParaBairros,
             )
         }
@@ -732,18 +776,19 @@ internal fun AdegaMinOrderSheet(
     ) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val (busyEffective, isBusyNow) = rememberBusyGuard(busy)
     var amountText by rememberSaveable {
         mutableStateOf(AdegaMoney.inputText(settings.minOrderCents))
     }
     var amountError by rememberSaveable { mutableStateOf<String?>(null) }
     var sheetError by rememberSaveable { mutableStateOf<String?>(null) }
     val tracker = rememberSheetSaveTracker(
-        busy = busy,
+        busy = busyEffective,
         onCommitted = { _, _ -> onDismiss() },
         onFailed = { _, message -> sheetError = message },
     )
 
-    SettingsModalSheet(title = "Pedido mínimo", busy = busy, onDismiss = onDismiss) {
+    SettingsModalSheet(title = "Pedido mínimo", busy = busyEffective, onDismiss = onDismiss) {
         Text(
             text = "Valor mínimo dos itens para fechar o pedido. Use 0,00 para não exigir mínimo.",
             style = MaterialTheme.typography.bodySmall,
@@ -753,6 +798,7 @@ internal fun AdegaMinOrderSheet(
         OutlinedTextField(
             value = amountText,
             onValueChange = {
+                if (isBusyNow()) return@OutlinedTextField
                 tracker.clear()
                 amountText = it
                 amountError = null
@@ -762,7 +808,7 @@ internal fun AdegaMinOrderSheet(
             prefix = { Text("R$ ") },
             placeholder = { Text("30,00") },
             singleLine = true,
-            enabled = !busy,
+            enabled = !busyEffective,
             isError = amountError != null,
             supportingText = amountError?.let { msg ->
                 {
@@ -783,8 +829,9 @@ internal fun AdegaMinOrderSheet(
 
         SheetPrimaryButton(
             label = "Salvar",
-            enabled = !busy,
+            enabled = !busyEffective,
             onClick = {
+                if (isBusyNow()) return@SheetPrimaryButton
                 val parsed = AdegaMoney.parseBrlCents(amountText)
                 if (parsed == null) {
                     amountError = INVALID_MONEY_MESSAGE
@@ -808,7 +855,7 @@ internal fun AdegaMinOrderSheet(
             },
         )
 
-        SheetSecondaryButton(label = "Cancelar", enabled = !busy, onClick = onDismiss)
+        SheetSecondaryButton(label = "Cancelar", enabled = !busyEffective, onClick = { if (!isBusyNow()) onDismiss() })
     }
 }
 
@@ -824,18 +871,19 @@ internal fun AdegaDeliveryTimeSheet(
     ) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val (busyEffective, isBusyNow) = rememberBusyGuard(busy)
     var minText by rememberSaveable { mutableStateOf(settings.estimatedDeliveryMinMinutes.toString()) }
     var maxText by rememberSaveable { mutableStateOf(settings.estimatedDeliveryMaxMinutes.toString()) }
     var minError by rememberSaveable { mutableStateOf<String?>(null) }
     var maxError by rememberSaveable { mutableStateOf<String?>(null) }
     var sheetError by rememberSaveable { mutableStateOf<String?>(null) }
     val tracker = rememberSheetSaveTracker(
-        busy = busy,
+        busy = busyEffective,
         onCommitted = { _, _ -> onDismiss() },
         onFailed = { _, message -> sheetError = message },
     )
 
-    SettingsModalSheet(title = "Tempo de entrega", busy = busy, onDismiss = onDismiss) {
+    SettingsModalSheet(title = "Tempo de entrega", busy = busyEffective, onDismiss = onDismiss) {
         Text(
             text = "Prazo médio informado ao cliente em minutos (entre 1 e 600).",
             style = MaterialTheme.typography.bodySmall,
@@ -845,6 +893,7 @@ internal fun AdegaDeliveryTimeSheet(
         OutlinedTextField(
             value = minText,
             onValueChange = {
+                if (isBusyNow()) return@OutlinedTextField
                 tracker.clear()
                 minText = it
                 minError = null
@@ -853,7 +902,7 @@ internal fun AdegaDeliveryTimeSheet(
             label = { Text("Mínimo (minutos)") },
             placeholder = { Text("30") },
             singleLine = true,
-            enabled = !busy,
+            enabled = !busyEffective,
             isError = minError != null,
             supportingText = minError?.let { msg ->
                 {
@@ -873,6 +922,7 @@ internal fun AdegaDeliveryTimeSheet(
         OutlinedTextField(
             value = maxText,
             onValueChange = {
+                if (isBusyNow()) return@OutlinedTextField
                 tracker.clear()
                 maxText = it
                 maxError = null
@@ -881,7 +931,7 @@ internal fun AdegaDeliveryTimeSheet(
             label = { Text("Máximo (minutos)") },
             placeholder = { Text("45") },
             singleLine = true,
-            enabled = !busy,
+            enabled = !busyEffective,
             isError = maxError != null,
             supportingText = maxError?.let { msg ->
                 {
@@ -902,8 +952,9 @@ internal fun AdegaDeliveryTimeSheet(
 
         SheetPrimaryButton(
             label = "Salvar",
-            enabled = !busy,
+            enabled = !busyEffective,
             onClick = {
+                if (isBusyNow()) return@SheetPrimaryButton
                 val min = minText.trim().toIntOrNull()
                 val max = maxText.trim().toIntOrNull()
                 val nextMinError = if (min == null || min !in 1..600) {
@@ -941,7 +992,7 @@ internal fun AdegaDeliveryTimeSheet(
             },
         )
 
-        SheetSecondaryButton(label = "Cancelar", enabled = !busy, onClick = onDismiss)
+        SheetSecondaryButton(label = "Cancelar", enabled = !busyEffective, onClick = { if (!isBusyNow()) onDismiss() })
     }
 }
 
@@ -958,13 +1009,14 @@ internal fun AdegaPixSheet(
     ) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val (busyEffective, isBusyNow) = rememberBusyGuard(busy)
     var keyText by rememberSaveable { mutableStateOf(settings.pixKey) }
     var holderText by rememberSaveable { mutableStateOf(settings.pixHolderName) }
     var keyError by rememberSaveable { mutableStateOf<String?>(null) }
     var holderError by rememberSaveable { mutableStateOf<String?>(null) }
     var sheetError by rememberSaveable { mutableStateOf<String?>(null) }
     val tracker = rememberSheetSaveTracker(
-        busy = busy,
+        busy = busyEffective,
         onCommitted = { _, _ -> onDismiss() },
         onFailed = { _, message -> sheetError = message },
     )
@@ -989,7 +1041,7 @@ internal fun AdegaPixSheet(
         else -> normalizePixKey(trimmedPreview)
     }
 
-    SettingsModalSheet(title = "Pix com a chave da loja", busy = busy, onDismiss = onDismiss) {
+    SettingsModalSheet(title = "Pix com a chave da loja", busy = busyEffective, onDismiss = onDismiss) {
         Text(
             text = "O robô envia esta chave quando o cliente escolhe Pix. Deixe vazio para remover.",
             style = MaterialTheme.typography.bodySmall,
@@ -999,6 +1051,7 @@ internal fun AdegaPixSheet(
         OutlinedTextField(
             value = keyText,
             onValueChange = {
+                if (isBusyNow()) return@OutlinedTextField
                 tracker.clear()
                 keyText = it
                 keyError = null
@@ -1007,7 +1060,7 @@ internal fun AdegaPixSheet(
             label = { Text("Chave Pix") },
             placeholder = { Text("CPF, CNPJ, celular, e-mail ou aleatória") },
             singleLine = true,
-            enabled = !busy,
+            enabled = !busyEffective,
             isError = shownKeyError != null,
             supportingText = {
                 val msg = shownKeyError
@@ -1036,6 +1089,7 @@ internal fun AdegaPixSheet(
         OutlinedTextField(
             value = holderText,
             onValueChange = {
+                if (isBusyNow()) return@OutlinedTextField
                 tracker.clear()
                 holderText = it
                 holderError = null
@@ -1044,7 +1098,7 @@ internal fun AdegaPixSheet(
             label = { Text("Nome do titular") },
             placeholder = { Text("Ex.: José da Silva") },
             singleLine = true,
-            enabled = !busy,
+            enabled = !busyEffective,
             isError = holderError != null,
             supportingText = holderError?.let { msg ->
                 {
@@ -1065,8 +1119,9 @@ internal fun AdegaPixSheet(
 
         SheetPrimaryButton(
             label = "Salvar",
-            enabled = !busy,
+            enabled = !busyEffective,
             onClick = {
+                if (isBusyNow()) return@SheetPrimaryButton
                 val trimmedKey = keyText.trim()
                 val trimmedHolder = holderText.trim()
                 val nextHolderError = when {
@@ -1118,7 +1173,7 @@ internal fun AdegaPixSheet(
             },
         )
 
-        SheetSecondaryButton(label = "Cancelar", enabled = !busy, onClick = onDismiss)
+        SheetSecondaryButton(label = "Cancelar", enabled = !busyEffective, onClick = { if (!isBusyNow()) onDismiss() })
     }
 }
 
@@ -1144,6 +1199,7 @@ internal fun AdegaStoreHoursSheet(
     ) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val (busyEffective, isBusyNow) = rememberBusyGuard(busy)
     var editingOpen by rememberSaveable { mutableStateOf(false) }
     var editingId by rememberSaveable { mutableStateOf<String?>(null) }
     // "Salvar" volta para a lista e deixa o "Remover" do último turno sob o dedo: os dois dividem o guarda.
@@ -1155,7 +1211,7 @@ internal fun AdegaStoreHoursSheet(
     var sheetError by rememberSaveable { mutableStateOf<String?>(null) }
     var sheetNotice by rememberSaveable { mutableStateOf<String?>(null) }
     val tracker = rememberSheetSaveTracker(
-        busy = busy,
+        busy = busyEffective,
         claimNoticeOnCommit = { it == "toggle" },
         onCommitted = { action, claimedNotice ->
             when (action) {
@@ -1178,16 +1234,18 @@ internal fun AdegaStoreHoursSheet(
     }
 
     val voltarParaTurnos = {
-        tracker.clear()
-        editingOpen = false
-        editingId = null
-        activeTile = 0
-        sheetError = null
+        if (!isBusyNow()) {
+            tracker.clear()
+            editingOpen = false
+            editingId = null
+            activeTile = 0
+            sheetError = null
+        }
     }
 
     SettingsModalSheet(
         title = sheetTitle,
-        busy = busy,
+        busy = busyEffective,
         onDismiss = onDismiss,
         passoAnterior = if (editingOpen) voltarParaTurnos else null,
     ) {
@@ -1200,8 +1258,9 @@ internal fun AdegaStoreHoursSheet(
                     "Desligado: você abre e fecha a adega manualmente."
                 },
                 checked = settings.useSchedule,
-                enabled = !busy,
+                enabled = !busyEffective,
                 onCheckedChange = { checked ->
+                    if (isBusyNow()) return@SheetSwitchRow
                     sheetError = null
                     sheetNotice = null
                     tracker.arm("toggle")
@@ -1220,8 +1279,9 @@ internal fun AdegaStoreHoursSheet(
             )
 
             OutlinedButton(
-                enabled = !busy,
+                enabled = !busyEffective,
                 onClick = {
+                    if (isBusyNow()) return@OutlinedButton
                     editingId = null
                     selectedDay = 1
                     openMinute = null
@@ -1268,7 +1328,8 @@ internal fun AdegaStoreHoursSheet(
                                 principal = {
                                     Column(
                                         modifier = Modifier
-                                            .clickable(enabled = !busy, role = Role.Button) {
+                                            .clickable(enabled = !busyEffective, role = Role.Button) {
+                                                if (isBusyNow()) return@clickable
                                                 editingId = shift.id
                                                 selectedDay = shift.dayOfWeek
                                                 openMinute = shift.openMinute
@@ -1295,9 +1356,10 @@ internal fun AdegaStoreHoursSheet(
                                 },
                                 lateral = {
                                     TextButton(
-                                        enabled = !busy,
+                                        enabled = !busyEffective,
                                         onClick = {
                                             shiftTapGuard.tap {
+                                                if (isBusyNow()) return@tap
                                                 sheetError = null
                                                 sheetNotice = null
                                                 tracker.arm("delete")
@@ -1338,7 +1400,7 @@ internal fun AdegaStoreHoursSheet(
                 )
             }
 
-            SheetSecondaryButton(label = "Fechar", enabled = !busy, onClick = onDismiss)
+            SheetSecondaryButton(label = "Fechar", enabled = !busyEffective, onClick = { if (!isBusyNow()) onDismiss() })
         } else {
             Column(
                 modifier = Modifier.fillMaxWidth(),
@@ -1382,9 +1444,10 @@ internal fun AdegaStoreHoursSheet(
                                         .semantics { contentDescription = option.fullName }
                                         .selectable(
                                             selected = selected,
-                                            enabled = !busy,
+                                            enabled = !busyEffective,
                                             role = Role.RadioButton,
                                             onClick = {
+                                                if (isBusyNow()) return@selectable
                                                 selectedDay = option.dayOfWeek
                                                 sheetError = null
                                             },
@@ -1434,9 +1497,10 @@ internal fun AdegaStoreHoursSheet(
                                         .semantics { contentDescription = option.fullName }
                                         .selectable(
                                             selected = selected,
-                                            enabled = !busy,
+                                            enabled = !busyEffective,
                                             role = Role.RadioButton,
                                             onClick = {
+                                                if (isBusyNow()) return@selectable
                                                 selectedDay = option.dayOfWeek
                                                 sheetError = null
                                             },
@@ -1489,8 +1553,9 @@ internal fun AdegaStoreHoursSheet(
                 secondMinute = currentClose,
                 secondHint = closeHint,
                 activeIndex = activeTile,
-                enabled = !busy,
+                enabled = !busyEffective,
                 onSelectTile = { index ->
+                    if (isBusyNow()) return@ClockTilePair
                     activeTile = index
                     sheetError = null
                 },
@@ -1499,8 +1564,9 @@ internal fun AdegaStoreHoursSheet(
             ClockPicker(
                 title = if (activeTile == 0) "Hora de abrir" else "Hora de fechar",
                 selectedMinute = if (activeTile == 0) currentOpen else currentClose,
-                enabled = !busy,
+                enabled = !busyEffective,
                 onChange = { nextMinute ->
+                    if (isBusyNow()) return@ClockPicker
                     sheetError = null
                     if (activeTile == 0) {
                         // Só avança automaticamente ao definir a hora de abrir de um turno novo ainda sem fechamento.
@@ -1519,9 +1585,10 @@ internal fun AdegaStoreHoursSheet(
 
             SheetPrimaryButton(
                 label = "Salvar",
-                enabled = !busy,
+                enabled = !busyEffective,
                 onClick = {
                     shiftTapGuard.tap {
+                        if (isBusyNow()) return@tap
                         val open = openMinute
                         val close = closeMinute
                         when {
@@ -1569,7 +1636,7 @@ internal fun AdegaStoreHoursSheet(
 
             SheetSecondaryButton(
                 label = "Voltar",
-                enabled = !busy,
+                enabled = !busyEffective,
                 onClick = voltarParaTurnos,
             )
         }
@@ -1588,6 +1655,7 @@ internal fun AdegaAlcoholCutoffSheet(
     ) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val (busyEffective, isBusyNow) = rememberBusyGuard(busy)
     // Em StoreSettings, álcool é permitido de alcoholStartMinute até alcoholEndMinute;
     // portanto o corte (parar de vender) começa em alcoholEndMinute e termina em alcoholStartMinute.
     var enabled by rememberSaveable { mutableStateOf(settings.alcoholCutoffEnabled) }
@@ -1596,21 +1664,22 @@ internal fun AdegaAlcoholCutoffSheet(
     var activeTile by rememberSaveable { mutableIntStateOf(0) }
     var sheetError by rememberSaveable { mutableStateOf<String?>(null) }
     val tracker = rememberSheetSaveTracker(
-        busy = busy,
+        busy = busyEffective,
         onCommitted = { _, _ -> onDismiss() },
         onFailed = { _, message -> sheetError = message },
     )
 
-    val pickerEnabled = !busy && enabled
+    val pickerEnabled = !busyEffective && enabled
     val resumeHint = if (resumeMinute < stopMinute) "dia seguinte" else null
 
-    SettingsModalSheet(title = "Parar álcool a partir de", busy = busy, onDismiss = onDismiss) {
+    SettingsModalSheet(title = "Parar álcool a partir de", busy = busyEffective, onDismiss = onDismiss) {
         SheetSwitchRow(
             title = "Parar venda de álcool neste horário",
             subtitle = "Durante o corte, o robô continua vendendo itens sem álcool.",
             checked = enabled,
-            enabled = !busy,
+            enabled = !busyEffective,
             onCheckedChange = {
+                if (isBusyNow()) return@SheetSwitchRow
                 enabled = it
                 sheetError = null
             },
@@ -1625,6 +1694,7 @@ internal fun AdegaAlcoholCutoffSheet(
             activeIndex = activeTile,
             enabled = pickerEnabled,
             onSelectTile = { index ->
+                if (isBusyNow()) return@ClockTilePair
                 activeTile = index
                 sheetError = null
             },
@@ -1635,6 +1705,7 @@ internal fun AdegaAlcoholCutoffSheet(
             selectedMinute = if (activeTile == 0) stopMinute else resumeMinute,
             enabled = pickerEnabled,
             onChange = { nextMinute ->
+                if (isBusyNow()) return@ClockPicker
                 sheetError = null
                 if (activeTile == 0) {
                     stopMinute = nextMinute
@@ -1648,8 +1719,9 @@ internal fun AdegaAlcoholCutoffSheet(
 
         SheetPrimaryButton(
             label = "Salvar",
-            enabled = !busy,
+            enabled = !busyEffective,
             onClick = {
+                if (isBusyNow()) return@SheetPrimaryButton
                 if (!enabled) {
                     sheetError = null
                     tracker.arm()
@@ -1700,7 +1772,7 @@ internal fun AdegaAlcoholCutoffSheet(
             },
         )
 
-        SheetSecondaryButton(label = "Cancelar", enabled = !busy, onClick = onDismiss)
+        SheetSecondaryButton(label = "Cancelar", enabled = !busyEffective, onClick = { if (!isBusyNow()) onDismiss() })
     }
 }
 
@@ -1716,16 +1788,17 @@ internal fun AdegaStoreNameSheet(
     ) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val (busyEffective, isBusyNow) = rememberBusyGuard(busy)
     var nameText by rememberSaveable { mutableStateOf(settings.storeName) }
     var nameError by rememberSaveable { mutableStateOf<String?>(null) }
     var sheetError by rememberSaveable { mutableStateOf<String?>(null) }
     val tracker = rememberSheetSaveTracker(
-        busy = busy,
+        busy = busyEffective,
         onCommitted = { _, _ -> onDismiss() },
         onFailed = { _, message -> sheetError = message },
     )
 
-    SettingsModalSheet(title = "Nome da adega", busy = busy, onDismiss = onDismiss) {
+    SettingsModalSheet(title = "Nome da adega", busy = busyEffective, onDismiss = onDismiss) {
         Text(
             text = "Aparece no topo da tela e nas mensagens do robô.",
             style = MaterialTheme.typography.bodySmall,
@@ -1735,6 +1808,7 @@ internal fun AdegaStoreNameSheet(
         OutlinedTextField(
             value = nameText,
             onValueChange = {
+                if (isBusyNow()) return@OutlinedTextField
                 tracker.clear()
                 nameText = it
                 nameError = null
@@ -1743,7 +1817,7 @@ internal fun AdegaStoreNameSheet(
             label = { Text("Nome da adega") },
             placeholder = { Text("Ex.: Adega do Zé") },
             singleLine = true,
-            enabled = !busy,
+            enabled = !busyEffective,
             isError = nameError != null,
             supportingText = nameError?.let { msg ->
                 {
@@ -1764,8 +1838,9 @@ internal fun AdegaStoreNameSheet(
 
         SheetPrimaryButton(
             label = "Salvar",
-            enabled = !busy,
+            enabled = !busyEffective,
             onClick = {
+                if (isBusyNow()) return@SheetPrimaryButton
                 val trimmed = nameText.trim()
                 when {
                     trimmed.isEmpty() -> {
@@ -1796,6 +1871,6 @@ internal fun AdegaStoreNameSheet(
             },
         )
 
-        SheetSecondaryButton(label = "Cancelar", enabled = !busy, onClick = onDismiss)
+        SheetSecondaryButton(label = "Cancelar", enabled = !busyEffective, onClick = { if (!isBusyNow()) onDismiss() })
     }
 }

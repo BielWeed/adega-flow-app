@@ -121,6 +121,8 @@ fun TestarRoboDialog(
         if (bubbles.isEmpty()) {
             scrollState.scrollTo(0)
         } else {
+            // Antes da primeira medida o ScrollState diz Int.MAX_VALUE: ainda não dá para saber até onde rolar.
+            if (scrollState.maxValue == Int.MAX_VALUE) return@LaunchedEffect
             scrollState.animateScrollTo(scrollState.maxValue)
         }
     }
@@ -437,7 +439,7 @@ private fun SimulatorMediaButton(
         onClick = onClick,
         modifier = Modifier.heightIn(min = 48.dp),
         shape = RoundedCornerShape(12.dp),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
         colors = ButtonDefaults.outlinedButtonColors(
             containerColor = MaterialTheme.colorScheme.surface,
             contentColor = MaterialTheme.colorScheme.onSurface,

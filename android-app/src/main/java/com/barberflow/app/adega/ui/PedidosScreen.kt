@@ -43,6 +43,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -67,6 +68,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import com.barberflow.app.BuildConfig
+import com.barberflow.app.LocalOperationalExecutionState
 import com.barberflow.app.activation.TRIAL_EXPIRED_MESSAGE
 import com.barberflow.app.activation.paidBannerText
 import com.barberflow.app.activation.paidExpiredMessage
@@ -168,6 +170,14 @@ private fun adegaGreetingFor(time: LocalTime): String = when (time.hour) {
 @Composable
 internal fun PedidosScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
     val context = LocalContext.current
+    val executionState = LocalOperationalExecutionState.current
+    val currentExecutionState by rememberUpdatedState(executionState)
+    val busyNow by rememberUpdatedState(host.busy)
+    val hostOrExecBusy = host.busy || executionState?.busy == true
+    fun isBusyNow(): Boolean =
+        busyNow ||
+            currentExecutionState?.busy == true ||
+            currentExecutionState?.inFlight?.get() == true
     val orderStore = remember(db) { OrderStore(db) }
     val storeRepo = remember(db) { RoomStoreRepository(db) }
     val robotStatus by rememberRobotStatus(db)
@@ -181,7 +191,7 @@ internal fun PedidosScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
             while (true) {
                 val now = pedidosNowEpochMs()
                 nowEpochMs = now
-                delay(millisUntilNextMinute(now))
+                withContext(Dispatchers.Main.immediate) { delay(millisUntilNextMinute(now)) }
             }
         }
     }
@@ -332,7 +342,7 @@ internal fun PedidosScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
             TabHeader(
                 overline = dateHeader,
                 title = greeting,
-                onOpenInstalacao = host::openInstalacao,
+                onOpenInstalacao = { if (!isBusyNow()) host.openInstalacao() },
             )
         }
 
@@ -340,10 +350,11 @@ internal fun PedidosScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
             StatusChipsRow(
                 robotStatus = robotStatus,
                 storeStatus = storeStatus,
-                busy = host.busy,
-                onRobotClick = { host.navigate(Destination.RoboGuia) },
+                busy = hostOrExecBusy,
+                onRobotClick = { if (!isBusyNow()) host.navigate(Destination.RoboGuia) },
                 onStoreClick = {
                     tapGuard.tap {
+                        if (isBusyNow()) return@tap
                         val currentSettings = storeSettingsOrNull
                         if (currentSettings != null) {
                             val nextOpen = !currentSettings.isOpen
@@ -375,8 +386,10 @@ internal fun PedidosScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
                     PedidosActionBanner(
                         text = TIMEZONE_MISMATCH_TEXT,
                         actionLabel = "Conferir",
-                        onClick = { host.navigate(Destination.InstalacaoItem(InstallItem.FUNCIONAMENTO)) },
-                        enabled = !host.busy,
+                        onClick = {
+                            if (!isBusyNow()) host.navigate(Destination.InstalacaoItem(InstallItem.FUNCIONAMENTO))
+                        },
+                        enabled = !hostOrExecBusy,
                     )
                 }
             }
@@ -388,6 +401,7 @@ internal fun PedidosScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
                         text = banner.text,
                         actionLabel = banner.actionLabel,
                         onClick = {
+                            if (isBusyNow()) return@PedidosActionBanner
                             if (tryAcquireTapWindow(shareCodeTapGuard, SystemClock.elapsedRealtime())) {
                                 val code = robotStatus?.deviceCode
                                 // Sem aplicativo para enviar, cai na tela de Ativação, que tem o botão Copiar.
@@ -395,7 +409,7 @@ internal fun PedidosScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
                                 else host.navigate(Destination.InstalacaoItem(InstallItem.ATIVACAO))
                             }
                         },
-                        enabled = !host.busy,
+                        enabled = !hostOrExecBusy,
                     )
                 }
             }
@@ -407,8 +421,10 @@ internal fun PedidosScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
                         text = banner.text,
                         actionLabel = banner.actionLabel,
                         highlighted = banner.highlighted,
-                        onClick = { host.navigate(Destination.InstalacaoItem(InstallItem.ATIVACAO)) },
-                        enabled = !host.busy,
+                        onClick = {
+                            if (!isBusyNow()) host.navigate(Destination.InstalacaoItem(InstallItem.ATIVACAO))
+                        },
+                        enabled = !hostOrExecBusy,
                     )
                 }
             }
@@ -424,8 +440,8 @@ internal fun PedidosScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     TextButton(
-                        onClick = enableAlerts,
-                        enabled = !host.busy,
+                        onClick = { if (!isBusyNow()) enableAlerts() },
+                        enabled = !hostOrExecBusy,
                         modifier = Modifier.heightIn(min = 48.dp),
                     ) {
                         Text(text = line.actionLabel, style = MaterialTheme.typography.labelLarge)
@@ -439,8 +455,10 @@ internal fun PedidosScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
                 PedidosActionBanner(
                     text = UPDATE_BANNER_TITLE,
                     actionLabel = "Ver",
-                    onClick = { host.navigate(Destination.InstalacaoItem(InstallItem.ATUALIZACOES)) },
-                    enabled = !host.busy,
+                    onClick = {
+                        if (!isBusyNow()) host.navigate(Destination.InstalacaoItem(InstallItem.ATUALIZACOES))
+                    },
+                    enabled = !hostOrExecBusy,
                 )
             }
         }
@@ -455,8 +473,8 @@ internal fun PedidosScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
                 OrdersSectionHeader(
                     newCount = board.newCount,
                     showClosedToday = showClosedToday,
-                    onToggleClosedToday = { showClosedToday = !showClosedToday },
-                    enabled = !host.busy,
+                    onToggleClosedToday = { if (!isBusyNow()) showClosedToday = !showClosedToday },
+                    enabled = !hostOrExecBusy,
                 )
             }
         }
@@ -489,10 +507,11 @@ internal fun PedidosScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
                     otherOpenOrderNumber = otherOpenByOrderId[order.id],
                     nowEpochMs = nowEpochMs,
                     zone = zone,
-                    busy = host.busy,
-                    onOpenSheet = { selectedOrderId = order.id },
+                    busy = hostOrExecBusy,
+                    onOpenSheet = { if (!isBusyNow()) selectedOrderId = order.id },
                     onAccept = {
                         tapGuard.tap {
+                            if (isBusyNow()) return@tap
                             host.execute {
                                 val result = finishDespiteRotation {
                                     orderStore.moveStatus(
@@ -517,6 +536,7 @@ internal fun PedidosScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
                     },
                     onReject = {
                         tapGuard.tap {
+                            if (isBusyNow()) return@tap
                             // Evita que o segundo toque caia em "Recusar pedido" no diálogo que acabou de abrir.
                             tapGuard.screenChanged()
                             rejectCandidateId = order.id
@@ -525,6 +545,7 @@ internal fun PedidosScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
                     },
                     onNotifyCustomer = {
                         tapGuard.tap {
+                            if (isBusyNow()) return@tap
                             host.execute {
                                 val full = orderStore.order(order.id)
                                     ?: throw FeedbackNotice(ORDER_ALREADY_CHANGED_MESSAGE)
@@ -581,8 +602,8 @@ internal fun PedidosScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
                         otherOpenOrderNumber = otherOpenByOrderId[order.id],
                         nowEpochMs = nowEpochMs,
                         zone = zone,
-                        busy = host.busy,
-                        onOpenSheet = { selectedOrderId = order.id },
+                        busy = hostOrExecBusy,
+                        onOpenSheet = { if (!isBusyNow()) selectedOrderId = order.id },
                         onAccept = {},
                         onReject = {},
                         onNotifyCustomer = {},
@@ -618,7 +639,7 @@ internal fun PedidosScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
     rejectCandidateId?.let { candidateId ->
         AlertDialog(
             onDismissRequest = {
-                if (!host.busy) {
+                if (!isBusyNow()) {
                     tapGuard.screenChanged()
                     rejectCandidateId = null
                 }
@@ -634,9 +655,10 @@ internal fun PedidosScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
             },
             confirmButton = {
                 TextButton(
-                    enabled = !host.busy,
+                    enabled = !hostOrExecBusy,
                     onClick = {
                         tapGuard.tap {
+                            if (isBusyNow()) return@tap
                             rejectCandidateId = null
                             host.execute {
                                 val result = finishDespiteRotation {
@@ -667,10 +689,12 @@ internal fun PedidosScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
             },
             dismissButton = {
                 TextButton(
-                    enabled = !host.busy,
+                    enabled = !hostOrExecBusy,
                     onClick = {
-                        tapGuard.screenChanged()
-                        rejectCandidateId = null
+                        if (!isBusyNow()) {
+                            tapGuard.screenChanged()
+                            rejectCandidateId = null
+                        }
                     },
                 ) {
                     Text("Voltar")
@@ -703,7 +727,10 @@ private fun StatusChipsRow(
             enabled = !busy,
             shape = CircleShape,
             color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            border = BorderStroke(
+                1.dp,
+                if (!busy) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.outlineVariant,
+            ),
             modifier = Modifier.heightIn(min = 44.dp),
         ) {
             Row(
@@ -1459,7 +1486,10 @@ private fun OrderRejectButton(
         onClick = onClick,
         enabled = enabled,
         shape = RoundedCornerShape(12.dp),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        border = BorderStroke(
+            1.dp,
+            if (enabled) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.outlineVariant,
+        ),
         colors = ButtonDefaults.outlinedButtonColors(
             contentColor = MaterialTheme.colorScheme.onSurface,
         ),

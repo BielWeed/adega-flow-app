@@ -157,7 +157,10 @@ private fun ClockTile(
     val border = if (active) {
         BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
     } else {
-        BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        BorderStroke(
+            1.dp,
+            if (enabled) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.outlineVariant,
+        )
     }
     val labelColor = when {
         active -> MaterialTheme.colorScheme.primary
@@ -292,7 +295,10 @@ internal fun ClockPicker(
                                 border = if (selected) {
                                     null
                                 } else {
-                                    BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                                    BorderStroke(
+                                        1.dp,
+                                        if (enabled) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.outlineVariant,
+                                    )
                                 },
                                 modifier = Modifier
                                     .weight(1f)
