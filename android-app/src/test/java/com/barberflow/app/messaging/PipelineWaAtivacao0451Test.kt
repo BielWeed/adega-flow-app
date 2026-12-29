@@ -355,7 +355,7 @@ class PipelineWaAtivacao0451Test {
         val accepted = listOf(
             "teste adega flow",
             "*TESTE ADEGA FLOW*",
-            "teste\u200Badega\u3164 flow!",
+            "tes\u200Bte ade\u3164ga flow!",
             "\u00A0Teste\u202Fadega\u2060 flow\uFEFF",
             "teste\uDB40\uDC20 adega flow",
             "teste\u00AD\u034F\u180E\u2061\uFE0E adega flow",
