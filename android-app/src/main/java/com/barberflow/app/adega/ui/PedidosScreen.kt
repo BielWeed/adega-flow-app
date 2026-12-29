@@ -96,7 +96,7 @@ import com.barberflow.app.messaging.RobotAlertsState
 import com.barberflow.app.messaging.RobotStatus
 import com.barberflow.app.messaging.rememberEnableAlerts
 import com.barberflow.app.messaging.rememberRobotStatus
-import com.barberflow.app.safeDatabaseFlow
+import com.barberflow.app.distinctSafeDatabaseFlow
 import com.barberflow.app.screens.AppData
 import com.barberflow.app.screens.ScreenHost
 import com.barberflow.app.ui.AoLadoOuEmbaixo
@@ -193,12 +193,13 @@ internal fun PedidosScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
     var readRetry by remember(orderStore) { mutableIntStateOf(0) }
     var readFailed by remember(orderStore, readRetry) { mutableStateOf(false) }
     val onReadFailure: () -> Unit = { readFailed = true }
+    var showClosedToday by rememberSaveable { mutableStateOf(false) }
     val ordersFlow = remember(orderStore, zoneLoaded, businessDate, zone, readRetry) {
         if (!zoneLoaded) {
             emptyFlow()
         } else {
             val fromEpochMs = ordersBoardFrom(nowEpochMs, zone)
-            safeDatabaseFlow(
+            distinctSafeDatabaseFlow(
                 {
                     combine(
                         orderStore.observeOpenOrders(),
@@ -219,17 +220,17 @@ internal fun PedidosScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
         if (!zoneLoaded) {
             emptyFlow()
         } else {
-            safeDatabaseFlow({ orderStore.observeLastSaleDay(ordersBoardFrom(nowEpochMs, zone), zone) })
+            distinctSafeDatabaseFlow({ orderStore.observeLastSaleDay(ordersBoardFrom(nowEpochMs, zone), zone) })
         }
     }.collectAsState(initial = null)
     val lastSale = remember(lastSaleDay) { lastSaleDay?.let(::buildLastSale) }
 
     val storeSettingsOrNull: StoreSettings? by remember(storeRepo, readRetry) {
-        safeDatabaseFlow({ storeRepo.observeSettings() }, onReadFailure)
+        distinctSafeDatabaseFlow({ storeRepo.observeSettings() }, onReadFailure)
     }.collectAsState(initial = null)
 
     val storeHoursOrNull: List<StoreHours>? by remember(storeRepo, readRetry) {
-        safeDatabaseFlow({ storeRepo.observeHours() }, onReadFailure)
+        distinctSafeDatabaseFlow({ storeRepo.observeHours() }, onReadFailure)
     }.collectAsState(initial = null)
 
     // Só avalia "Loja aberta / Fora do horário / Loja fechada" depois de ler fuso, configuração e turnos:
@@ -257,6 +258,57 @@ internal fun PedidosScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
         )
     }
 
+    val visibleOrders = remember(board.queue, board.closedToday, showClosedToday) {
+        val entries = if (showClosedToday) board.queue + board.closedToday else board.queue
+        entries.map { it.order }.distinctBy { it.id }
+    }
+    val visibleOrderIds = remember(visibleOrders) { visibleOrders.map { it.id } }
+    var itemsByOrderId by remember(orderStore) { mutableStateOf<Map<String, List<OrderItem>>>(emptyMap()) }
+    var otherOpenByOrderId by remember(orderStore) { mutableStateOf<Map<String, Int?>>(emptyMap()) }
+    LaunchedEffect(orderStore, readRetry, visibleOrderIds) {
+        val visibleSet = visibleOrderIds.toSet()
+        val missingItemIds = visibleOrderIds.filter { it !in itemsByOrderId }
+        val missingOtherOrders = visibleOrders.filter { it.id !in otherOpenByOrderId }
+        if (missingItemIds.isNotEmpty()) {
+            val loadedItems = withContext(Dispatchers.IO) {
+                try {
+                    orderStore.itemsForOrders(missingItemIds)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    null
+                }
+            }
+            val prunedItems = itemsByOrderId.filterKeys { it in visibleSet }
+            itemsByOrderId = if (loadedItems != null) {
+                prunedItems + missingItemIds.associateWith { loadedItems[it].orEmpty() }
+            } else {
+                prunedItems
+            }
+        } else if (itemsByOrderId.keys.any { it !in visibleSet }) {
+            itemsByOrderId = itemsByOrderId.filterKeys { it in visibleSet }
+        }
+        if (missingOtherOrders.isNotEmpty()) {
+            val loadedOther = withContext(Dispatchers.IO) {
+                try {
+                    orderStore.otherOpenOrderNumbersAtCreation(missingOtherOrders)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    null
+                }
+            }
+            val prunedOther = otherOpenByOrderId.filterKeys { it in visibleSet }
+            otherOpenByOrderId = if (loadedOther != null) {
+                prunedOther + missingOtherOrders.associate { it.id to loadedOther[it.id] }
+            } else {
+                prunedOther
+            }
+        } else if (otherOpenByOrderId.keys.any { it !in visibleSet }) {
+            otherOpenByOrderId = otherOpenByOrderId.filterKeys { it in visibleSet }
+        }
+    }
+
     val zonedNow = remember(nowEpochMs, zone) { Instant.ofEpochMilli(nowEpochMs).atZone(zone) }
     val dateHeader = remember(zoneLoaded, zonedNow.toLocalDate()) {
         if (zoneLoaded) formatTodayDateHeader(zonedNow.toLocalDate()) else ""
@@ -265,7 +317,6 @@ internal fun PedidosScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
         if (zoneLoaded) adegaGreetingFor(zonedNow.toLocalTime()) else ""
     }
 
-    var showClosedToday by rememberSaveable { mutableStateOf(false) }
     var selectedOrderId by rememberSaveable { mutableStateOf<String?>(null) }
     val tapGuard = remember { RapidTapGuard() }
     val shareCodeTapGuard = remember { AtomicLong(-1L) }
@@ -277,7 +328,7 @@ internal fun PedidosScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
         contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = 8.dp, bottom = 32.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        item(key = "header") {
+        item(key = "header", contentType = "header") {
             TabHeader(
                 overline = dateHeader,
                 title = greeting,
@@ -285,7 +336,7 @@ internal fun PedidosScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
             )
         }
 
-        item(key = "status-chips") {
+        item(key = "status-chips", contentType = "status-chips") {
             StatusChipsRow(
                 robotStatus = robotStatus,
                 storeStatus = storeStatus,
@@ -320,18 +371,19 @@ internal fun PedidosScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
         if (zoneLoaded) {
             // As horas daqui e do texto ao entregador são as da loja: se o celular marca outra, a dona precisa saber nesta tela.
             if (hasBrazilianTimezoneMismatch(zone, ZoneId.systemDefault(), Instant.ofEpochMilli(nowEpochMs))) {
-                item(key = "timezone-mismatch") {
+                item(key = "timezone-mismatch", contentType = "action-banner") {
                     PedidosActionBanner(
                         text = TIMEZONE_MISMATCH_TEXT,
                         actionLabel = "Conferir",
                         onClick = { host.navigate(Destination.InstalacaoItem(InstallItem.FUNCIONAMENTO)) },
+                        enabled = !host.busy,
                     )
                 }
             }
 
             // Aparelho ainda não ativado (ou teste/plano vencido): atalho direto para Ativação ou envio do código.
             buildActivationBanner(robotStatus, data.zone)?.let { banner ->
-                item(key = "activation-banner") {
+                item(key = "activation-banner", contentType = "action-banner") {
                     PedidosActionBanner(
                         text = banner.text,
                         actionLabel = banner.actionLabel,
@@ -343,18 +395,20 @@ internal fun PedidosScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
                                 else host.navigate(Destination.InstalacaoItem(InstallItem.ATIVACAO))
                             }
                         },
+                        enabled = !host.busy,
                     )
                 }
             }
 
             // Teste grátis em andamento: faixa fixa com o dia em que termina (destaque faltando 2 dias ou menos).
             buildTrialBanner(robotStatus, data.zone)?.let { banner ->
-                item(key = "trial-banner") {
+                item(key = "trial-banner", contentType = "action-banner") {
                     PedidosActionBanner(
                         text = banner.text,
                         actionLabel = banner.actionLabel,
                         highlighted = banner.highlighted,
                         onClick = { host.navigate(Destination.InstalacaoItem(InstallItem.ATIVACAO)) },
+                        enabled = !host.busy,
                     )
                 }
             }
@@ -362,14 +416,18 @@ internal fun PedidosScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
 
         // O robô responde, mas se parar a dona não fica sabendo: um toque religa os avisos (mesma frase do Funcionamento).
         buildAlertsOffLine(robotStatus)?.let { line ->
-            item(key = "alerts-off") {
+            item(key = "alerts-off", contentType = "alerts-off") {
                 Column {
                     Text(
                         text = line.text,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    TextButton(onClick = enableAlerts, modifier = Modifier.heightIn(min = 48.dp)) {
+                    TextButton(
+                        onClick = enableAlerts,
+                        enabled = !host.busy,
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    ) {
                         Text(text = line.actionLabel, style = MaterialTheme.typography.labelLarge)
                     }
                 }
@@ -377,32 +435,34 @@ internal fun PedidosScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
         }
 
         if (availableUpdate != null) {
-            item(key = "update-available") {
+            item(key = "update-available", contentType = "action-banner") {
                 PedidosActionBanner(
                     text = UPDATE_BANNER_TITLE,
                     actionLabel = "Ver",
                     onClick = { host.navigate(Destination.InstalacaoItem(InstallItem.ATUALIZACOES)) },
+                    enabled = !host.busy,
                 )
             }
         }
 
         // Caixa só aparece com leitura boa: R$ 0 durante falha/carregamento pareceria dinheiro real.
         if (ordersReady) {
-            item(key = "cashier") {
+            item(key = "cashier", contentType = "cashier") {
                 CashierDarkCard(model = board.cashier)
             }
 
-            item(key = "queue-header") {
+            item(key = "queue-header", contentType = "queue-header") {
                 OrdersSectionHeader(
                     newCount = board.newCount,
                     showClosedToday = showClosedToday,
                     onToggleClosedToday = { showClosedToday = !showClosedToday },
+                    enabled = !host.busy,
                 )
             }
         }
 
         if (readFailed) {
-            item(key = "read-error") {
+            item(key = "read-error", contentType = "read-error") {
                 OrdersReadErrorCard(
                     onRetry = {
                         readFailed = false
@@ -413,7 +473,7 @@ internal fun PedidosScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
         } else if (!ordersReady) {
             // Carregando: nada a mostrar ainda (não confundir com "nenhum pedido").
         } else if (board.queue.isEmpty()) {
-            item(key = "empty-queue") {
+            item(key = "empty-queue", contentType = "empty-queue") {
                 EmptyOrdersCard()
             }
         } else {
@@ -425,7 +485,8 @@ internal fun PedidosScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
                 val order = entry.order
                 OrderCardItem(
                     order = order,
-                    orderStore = orderStore,
+                    items = itemsByOrderId[order.id].orEmpty(),
+                    otherOpenOrderNumber = otherOpenByOrderId[order.id],
                     nowEpochMs = nowEpochMs,
                     zone = zone,
                     busy = host.busy,
@@ -489,7 +550,7 @@ internal fun PedidosScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
         }
 
         if (showClosedToday && ordersReady) {
-            item(key = "closed-header") {
+            item(key = "closed-header", contentType = "closed-header") {
                 Text(
                     text = "Encerrados hoje · ${board.closedToday.size}",
                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
@@ -500,7 +561,7 @@ internal fun PedidosScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
                 )
             }
             if (board.closedToday.isEmpty()) {
-                item(key = "empty-closed") {
+                item(key = "empty-closed", contentType = "empty-closed") {
                     Text(
                         text = "Nenhum pedido encerrado hoje.",
                         style = MaterialTheme.typography.bodyMedium,
@@ -516,7 +577,8 @@ internal fun PedidosScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
                     val order = entry.order
                     OrderCardItem(
                         order = order,
-                        orderStore = orderStore,
+                        items = itemsByOrderId[order.id].orEmpty(),
+                        otherOpenOrderNumber = otherOpenByOrderId[order.id],
                         nowEpochMs = nowEpochMs,
                         zone = zone,
                         busy = host.busy,
@@ -530,7 +592,7 @@ internal fun PedidosScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
         }
 
         if (ordersReady && lastSale != null) {
-            item(key = "last-sale") { LastSaleText(lastSale) }
+            item(key = "last-sale", contentType = "last-sale") { LastSaleText(lastSale) }
         }
     }
 
@@ -638,6 +700,7 @@ private fun StatusChipsRow(
     ) {
         Surface(
             onClick = onRobotClick,
+            enabled = !busy,
             shape = CircleShape,
             color = MaterialTheme.colorScheme.surface,
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
@@ -791,9 +854,11 @@ internal fun PedidosActionBanner(
     onClick: () -> Unit,
     /** Em destaque (teste grátis terminando): mesma paleta de "atenção" do resto do app. */
     highlighted: Boolean = false,
+    enabled: Boolean = true,
 ) {
     Surface(
         onClick = onClick,
+        enabled = enabled,
         shape = RoundedCornerShape(24.dp),
         color = if (highlighted) BarberColors.WaitingCard else MaterialTheme.colorScheme.primaryContainer,
         border = if (highlighted) BorderStroke(1.5.dp, BarberColors.WaitingBorder) else null,
@@ -1026,6 +1091,7 @@ private fun OrdersSectionHeader(
     newCount: Int,
     showClosedToday: Boolean,
     onToggleClosedToday: () -> Unit,
+    enabled: Boolean = true,
 ) {
     val title = "Novos · $newCount"
     val toggleLabel = if (showClosedToday) "Só em andamento" else "Ver todos"
@@ -1071,7 +1137,9 @@ private fun OrdersSectionHeader(
                         .heightIn(min = 48.dp)
                         .widthIn(min = 48.dp)
                         .clip(MaterialTheme.shapes.small)
-                        .clickable(role = Role.Button, onClick = onToggleClosedToday)
+                        .clickable(enabled = enabled, role = Role.Button) {
+                            if (enabled) onToggleClosedToday()
+                        }
                         .padding(horizontal = 8.dp),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -1155,7 +1223,8 @@ private fun EmptyOrdersCard() {
 @Composable
 private fun OrderCardItem(
     order: Order,
-    orderStore: OrderStore,
+    items: List<OrderItem>,
+    otherOpenOrderNumber: Int?,
     nowEpochMs: Long,
     zone: ZoneId,
     busy: Boolean,
@@ -1164,36 +1233,7 @@ private fun OrderCardItem(
     onReject: () -> Unit,
     onNotifyCustomer: () -> Unit,
 ) {
-    var loadedItems by remember(order.id) { mutableStateOf<List<OrderItem>>(emptyList()) }
-    // "OUTRO PEDIDO ABERTO": o outro pedido do cliente que estava em andamento quando este chegou. Vem das datas já
-    // gravadas (sem coluna nova) e não muda depois da criação; falha de leitura só esconde a etiqueta.
-    var otherOpenOrderNumber by remember(order.id) { mutableStateOf<Int?>(null) }
-    LaunchedEffect(order.id, order.status) {
-        val full = withContext(Dispatchers.IO) {
-            try {
-                orderStore.order(order.id)
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                null
-            }
-        }
-        if (full != null) {
-            loadedItems = full.items
-        }
-    }
-    LaunchedEffect(order.id) {
-        otherOpenOrderNumber = withContext(Dispatchers.IO) {
-            try {
-                orderStore.otherOpenOrderNumberAtCreation(order.id)
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                null
-            }
-        }
-    }
-    val orderWithItems = remember(order, loadedItems) { OrderWithItems(order, loadedItems) }
+    val orderWithItems = remember(order, items) { OrderWithItems(order, items) }
     val card = remember(orderWithItems, nowEpochMs, zone, otherOpenOrderNumber) {
         orderCardModel(orderWithItems, nowEpochMs, zone, otherOpenOrderNumber)
     }
@@ -1240,7 +1280,9 @@ private fun NewOrderCard(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable(role = Role.Button, onClick = onOpenSheet)
+                    .clickable(enabled = !busy, role = Role.Button) {
+                        if (!busy) onOpenSheet()
+                    }
                     .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
@@ -1494,7 +1536,9 @@ private fun CompactOrderCard(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable(role = Role.Button, onClick = onOpenSheet)
+                    .clickable(enabled = !busy, role = Role.Button) {
+                        if (!busy) onOpenSheet()
+                    }
                     .padding(
                         start = 16.dp,
                         end = 16.dp,

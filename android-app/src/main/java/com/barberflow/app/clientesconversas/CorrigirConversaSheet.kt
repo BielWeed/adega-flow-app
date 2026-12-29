@@ -182,7 +182,7 @@ internal fun EscolherClienteConteudo(
         LazyColumn(modifier = Modifier.fillMaxWidth().weight(1f, fill = false).heightIn(max = 320.dp)) {
             if (telaBaixa) {
                 // Em tela baixa o texto rola junto da lista para não tomar a altura dos clientes e botões.
-                item(key = "__escolher_intro__") {
+                item(key = "__escolher_intro__", contentType = "intro") {
                     Text(
                         text = ClientesTextos.ESCOLHER_CLIENTE_TEXTO,
                         style = MaterialTheme.typography.bodyMedium,
@@ -191,7 +191,7 @@ internal fun EscolherClienteConteudo(
                     )
                 }
             }
-            items(candidatos, key = { it.id }) { cliente ->
+            items(candidatos, key = { it.id }, contentType = { "candidate" }) { cliente ->
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()

@@ -879,7 +879,7 @@ internal fun ProductEditSheet(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        items(categories, key = { it.id }) { cat ->
+                        items(categories, key = { it.id }, contentType = { "category-chip" }) { cat ->
                             val isSelected = cat.id == categoryId
                             val chipLabel = if (cat.active) cat.name else "${cat.name} (oculta)"
                             Surface(

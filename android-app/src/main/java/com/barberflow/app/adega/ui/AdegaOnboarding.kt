@@ -55,7 +55,7 @@ import com.barberflow.app.instalacao.InstalacaoCard
 import com.barberflow.app.instalacao.InstalacaoDivider
 import com.barberflow.app.messaging.RobotStatus
 import com.barberflow.app.messaging.rememberRobotStatus
-import com.barberflow.app.safeDatabaseFlow
+import com.barberflow.app.distinctSafeDatabaseFlow
 import com.barberflow.app.ui.shell.Destination
 import com.barberflow.app.ui.shell.InstallItem
 import com.barberflow.app.ui.shell.MainTab
@@ -207,13 +207,13 @@ internal fun AdegaOnboarding(
     val onReadFailure: () -> Unit = { readFailed = true }
 
     val products by remember(db, readRetry) {
-        safeDatabaseFlow({ db.catalog().productsFlow() }, onReadFailure)
+        distinctSafeDatabaseFlow({ db.catalog().productsFlow() }, onReadFailure)
     }.collectAsState(initial = emptyList())
     val neighborhoods by remember(db, readRetry) {
-        safeDatabaseFlow({ db.store().neighborhoodsFlow() }, onReadFailure)
+        distinctSafeDatabaseFlow({ db.store().neighborhoodsFlow() }, onReadFailure)
     }.collectAsState(initial = emptyList())
     val storeSettings by remember(db, readRetry) {
-        safeDatabaseFlow({ db.store().settingsFlow() }, onReadFailure)
+        distinctSafeDatabaseFlow({ db.store().settingsFlow() }, onReadFailure)
     }.collectAsState(initial = null)
     val robot by rememberRobotStatus(db)
 
