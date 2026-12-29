@@ -2516,8 +2516,30 @@ class LocalDataTransfer internal constructor(
             throw IllegalArgumentException("Invalid text field: $fieldName")
         }
         val value = stream.nextString()
+        require(!hasNulOrUnpairedSurrogate(value)) { "Invalid text field: $fieldName" }
         require(allowBlank || value.isNotBlank()) { "Invalid text field: $fieldName" }
         return value
+    }
+
+    private fun hasNulOrUnpairedSurrogate(text: String): Boolean {
+        var i = 0
+        val length = text.length
+        while (i < length) {
+            val ch = text[i]
+            if (ch == '\u0000') {
+                return true
+            } else if (ch.isHighSurrogate()) {
+                if (i + 1 >= length || !text[i + 1].isLowSurrogate()) {
+                    return true
+                }
+                i += 2
+            } else if (ch.isLowSurrogate()) {
+                return true
+            } else {
+                i += 1
+            }
+        }
+        return false
     }
 
     private fun readOptionalText(stream: JsonStream, fieldName: String): String? =

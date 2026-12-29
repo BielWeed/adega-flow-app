@@ -17,7 +17,7 @@ class UpdateConfiguration(val manifestUrl: String, val publicKey: String) {
     init {
         verificationKey = try {
             require(publicKey.length in 1..1024)
-            val key = KeyFactory.getInstance("EC").generatePublic(X509EncodedKeySpec(Base64.getDecoder().decode(publicKey))) as ECPublicKey
+            val key = KeyFactory.getInstance("EC").generatePublic(X509EncodedKeySpec(decodeCanonicalBase64(publicKey))) as ECPublicKey
             val curve = AlgorithmParameters.getInstance("EC").apply { init(ECGenParameterSpec("secp256r1")) }.getParameterSpec(ECParameterSpec::class.java)
             require(key.params.curve == curve.curve && key.params.generator == curve.generator && key.params.order == curve.order && key.params.cofactor == curve.cofactor)
             key
@@ -87,8 +87,8 @@ class UpdateVerifier(private val config: UpdateConfiguration) {
         require(envelope.toByteArray(Charsets.UTF_8).size <= MAX_BYTES && currentVersion > 0 && now >= 0)
         val outer = parseStrictFlatJsonObject(envelope)
         require(outer.keys == setOf("payload", "signature"))
-        val bytes = Base64.getDecoder().decode(outer.strictString("payload"))
-        val signature = Base64.getDecoder().decode(outer.strictString("signature"))
+        val bytes = decodeCanonicalBase64(outer.strictString("payload"))
+        val signature = decodeCanonicalBase64(outer.strictString("signature"))
         require(bytes.size in 1..8192 && signature.size in 8..72)
         require(Signature.getInstance("SHA256withECDSA").run { initVerify(config.verificationKey); update(bytes); verify(signature) })
         val data = parseStrictFlatJsonObject(bytes.toString(Charsets.UTF_8))
@@ -119,6 +119,14 @@ class UpdateVerifier(private val config: UpdateConfiguration) {
     }
 }
 
+private fun decodeCanonicalBase64(value: String): ByteArray {
+    require(value.isNotEmpty() && value.length % 4 == 0)
+    require(value.all { it in 'A'..'Z' || it in 'a'..'z' || it in '0'..'9' || it == '+' || it == '/' || it == '=' })
+    val decoded = Base64.getDecoder().decode(value)
+    require(Base64.getEncoder().encodeToString(decoded) == value)
+    return decoded
+}
+
 private fun Map<String, Any>.strictString(key: String): String =
     (this[key] as? String) ?: throw IllegalArgumentException("Invalid string")
 
@@ -130,7 +138,7 @@ private fun Map<String, Any>.strictLong(key: String): Long =
  * duplicadas, caracteres de controle não escapados, escapes inválidos, números com zero à esquerda,
  * decimais/floats e qualquer conteúdo extra após `}`.
  */
-private fun parseStrictFlatJsonObject(input: String): Map<String, Any> {
+internal fun parseStrictFlatJsonObject(input: String): Map<String, Any> {
     var pos = 0
     fun isAtEnd() = pos >= input.length
     fun skipWhitespace() {
@@ -139,6 +147,14 @@ private fun parseStrictFlatJsonObject(input: String): Map<String, Any> {
     fun expect(expected: Char) {
         require(!isAtEnd() && input[pos] == expected)
         pos++
+    }
+    fun readUnicodeEscape(): Char {
+        require(pos + 4 <= input.length) { "Incomplete JSON unicode escape" }
+        val hex = input.substring(pos, pos + 4)
+        require(hex.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }) { "Invalid unicode escape" }
+        val codeUnit = hex.toInt(16)
+        pos += 4
+        return codeUnit.toChar()
     }
     fun readString(): String {
         expect('"')
@@ -159,17 +175,40 @@ private fun parseStrictFlatJsonObject(input: String): Map<String, Any> {
                         'r' -> sb.append('\r')
                         't' -> sb.append('\t')
                         'u' -> {
-                            require(pos + 4 <= input.length)
-                            val hex = input.substring(pos, pos + 4)
-                            require(hex.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }) { "Invalid unicode escape" }
-                            val codePoint = hex.toInt(16)
-                            pos += 4
-                            sb.append(codePoint.toChar())
+                            val unit = readUnicodeEscape()
+                            when {
+                                unit.isHighSurrogate() -> {
+                                    require(pos + 2 <= input.length && input[pos] == '\\' && input[pos + 1] == 'u') {
+                                        "Unpaired high surrogate in JSON string"
+                                    }
+                                    pos += 2
+                                    val low = readUnicodeEscape()
+                                    require(low.isLowSurrogate()) {
+                                        "High surrogate not followed by low surrogate in JSON string"
+                                    }
+                                    sb.append(unit)
+                                    sb.append(low)
+                                }
+                                unit.isLowSurrogate() -> {
+                                    throw IllegalArgumentException("Unpaired low surrogate in JSON string")
+                                }
+                                else -> sb.append(unit)
+                            }
                         }
                         else -> throw IllegalArgumentException("Invalid escape")
                     }
                 }
                 ch.code < 0x20 -> throw IllegalArgumentException("Unescaped control char")
+                ch.isHighSurrogate() -> {
+                    require(!isAtEnd() && input[pos].isLowSurrogate()) {
+                        "Unpaired high surrogate in JSON string"
+                    }
+                    sb.append(ch)
+                    sb.append(input[pos++])
+                }
+                ch.isLowSurrogate() -> {
+                    throw IllegalArgumentException("Unpaired low surrogate in JSON string")
+                }
                 else -> sb.append(ch)
             }
         }

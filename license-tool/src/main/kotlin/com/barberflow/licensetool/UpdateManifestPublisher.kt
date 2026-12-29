@@ -83,7 +83,7 @@ object UpdateManifestValidator {
     fun parsePublicKey(publicKeyBase64: String): ECPublicKey = try {
         require(publicKeyBase64.length in 1..1024)
         val key = KeyFactory.getInstance("EC").generatePublic(
-            X509EncodedKeySpec(Base64.getDecoder().decode(publicKeyBase64)),
+            X509EncodedKeySpec(decodeCanonicalBase64(publicKeyBase64)),
         ) as ECPublicKey
         requireP256(key.params)
         key
@@ -125,7 +125,7 @@ object UpdateManifestValidator {
         require(envelope.toByteArray(Charsets.UTF_8).size <= MAX_ENVELOPE_BYTES && nowMs >= 0L) {
             "Envelope do manifesto excede o limite ou relógio inválido."
         }
-        val outer = SimpleJson.parseObject(envelope)
+        val outer = parseStrictObject(envelope)
         require(outer.keys == EXPECTED_OUTER_KEYS) {
             "Envelope do manifesto deve conter exatamente 'payload' e 'signature'."
         }
@@ -147,7 +147,7 @@ object UpdateManifestValidator {
         }
         require(signatureValid) { "Assinatura ECDSA do manifesto não confere com a chave pública." }
 
-        val data = SimpleJson.parseObject(payloadBytes.toString(Charsets.UTF_8))
+        val data = parseStrictObject(payloadBytes.toString(Charsets.UTF_8))
         require(data.keys == EXPECTED_PAYLOAD_KEYS) {
             "Campos do payload do manifesto não correspondem ao contrato esperado."
         }
@@ -226,7 +226,7 @@ object UpdateManifestValidator {
         require(clean.toByteArray(Charsets.UTF_8).size <= MAX_ENVELOPE_BYTES) {
             "$titleLabel excede o tamanho máximo permitido."
         }
-        val outer = SimpleJson.parseObject(clean)
+        val outer = parseStrictObject(clean)
         require(outer.keys == EXPECTED_OUTER_KEYS) {
             "$titleLabel não está no formato esperado ('payload' e 'signature')."
         }
@@ -253,7 +253,7 @@ object UpdateManifestValidator {
                 "Assinatura ECDSA do $lowerLabel não confere com a chave pública."
             }
         }
-        val data = SimpleJson.parseObject(payloadBytes.toString(Charsets.UTF_8))
+        val data = parseStrictObject(payloadBytes.toString(Charsets.UTF_8))
         if (expectedPackageName != null) {
             val manifestPackage = data.strictString("packageName")
             require(manifestPackage == expectedPackageName) {
@@ -264,13 +264,78 @@ object UpdateManifestValidator {
     }
 
     private fun decodeBase64Strict(value: String, field: String, label: String): ByteArray = try {
-        val decoded = Base64.getDecoder().decode(value)
-        if (Base64.getEncoder().encodeToString(decoded) != value) {
-            throw IllegalArgumentException("Base64 não canônico.")
-        }
-        decoded
+        decodeCanonicalBase64(value)
     } catch (_: IllegalArgumentException) {
         throw IllegalArgumentException("Campo '$field' em Base64 inválido no $label.")
+    }
+
+    internal fun decodeCanonicalBase64(value: String): ByteArray {
+        require(value.isNotEmpty() && value.length % 4 == 0)
+        require(value.all { it in 'A'..'Z' || it in 'a'..'z' || it in '0'..'9' || it == '+' || it == '/' || it == '=' })
+        val decoded = Base64.getDecoder().decode(value)
+        require(Base64.getEncoder().encodeToString(decoded) == value)
+        return decoded
+    }
+
+    internal fun parseStrictObject(json: String): LinkedHashMap<String, Any?> {
+        requireNoUnpairedSurrogatesInJson(json)
+        return SimpleJson.parseObject(json)
+    }
+
+    private fun requireNoUnpairedSurrogatesInJson(json: String) {
+        var pos = 0
+        var inString = false
+        while (pos < json.length) {
+            val ch = json[pos++]
+            if (!inString) {
+                if (ch == '"') inString = true
+                continue
+            }
+            when {
+                ch == '"' -> inString = false
+                ch == '\\' -> {
+                    if (pos >= json.length) return
+                    val esc = json[pos++]
+                    if (esc == 'u') {
+                        val unit = readHexCodeUnit(json, pos) ?: return
+                        pos += 4
+                        when {
+                            unit.isHighSurrogate() -> {
+                                require(pos + 2 <= json.length && json[pos] == '\\' && json[pos + 1] == 'u') {
+                                    "Surrogate alto desemparelhado em string JSON."
+                                }
+                                pos += 2
+                                val low = readHexCodeUnit(json, pos)
+                                    ?: throw IllegalArgumentException("Escape unicode JSON inválido ou incompleto.")
+                                pos += 4
+                                require(low.isLowSurrogate()) {
+                                    "Surrogate alto sem surrogate baixo correspondente em string JSON."
+                                }
+                            }
+                            unit.isLowSurrogate() -> {
+                                throw IllegalArgumentException("Surrogate baixo desemparelhado em string JSON.")
+                            }
+                        }
+                    }
+                }
+                ch.isHighSurrogate() -> {
+                    require(pos < json.length && json[pos].isLowSurrogate()) {
+                        "Surrogate alto desemparelhado em string JSON."
+                    }
+                    pos++
+                }
+                ch.isLowSurrogate() -> {
+                    throw IllegalArgumentException("Surrogate baixo desemparelhado em string JSON.")
+                }
+            }
+        }
+    }
+
+    private fun readHexCodeUnit(json: String, start: Int): Char? {
+        if (start + 4 > json.length) return null
+        val hex = json.substring(start, start + 4)
+        if (!hex.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }) return null
+        return hex.toInt(16).toChar()
     }
 
     private fun readStrictVersionCode(data: Map<String, Any?>, lowerLabel: String): Int {
@@ -314,7 +379,7 @@ class UpdateManifestPublisher(
             Charsets.UTF_8,
         ).trimStart('\uFEFF')
         val root = try {
-            SimpleJson.parseObject(raw)
+            UpdateManifestValidator.parseStrictObject(raw)
         } catch (e: Exception) {
             throw IllegalArgumentException("Arquivo output-metadata.json inválido: ${e.message}", e)
         }
