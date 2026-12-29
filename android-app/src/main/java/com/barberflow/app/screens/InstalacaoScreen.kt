@@ -52,7 +52,6 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import com.barberflow.app.BuildConfig
-import com.barberflow.app.CopiaLimpezaPendente
 import com.barberflow.app.LocalOperationalExecutionState
 import com.barberflow.app.activation.ActivationPanel
 import com.barberflow.app.activation.ActivationUiAttemptState
@@ -242,11 +241,7 @@ internal fun InstalacaoScreen(
             val appContext = context.applicationContext ?: context
             host.execute {
                 val resultado = finishDespiteRotation {
-                    val res = if (turnOn) ligarRobo(appContext, db) else desligarRobo(appContext)
-                    if (turnOn && (!res.aviso || res.mensagem.startsWith("Serviço de notificações desconectado."))) {
-                        CopiaLimpezaPendente.dispensarPendenciaRobo(db)
-                    }
-                    res
+                    if (turnOn) ligarRobo(appContext, db) else desligarRobo(appContext)
                 }
                 if (currentCoroutineContext().isActive) {
                     val refreshed = try {

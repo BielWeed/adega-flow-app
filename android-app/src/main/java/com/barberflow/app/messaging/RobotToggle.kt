@@ -64,8 +64,9 @@ internal suspend fun ligarRobo(context: Context, db: AppDatabase): ResultadoRobo
     if (!storeRegistered(db)) return ResultadoRobo(UNREGISTERED_STORE_WARNING, aviso = true)
     // Lido ANTES de religar, como a Instalação sempre fez: a decisão do texto não depende do que o religar grava.
     val servicoConectado = settings.listenerConnected
-    settings.setPausedByOwner(context, false)
-    CopiaLimpezaPendente.dispensarPendenciaRobo(db)
+    CopiaLimpezaPendente.dispensarPendenciaRoboApos(db = db) {
+        settings.setPausedByOwner(context, false)
+    }
     RobotWatchdog.ensureArmed(context)
     KeepAlive.start(context)
     return if (servicoConectado) {
