@@ -91,8 +91,11 @@ class UpdateActivation0453Test {
 
     @After
     fun tearDown() {
+        UpdateRuntime.resetForTest()
+        UpdateCleanup.updatesDir(app).deleteRecursively()
+        prefs.edit().clear().commit()
+        notifications.cancel(UpdateNotification.NOTIFICATION_ID)
         StoppedWithoutWarning.bootCountProvider = defaultBootProvider
-        resetUpdateEnv()
         val shadowApp = shadowOf(app)
         while (shadowApp.nextStartedActivity != null) {
             // drena intents pendentes

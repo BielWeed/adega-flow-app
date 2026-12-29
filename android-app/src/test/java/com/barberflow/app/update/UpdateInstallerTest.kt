@@ -21,6 +21,7 @@ import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -32,6 +33,11 @@ import org.robolectric.annotation.Config
 class UpdateInstallerTest {
     private val app: Application
         get() = ApplicationProvider.getApplicationContext()
+
+    @Before
+    fun setUp() {
+        UpdateRuntime.resetForTest()
+    }
 
     @After
     fun tearDown() {
@@ -118,7 +124,6 @@ class UpdateInstallerTest {
             expiresAt = System.currentTimeMillis() + 86_400_000L,
         )
         UpdateRuntime.setAwaitingInstallForTest(sampleUpdate, sessionId = 88)
-        UpdateRuntime.sessionInfoChecker = { _, _ -> true }
 
         val confirmIntent = Intent("android.content.pm.action.CONFIRM_INSTALL")
         val broadcast = Intent(UpdateInstaller.ACTION_INSTALL_RESULT).apply {
