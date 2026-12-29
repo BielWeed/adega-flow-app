@@ -90,10 +90,12 @@ import androidx.room.withTransaction
 import com.barberflow.app.AppStartup
 import com.barberflow.app.clientes.nameInitials
 import com.barberflow.app.clientes.neighborhoodLabelsById
+import com.barberflow.app.clientes.trimUnicodeSpaces
 import com.barberflow.app.clientesconversas.ClienteDetalheSheet
 import com.barberflow.app.clientesconversas.ClienteEditarSheet
 import com.barberflow.app.clientesconversas.ClienteLinha
 import com.barberflow.app.clientesconversas.ClienteLinhaModelo
+import com.barberflow.app.clientesconversas.CLIENTS_CLOCK_REFRESH_MS
 import com.barberflow.app.clientesconversas.ClientesAcoes
 import com.barberflow.app.clientesconversas.ClientesErro
 import com.barberflow.app.clientesconversas.ClientesFiltros
@@ -104,14 +106,16 @@ import com.barberflow.app.clientesconversas.ClientesVazioTodos
 import com.barberflow.app.clientesconversas.FabOuAvisoDesfazer
 import com.barberflow.app.clientesconversas.FiltroClientes
 import com.barberflow.app.clientesconversas.FotoBloqueio
+import com.barberflow.app.clientesconversas.IndiceClientes
 import com.barberflow.app.clientesconversas.PodeRemover
 import com.barberflow.app.clientesconversas.RoboGeralCard
 import com.barberflow.app.clientesconversas.VazioClientes
 import com.barberflow.app.clientesconversas.agora
+import com.barberflow.app.clientesconversas.calcularDelayProximoTick
 import com.barberflow.app.clientesconversas.candidatosDeCliente
-import com.barberflow.app.clientesconversas.montarClientes
 import com.barberflow.app.clientesconversas.montarDetalhe
 import com.barberflow.app.clientesconversas.nomeNoWhatsAppDe
+import com.barberflow.app.clientesconversas.prepararIndiceClientes
 import com.barberflow.app.clientesconversas.remocaoAoVivo
 import com.barberflow.app.clientesconversas.roboGeralEstado
 import com.barberflow.app.contatos.AndroidContatosFonte
@@ -140,7 +144,7 @@ import com.barberflow.app.messaging.desligarRobo
 import com.barberflow.app.messaging.ligarRobo
 import com.barberflow.app.messaging.recordUnsentConfirmationWarning
 import com.barberflow.app.messaging.rememberRobotStatus
-import com.barberflow.app.safeDatabaseFlow
+import com.barberflow.app.distinctSafeDatabaseFlow
 import com.barberflow.app.ui.DicaDaBusca
 import com.barberflow.app.ui.FeedbackNotice
 import com.barberflow.app.ui.LocalFeedbackBottomReserve
@@ -153,12 +157,13 @@ import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 
-private const val CLOCK_REFRESH_MS = 30_000L
+private const val CLOCK_REFRESH_MS = CLIENTS_CLOCK_REFRESH_MS
 private val CLIENTS_LIST_HORIZONTAL_PADDING = 24.dp
 private val CLIENTS_CARD_CORNER_RADIUS = 16.dp
 private val CLIENTS_CARD_SHAPE_SINGLE = RoundedCornerShape(CLIENTS_CARD_CORNER_RADIUS)
@@ -189,7 +194,7 @@ internal fun canDismissClientesSheet(busy: Boolean): Boolean = !busy
 
 internal fun resolveSavedClientNameConfirmed(existing: ClientEntity?, submittedName: String): Boolean {
     if (existing == null) return true
-    return if (submittedName.trim() == existing.name.trim()) existing.nameConfirmed else true
+    return if (submittedName.trimUnicodeSpaces() == existing.name.trimUnicodeSpaces()) existing.nameConfirmed else true
 }
 
 /**
@@ -210,8 +215,8 @@ internal suspend fun saveAdegaClient(
     newClientId: String = UUID.randomUUID().toString(),
     initialName: String? = null,
 ): ClientEntity = db.withTransaction {
-    val trimmedName = name.trim()
-    val trimmedPhone = phone.trim()
+    val trimmedName = name.trimUnicodeSpaces()
+    val trimmedPhone = phone.trimUnicodeSpaces()
     val dao = db.dao()
     if (editingClientId != null) {
         val existing = db.adegaCustomers().client(editingClientId)
@@ -219,7 +224,7 @@ internal suspend fun saveAdegaClient(
         if (existing.anonymizedAt != null) {
             throw FeedbackNotice(ANONYMIZED_CLIENT_EDIT_REFUSED_MESSAGE)
         }
-        val nameUnchanged = initialName != null && trimmedName == initialName.trim()
+        val nameUnchanged = initialName != null && trimmedName == initialName.trimUnicodeSpaces()
         val updated = existing.copy(
             name = if (nameUnchanged) existing.name else trimmedName,
             phone = trimmedPhone,
@@ -266,7 +271,7 @@ internal fun ClientesScreen(
 
 /**
  * A tela inteira, dado o estado do robô ([robot] nulo: ainda conferindo). Só ORQUESTRA: o que a lista mostra sai de
- * [montarClientes], o que cada folha oferece sai de [montarDetalhe], e toda gravação passa por [ClientesAcoes] ou por
+ * [prepararIndiceClientes], o que cada folha oferece sai de [montarDetalhe], e toda gravação passa por [ClientesAcoes] ou por
  * [ConversationBindings] (nenhum SQL novo aqui).
  */
 @Composable
@@ -315,13 +320,20 @@ internal fun ClientesTela(
     // Muda a cada bloqueio: dois bloqueios com o MESMO texto ("Bruno Lima bloqueado.") são dois avisos, cada um com os seus 10 s.
     var avisoId by remember { mutableIntStateOf(0) }
 
+    val indiceClientesRef = remember { arrayOfNulls<IndiceClientes>(1) }
     val lifecycleOwner = LocalLifecycleOwner.current
     var nowEpochMs by remember { mutableLongStateOf(clientesNowEpochMs()) }
     LaunchedEffect(lifecycleOwner) {
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            var relogioCongelado = false
             while (true) {
-                nowEpochMs = clientesNowEpochMs()
-                delay(CLOCK_REFRESH_MS)
+                val antes = clientesNowEpochMs()
+                nowEpochMs = antes
+                val proximoFim = if (relogioCongelado) null else indiceClientesRef[0]?.proximoFimDePausaMs(antes)
+                val delayMs = calcularDelayProximoTick(antes, proximoFim, CLOCK_REFRESH_MS)
+                delay(delayMs)
+                val depois = clientesNowEpochMs()
+                relogioCongelado = depois <= antes && delayMs < CLOCK_REFRESH_MS
             }
         }
     }
@@ -382,18 +394,22 @@ internal fun ClientesTela(
     val carregando = !(data.clientsLoaded && data.messagingBindingsLoaded && (data.conversationsLoaded || data.conversationsFailed))
     val conversasLidas = data.conversationsLoaded && !data.conversationsFailed
     // 02d: se a leitura das conversas falhou, o cartão de erro fica no alto e a lista continua, sem afirmar nada que venha delas.
-    val modelo = remember(data.clients, data.messagingBindings, data.conversations, data.zone, nowEpochMs, filtro, query, data.conversationsFailed, conversasLidas) {
-        montarClientes(
+    val indiceClientes = remember(data.clients, data.messagingBindings, data.conversations, data.zone, data.conversationsFailed, conversasLidas) {
+        prepararIndiceClientes(
             clients = data.clients,
             bindings = data.messagingBindings,
             sessions = data.conversations,
-            now = nowEpochMs,
             zone = data.zone,
-            filtro = filtro,
-            busca = query,
             erro = data.conversationsFailed,
             conversasLidas = conversasLidas,
         )
+    }
+    SideEffect { indiceClientesRef[0] = indiceClientes }
+    val baseClientes = remember(indiceClientes, nowEpochMs) {
+        indiceClientes.paraInstante(nowEpochMs)
+    }
+    val modelo = remember(baseClientes, filtro, query) {
+        baseClientes.montar(filtro = filtro, busca = query)
     }
     // Sem nenhum cadastrado nem bloqueado os filtros somem (só há "Nenhum cliente ainda"): quem estava num filtro quando isso
     // aconteceu (desbloqueou o último bloqueado) voltaria a ver uma lista vazia sem chips para sair dela. Só depois de os
@@ -424,18 +440,11 @@ internal fun ClientesTela(
         }
     }
 
-    // A linha da pessoa do detalhe. Se ela saiu do filtro atual (bloqueou em Com você), acha nos outros dois.
-    val linhaDoDetalhe = remember(detalheChave, modelo, data.clients, data.messagingBindings, data.conversations, data.conversationsFailed, conversasLidas) {
+    // A linha da pessoa do detalhe. Se ela saiu do filtro atual (bloqueou em Com você), acha direto no índice preparado.
+    val linhaDoDetalhe = remember(detalheChave, modelo, baseClientes) {
         detalheChave?.let { chave ->
             (modelo.linhas + modelo.queEscreveram).firstOrNull { it.chave == chave }
-                ?: FiltroClientes.entries.firstNotNullOfOrNull { outro ->
-                    val m = montarClientes(
-                        data.clients, data.messagingBindings, data.conversations, nowEpochMs, data.zone, outro,
-                        erro = data.conversationsFailed,
-                        conversasLidas = conversasLidas,
-                    )
-                    (m.linhas + m.queEscreveram).firstOrNull { it.chave == chave }
-                }
+                ?: baseClientes.linhaPorChave(chave)
         }
     }
     LaunchedEffect(carregando, detalheChave, linhaDoDetalhe == null) {
@@ -450,10 +459,10 @@ internal fun ClientesTela(
     // não tem pedido e abre na hora; o existente espera a primeira leitura (uma contagem, instantânea) para a folha nascer com a resposta certa.
     val remocaoEmEdicao by remember(db, editarAberto, editarClienteId) {
         val id = editarClienteId
-        if (editarAberto && id != null) remocaoAoVivo(db, id) else emptyFlow()
+        if (editarAberto && id != null) remocaoAoVivo(db, id).distinctUntilChanged() else emptyFlow()
     }.collectAsState(initial = null)
     // Nomes dos bairros só para o resumo do cadastro (endereço salvo) na folha de editar.
-    val bairros by remember(db) { safeDatabaseFlow({ db.store().neighborhoodsFlow() }) }.collectAsState(initial = emptyList())
+    val bairros by remember(db) { distinctSafeDatabaseFlow({ db.store().neighborhoodsFlow() }) }.collectAsState(initial = emptyList())
     val nomesDosBairros = remember(bairros) { neighborhoodLabelsById(bairros) }
     LaunchedEffect(carregando, editarAberto, editarClienteId, clienteEmEdicao == null) {
         // Se o cliente foi apagado/anonimizado enquanto uma gravação está em voo, fecha a folha imediatamente e
@@ -504,7 +513,7 @@ internal fun ClientesTela(
                 bottom = if (inlineAction && aviso == null) 16.dp else maxOf(CLIENTS_LIST_BOTTOM_PADDING, reservaAgora + 24.dp),
             ),
         ) {
-            item(key = "header") {
+            item(key = "header", contentType = "header") {
                 Box(lateral) {
                     TabHeader(
                         overline = modelo.cadastradosTexto,
@@ -548,7 +557,7 @@ internal fun ClientesTela(
                 }
             }
             if (modelo.vazio != VazioClientes.TODOS) {
-                item(key = "search") {
+                item(key = "search", contentType = "search") {
                     ClientSearchBar(
                         query = query,
                         onQueryChange = { query = it },
@@ -577,7 +586,7 @@ internal fun ClientesTela(
                 }
             }
             if (inlineAction && modelo.vazio != VazioClientes.TODOS) {
-                item(key = "add-client-inline") {
+                item(key = "add-client-inline", contentType = "add-client-inline") {
                     Button(
                         onClick = novoCliente,
                         enabled = !host.busy,
@@ -607,7 +616,7 @@ internal fun ClientesTela(
             val legenda = modelo.resultados
                 ?: ClientesTextos.BLOQUEADOS_LEGENDA.takeIf { filtro == FiltroClientes.BLOQUEADOS && mostraLista }
             if (legenda != null) {
-                item(key = "legenda") {
+                item(key = "legenda", contentType = "legenda") {
                     Text(
                         text = legenda,
                         style = MaterialTheme.typography.bodyMedium,
@@ -617,18 +626,23 @@ internal fun ClientesTela(
                 }
             }
             if (modelo.vazio != null && !carregando) {
-                item(key = "vazio-${modelo.vazio}") {
+                item(key = "vazio-${modelo.vazio}", contentType = "vazio-${modelo.vazio}") {
                     when (modelo.vazio) {
                         VazioClientes.TODOS -> ClientesVazioTodos(
                             onTrazerDosContatos = trazerDosContatos,
                             onCadastrarAMao = novoCliente,
                             modifier = lateral,
+                            enabled = !host.busy,
                         )
                         VazioClientes.COM_VOCE -> ClientesVazioComVoce(
                             modifier = lateral,
                             robo = roboAgora,
                         )
-                        VazioClientes.BLOQUEADOS -> ClientesVazioBloqueados(onBloquearDosContatos = bloquearDosContatos, modifier = lateral)
+                        VazioClientes.BLOQUEADOS -> ClientesVazioBloqueados(
+                            onBloquearDosContatos = bloquearDosContatos,
+                            modifier = lateral,
+                            enabled = !host.busy,
+                        )
                         VazioClientes.SEM_RESULTADO -> EmptyClientsCard(
                             title = ClientesTextos.SEM_RESULTADO_TITULO,
                             detail = ClientesTextos.SEM_RESULTADO_TEXTO,
@@ -646,9 +660,13 @@ internal fun ClientesTela(
                 }
             }
             if (filtro == FiltroClientes.TODOS && mostraLista) {
-                item(key = "trazer-dos-contatos") {
+                item(key = "trazer-dos-contatos", contentType = "link-contatos") {
                     Box(lateral.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
-                        LinkContatos(ClientesTextos.LINK_TRAZER_DOS_CONTATOS, trazerDosContatos)
+                        LinkContatos(
+                            texto = ClientesTextos.LINK_TRAZER_DOS_CONTATOS,
+                            onClick = trazerDosContatos,
+                            enabled = !host.busy,
+                        )
                     }
                 }
             }
@@ -684,21 +702,27 @@ internal fun ClientesTela(
                         when (item) {
                             is ItemCartao.Pessoa -> ClienteLinha(
                                 linha = item.linha,
-                                onClick = { detalheChave = item.linha.chave },
+                                onClick = { if (!host.busy) detalheChave = item.linha.chave },
                                 comDivisoria = !isFirst && itens[index - 1] is ItemCartao.Pessoa,
+                                enabled = !host.busy,
                             )
                             is ItemCartao.Atalho -> LinhaAtalho(
                                 texto = item.texto,
                                 comChevron = item.abrir,
-                                onClick = { queEscreveramAberto = item.abrir },
+                                onClick = { if (!host.busy) queEscreveramAberto = item.abrir },
+                                enabled = !host.busy,
                             )
                         }
                     }
                 }
                 if (filtro == FiltroClientes.BLOQUEADOS) {
-                    item(key = "bloquear-dos-contatos") {
+                    item(key = "bloquear-dos-contatos", contentType = "link-contatos") {
                         Box(lateral.fillMaxWidth().padding(top = 8.dp), contentAlignment = Alignment.CenterEnd) {
-                            LinkContatos(ClientesTextos.LINK_BLOQUEAR_DOS_CONTATOS, bloquearDosContatos)
+                            LinkContatos(
+                                texto = ClientesTextos.LINK_BLOQUEAR_DOS_CONTATOS,
+                                onClick = bloquearDosContatos,
+                                enabled = !host.busy,
+                            )
                         }
                     }
                 }
@@ -743,6 +767,7 @@ internal fun ClientesTela(
                             icon = Icons.Filled.Add,
                             onClick = novoCliente,
                             modifier = Modifier.offset(x = 24.dp, y = 16.dp),
+                            enabled = !host.busy,
                         )
                     }
                 },
@@ -867,26 +892,32 @@ private sealed interface ItemCartao {
 
 /** "Ver todos que escreveram (3)" e "Mostrar menos": o texto em cobre, alinhado com o nome das linhas, e o filete em cima. */
 @Composable
-private fun LinhaAtalho(texto: String, comChevron: Boolean, onClick: () -> Unit) {
+private fun LinhaAtalho(
+    texto: String,
+    comChevron: Boolean,
+    onClick: () -> Unit,
+    enabled: Boolean = true,
+) {
     val cores = MaterialTheme.colorScheme
+    val tom = if (enabled) cores.primary else cores.onSurfaceVariant
     Column {
         HorizontalDivider(modifier = Modifier.padding(start = 72.dp), thickness = 1.dp, color = cores.surfaceVariant)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = 56.dp)
-                .clickable(role = Role.Button, onClick = onClick)
+                .clickable(enabled = enabled, role = Role.Button, onClick = { if (enabled) onClick() })
                 .padding(start = 72.dp, end = 14.dp, top = 8.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
                 text = texto,
                 style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp, fontWeight = FontWeight.Medium),
-                color = cores.primary,
+                color = tom,
                 modifier = Modifier.weight(1f),
             )
             if (comChevron) {
-                Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, contentDescription = null, tint = cores.primary, modifier = Modifier.size(18.dp))
+                Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, contentDescription = null, tint = tom, modifier = Modifier.size(18.dp))
             }
         }
     }
@@ -894,22 +925,28 @@ private fun LinhaAtalho(texto: String, comChevron: Boolean, onClick: () -> Unit)
 
 /** "Trazer dos contatos" e "Bloquear dos contatos": o texto em cobre com o ícone da agenda, no canto direito. */
 @Composable
-private fun LinkContatos(texto: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+private fun LinkContatos(
+    texto: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+) {
     val cores = MaterialTheme.colorScheme
+    val tom = if (enabled) cores.primary else cores.onSurfaceVariant
     Row(
         modifier = modifier
             .heightIn(min = 48.dp)
             .clip(RoundedCornerShape(12.dp))
-            .clickable(role = Role.Button, onClick = onClick)
+            .clickable(enabled = enabled, role = Role.Button, onClick = { if (enabled) onClick() })
             .padding(horizontal = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Icon(Icons.Outlined.Contacts, contentDescription = null, tint = cores.primary, modifier = Modifier.size(20.dp))
+        Icon(Icons.Outlined.Contacts, contentDescription = null, tint = tom, modifier = Modifier.size(20.dp))
         Text(
             text = texto,
             style = MaterialTheme.typography.bodyMedium.copy(fontSize = 16.sp, fontWeight = FontWeight.Medium),
-            color = cores.primary,
+            color = tom,
         )
     }
 }

@@ -72,6 +72,7 @@ import com.barberflow.app.clientes.formatClientSavedAddress
 import com.barberflow.app.clientes.formatLastOrderLabel
 import com.barberflow.app.clientes.formatDuplicatePhoneWarning
 import com.barberflow.app.clientes.isValidClientPhone
+import com.barberflow.app.clientes.trimUnicodeSpaces
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.ClientEntity
 import com.barberflow.app.data.DataMaintenanceLock
@@ -223,7 +224,7 @@ internal fun ClienteEditarSheet(
                 atual != null && (
                     salvandoSemMudanca || (
                         atual.phone == salvandoTelefone &&
-                            (salvandoNome == nomeInicial.trim() || atual.name == salvandoNome)
+                            (salvandoNome == nomeInicial.trimUnicodeSpaces() || atual.name == salvandoNome)
                         )
                     )
             }
@@ -257,8 +258,8 @@ internal fun ClienteEditarSheet(
     }
 
     fun salvar() {
-        val nomeLimpo = nome.trim()
-        val telefoneLimpo = telefone.trim()
+        val nomeLimpo = nome.trimUnicodeSpaces()
+        val telefoneLimpo = telefone.trimUnicodeSpaces()
         val nomeOk = nomeLimpo.isNotEmpty()
         val telefoneOk = isValidClientPhone(telefoneLimpo)
         erroNome = !nomeOk
@@ -302,8 +303,8 @@ internal fun ClienteEditarSheet(
     }
 
     fun salvarConferindoTelefone() {
-        val nomeLimpo = nome.trim()
-        val telefoneLimpo = telefone.trim()
+        val nomeLimpo = nome.trimUnicodeSpaces()
+        val telefoneLimpo = telefone.trimUnicodeSpaces()
         val nomeOk = nomeLimpo.isNotEmpty()
         val telefoneOk = isValidClientPhone(telefoneLimpo)
         erroNome = !nomeOk
@@ -361,7 +362,7 @@ internal fun ClienteEditarSheet(
                     salvandoAcao = null
                     salvandoAlvoId = null
                     nome = it
-                    if (erroNome && it.isNotBlank()) erroNome = false
+                    if (erroNome && it.trimUnicodeSpaces().isNotEmpty()) erroNome = false
                     erro = null
                 },
                 label = { Text(ClientesTextos.CAMPO_NOME) },
@@ -697,7 +698,7 @@ private fun ResumoDoCadastro(cliente: ClientEntity, zone: ZoneId, nomesDosBairro
  */
 private class SemTelefone(private val cor: Color) : VisualTransformation {
     override fun filter(text: AnnotatedString): TransformedText {
-        if (text.isNotEmpty()) return TransformedText(text, OffsetMapping.Identity)
+        if (text.text.trimUnicodeSpaces().isNotEmpty()) return TransformedText(text, OffsetMapping.Identity)
         val aviso = AnnotatedString(ClientesTextos.SEM_TELEFONE, SpanStyle(color = cor))
         return TransformedText(
             aviso,
