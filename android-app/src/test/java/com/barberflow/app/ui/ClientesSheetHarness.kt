@@ -81,12 +81,14 @@ abstract class ClientesSheetHarness : ClientesHarness() {
         clientesNowEpochMs = { agora }
         escopo = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         ocupado = false
+        db.openHelper.writableDatabase
     }
 
     @After
     fun fechaBanco() {
         escopo.cancel()
         clientesNowEpochMs = System::currentTimeMillis
+        fechaHarness()
         db.close()
     }
 

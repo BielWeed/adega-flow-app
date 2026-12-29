@@ -351,6 +351,7 @@ class InstUi05101Test : ClientesHarness() {
             rolarLista(2_000f)
             confereInteiro(textoSolto(expected), "aviso incertas 320dp 2.0x")
         } finally {
+            fechaHarness()
             MessagingSettings(context).clearLocalData()
             db.close()
         }
