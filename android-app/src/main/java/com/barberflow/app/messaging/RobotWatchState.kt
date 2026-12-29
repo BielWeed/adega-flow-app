@@ -245,10 +245,15 @@ internal class RobotWatchState(context: Context, private val now: () -> Long = S
         until > 0L && at > 0L &&
             (at - until > OperationalEventAge.BLIND_ANSWER_LIMIT_MS || until - at > FUTURE_GENERATION_TOLERANCE_MS)
 
-    /** Limpa a janela se venceu (60 min depois de `blindUntil`) ou se o fim ficou no futuro. Devolve `true` se limpou. */
-    fun clearBlindWindowIfExpired(at: Long = now()): Boolean = synchronized(BLIND_LOCK) {
+    /**
+     * Limpa a janela se venceu (60 min depois de `blindUntil`) ou se o fim ficou no futuro. Devolve `true` se limpou.
+     * Sem [at], o relógio é lido DENTRO da trava, junto da leitura de `blindUntil` (como [recordAlive] e [connectHeartbeat]),
+     * para evitar comparar uma janela recém-gravada com um horário velho capturado fora da trava.
+     */
+    fun clearBlindWindowIfExpired(at: Long? = null): Boolean = synchronized(BLIND_LOCK) {
+        val stamp = at ?: now()
         val until = blindUntil
-        if (isBlindWindowStale(until, at)) {
+        if (isBlindWindowStale(until, stamp)) {
             preferences.edit().putLong(KEY_BLIND_FROM, 0L).putLong(KEY_BLIND_UNTIL, 0L).putLong(KEY_BLIND_RESUME_AT, 0L).apply()
             true
         } else {
