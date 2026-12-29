@@ -29,6 +29,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -63,8 +64,11 @@ fun UpdatePanel() {
     var updateAlertsEnabled by remember(context) {
         mutableStateOf(UpdateNotification.areAlertsEnabled(context))
     }
-    var alertsSettingsUnavailable by remember(context) {
+    var alertsSettingsUnavailable by rememberSaveable {
         mutableStateOf(false)
+    }
+    LaunchedEffect(updateAlertsEnabled) {
+        if (updateAlertsEnabled) alertsSettingsUnavailable = false
     }
     val enableAlerts = rememberEnableAlerts(
         onOpenSettingsFailed = { alertsSettingsUnavailable = true },

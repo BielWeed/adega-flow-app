@@ -1329,6 +1329,7 @@ internal fun ProductEditSheet(
                 }
                 // Só atualiza/revalida os erros da embalagem no pai ao confirmar com "Pronto";
                 // dispensar a folha preserva exatamente o que estava em `variantErrors`.
+                var nextVariantErrors = variantErrors
                 if (workDraft.id in variantErrors) {
                     val revalidated = try {
                         validateProductEditForm(
@@ -1347,27 +1348,33 @@ internal fun ProductEditSheet(
                     } catch (_: IllegalArgumentException) {
                         workErrors.takeIf { it.hasAny }
                     }
-                    variantErrors = if (revalidated != null && revalidated.hasAny) {
+                    nextVariantErrors = if (revalidated != null && revalidated.hasAny) {
                         variantErrors + (workDraft.id to revalidated)
                     } else {
                         variantErrors - workDraft.id
                     }
+                    variantErrors = nextVariantErrors
                 }
                 work = emptyList()
                 workErrors = VariantFieldErrors()
                 variantsError = null
-                sheetError = null
+                if (nextVariantErrors.isEmpty()) {
+                    sheetError = null
+                }
             },
             onRemove = {
                 if (workDraft.isExisting && workDraft.id !in removedExistingVariantIds) {
                     removedExistingVariantIds = removedExistingVariantIds + workDraft.id
                 }
                 variants = variants.filterNot { it.id == workDraft.id }
-                variantErrors = variantErrors - workDraft.id
+                val nextVariantErrors = variantErrors - workDraft.id
+                variantErrors = nextVariantErrors
                 work = emptyList()
                 workErrors = VariantFieldErrors()
                 variantsError = null
-                sheetError = null
+                if (nextVariantErrors.isEmpty()) {
+                    sheetError = null
+                }
             },
             onDismiss = {
                 work = emptyList()

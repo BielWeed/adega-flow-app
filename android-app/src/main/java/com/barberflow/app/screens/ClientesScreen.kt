@@ -674,7 +674,7 @@ internal fun ClientesTela(
             if (mostraLista) {
                 // Buscando, todos os que escreveram e batem com a busca aparecem (o contador "N resultados" os inclui) e o atalho
                 // "Ver todos" não faz sentido.
-                val buscando = query.isNotBlank()
+                val buscando = modelo.buscaAtiva
                 val estranhos = if (queEscreveramAberto || buscando) modelo.queEscreveram else modelo.queEscreveramNoResumo
                 val itens = buildList {
                     estranhos.forEach { add(ItemCartao.Pessoa(it)) }

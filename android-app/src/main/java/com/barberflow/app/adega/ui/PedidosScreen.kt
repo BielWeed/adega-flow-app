@@ -1146,7 +1146,7 @@ private fun OrdersSectionHeader(
                     Text(
                         text = toggleLabel,
                         style = fittedToggleStyle,
-                        color = MaterialTheme.colorScheme.primary,
+                        color = if (enabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             },

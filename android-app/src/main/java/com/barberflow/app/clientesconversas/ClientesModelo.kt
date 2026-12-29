@@ -84,6 +84,8 @@ internal data class ClientesModelo(
     val vazio: VazioClientes?,
     /** "2 resultados em Todos": só com busca (com `erro`, não em Com você). */
     val resultados: String?,
+    /** Verdadeiro quando a consulta normalizada (sem espaços nem invisíveis) não está vazia. */
+    val buscaAtiva: Boolean = false,
 ) {
     /** O que o cartão "Escreveram e não são clientes" mostra fechado: só o mais recente. */
     val queEscreveramNoResumo: List<ClienteLinhaModelo> get() = queEscreveram.take(1)
@@ -439,6 +441,7 @@ internal class ClientesBase internal constructor(
             } else {
                 null
             },
+            buscaAtiva = buscando,
         )
     }
 }
