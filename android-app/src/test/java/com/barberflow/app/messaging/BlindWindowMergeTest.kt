@@ -2,6 +2,7 @@ package com.barberflow.app.messaging
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Before
 import org.junit.Test
@@ -15,10 +16,22 @@ class BlindWindowMergeTest {
     private val base = 1_789_560_000_000L
 
     @Before fun limpa() {
-        RobotWatchState(context).apply { blindFrom = 0L; blindUntil = 0L; lastAliveAt = 0L }
+        limpaEstado()
     }
 
-    @Test fun `second outage right after the first joins the windows instead of replacing`() {
+    @After fun limpaDepois() {
+        limpaEstado()
+    }
+
+    private fun limpaEstado() {
+        context.getSharedPreferences("robot_watch", Context.MODE_PRIVATE)
+            .edit()
+            .clear()
+            .commit()
+    }
+
+    @Test(timeout = 30_000)
+    fun `second outage right after the first joins the windows instead of replacing`() {
         val state = RobotWatchState(context, now = { base })
         state.recordAlive(base, force = true)
         // 1ª queda: 02:00 -> 07:00
@@ -32,7 +45,8 @@ class BlindWindowMergeTest {
         assertEquals(base + 304 * min, state.blindUntil)
     }
 
-    @Test fun `an expired window is not joined with a new outage`() {
+    @Test(timeout = 30_000)
+    fun `an expired window is not joined with a new outage`() {
         val state = RobotWatchState(context, now = { base })
         state.recordAlive(base, force = true)
         state.onListenerConnectedHeartbeat(at = base + 30 * min)

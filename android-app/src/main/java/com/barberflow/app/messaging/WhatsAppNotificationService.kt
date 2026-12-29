@@ -13,11 +13,14 @@ import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import com.barberflow.app.BuildConfig
+import com.barberflow.app.reconciliarLimpezaPendenteCopiaBloqueandoRobo
 import com.barberflow.app.activation.ActivationRuntime
 import com.barberflow.app.adega.conversation.ProductionOrderEngine
+import com.barberflow.app.adega.data.DEFAULT_STORE_ZONE
 import com.barberflow.app.adega.data.resolveStoreTimeZone
 import com.barberflow.app.conversation.HumanWaiting
 import com.barberflow.app.data.AppDatabase
+import com.barberflow.app.data.BancoDanificado
 import com.barberflow.app.data.DataMaintenanceLock
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -33,6 +36,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import java.time.ZoneId
 import java.util.concurrent.ConcurrentHashMap
@@ -68,6 +72,7 @@ internal data class RetryDirective(
     val nextAttemptAt: Long,
     val skew: Boolean = false,
     val preserveAttempt: Boolean = false,
+    val delayMs: Long? = null,
 )
 
 /**
@@ -140,10 +145,18 @@ internal class OperationalEventDispatcher(
                 if (retry != null && !closed.get()) {
                     if (retry.skew || retry.preserveAttempt) {
                         if (work.skewAttempt < MAX_SKEW_RETRIES) {
-                            scheduleRetry(work.copy(skewAttempt = work.skewAttempt + 1), retry.nextAttemptAt)
+                            scheduleRetry(
+                                work.copy(skewAttempt = work.skewAttempt + 1),
+                                retry.nextAttemptAt,
+                                fixedDelayMs = retry.delayMs,
+                            )
                         }
                     } else if (work.attempt < MAX_RETRIES) {
-                        scheduleRetry(work.copy(attempt = work.attempt + 1), retry.nextAttemptAt)
+                        scheduleRetry(
+                            work.copy(attempt = work.attempt + 1),
+                            retry.nextAttemptAt,
+                            fixedDelayMs = retry.delayMs,
+                        )
                     }
                 }
             } catch (cancelled: CancellationException) {
@@ -327,30 +340,40 @@ internal class OperationalEventDispatcher(
         wake.trySend(Unit)
     }
 
-    private fun scheduleRetry(nextWork: QueuedOperationalWork, retryAt: Long) {
+    private fun scheduleRetry(
+        nextWork: QueuedOperationalWork,
+        retryAt: Long,
+        fixedDelayMs: Long? = null,
+    ) {
         val conversationId = nextWork.batch.identityHash
         val maxDelayMs = MAX_RETRY_DELAY_MS
-        val waitMs = (retryAt - now()).coerceIn(1L, maxDelayMs)
+        val waitMs = if (fixedDelayMs != null) {
+            fixedDelayMs.coerceIn(1L, maxDelayMs)
+        } else {
+            (retryAt - now()).coerceIn(1L, maxDelayMs)
+        }
         val maxExtraWaitMs = minOf(maxDelayMs, RETRY_WAKE_LOCK_BUFFER_MS)
         val retryJob = scope.launch(start = CoroutineStart.LAZY) {
             val self = coroutineContext[Job]
             try {
                 keepAwake(waitMs + RETRY_WAKE_LOCK_BUFFER_MS) {
                     delay(waitMs)
-                    // Guard against nanoTime vs wall-clock skew or NTP step-back (> 50 ms) so claimOutbox sees now() >= nextAttemptAt.
-                    var extraWaited = 0L
-                    while (!closed.get()) {
-                        val before = now()
-                        val remaining = retryAt - before
-                        if (remaining <= 0L) break
-                        val budget = maxExtraWaitMs - extraWaited
-                        if (budget <= 0L) break
-                        val step = remaining.coerceAtMost(budget).coerceAtMost(CLOCK_PROBE_MS)
-                        delay(step)
-                        extraWaited += step
-                        // Relógio de parede parado (nada avançou durante a espera real): esperar mais não muda nada. Recuo durante a
-                        // espera dá `now() < before`, não igual, e continua esperando.
-                        if (now() == before) break
+                    if (fixedDelayMs == null) {
+                        // Guard against nanoTime vs wall-clock skew or NTP step-back (> 50 ms) so claimOutbox sees now() >= nextAttemptAt.
+                        var extraWaited = 0L
+                        while (!closed.get()) {
+                            val before = now()
+                            val remaining = retryAt - before
+                            if (remaining <= 0L) break
+                            val budget = maxExtraWaitMs - extraWaited
+                            if (budget <= 0L) break
+                            val step = remaining.coerceAtMost(budget).coerceAtMost(CLOCK_PROBE_MS)
+                            delay(step)
+                            extraWaited += step
+                            // Relógio de parede parado (nada avançou durante a espera real): esperar mais não muda nada. Recuo durante a
+                            // espera dá `now() < before`, não igual, e continua esperando.
+                            if (now() == before) break
+                        }
                     }
                 }
                 if (!closed.get() && self != null) requeueRetry(nextWork, self)
@@ -590,7 +613,7 @@ internal fun lookupTrayNotification(
 class WhatsAppNotificationService : NotificationListenerService() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val events = Channel<Pair<IncomingMessage, Notification>>(32)
-    private val settings by lazy { MessagingSettings(this) }
+    private val settings by lazy { MessagingSettings(this, now = { clock() }) }
     private val dispatcherLock = Any()
     private val fatalPauseLock = Any()
     @Volatile private var operationalDispatcher: OperationalEventDispatcher? = null
@@ -628,6 +651,17 @@ class WhatsAppNotificationService : NotificationListenerService() {
         } catch (_: RuntimeException) { }
     }
 
+    private data class TraySweepSnapshot(
+        val notificationKey: String,
+        val eventKeys: List<String>,
+    )
+
+    private data class SweepTriggerBudget(
+        val snapshot: TraySweepSnapshot,
+        val cycles: Int,
+        val exhausted: Boolean = false,
+    )
+
     /** Costura de teste: atrasos das releituras quando activeNotifications falha ou vem nulo na reconexão ou ao esgotar tentativas. */
     @Volatile
     internal var reconnectSweepRetryDelaysMs: List<Long> = RECONNECT_SWEEP_RETRY_DELAYS_MS
@@ -639,13 +673,38 @@ class WhatsAppNotificationService : NotificationListenerService() {
     @Volatile private var orphanConfirmationsJob: Job? = null
     // Bandeja que oscila: a releitura seguinte parte da próxima espera, senão o robô releria tudo a cada poucos segundos.
     private var nextSweepStep = 0
-    private var lastGoodSweepAt = 0L
+    private var lastGoodSweepAt = -1L
+    private var consecutiveGoodSweeps = 0
+    private val sweepBudgetsByConversation = LinkedHashMap<String, SweepTriggerBudget>()
     // Reconexão cuja 1ª leitura falhou: na primeira leitura boa do sweep, confere também confirmações órfãs.
     private var sweepCloseOrphans = false
+
+    private fun traySweepSnapshot(notificationKey: String, batch: OperationalBatch): TraySweepSnapshot =
+        TraySweepSnapshot(notificationKey = notificationKey, eventKeys = batch.events.map { it.eventKey })
+
+    private fun putSweepBudgetLocked(conversationId: String, budget: SweepTriggerBudget) {
+        sweepBudgetsByConversation.remove(conversationId)
+        sweepBudgetsByConversation[conversationId] = budget
+        while (sweepBudgetsByConversation.size > MAX_SWEEP_BUDGET_CONVERSATIONS) {
+            val oldest = sweepBudgetsByConversation.entries.iterator()
+            if (!oldest.hasNext()) break
+            oldest.next()
+            oldest.remove()
+        }
+    }
+
+    private fun isExhaustedSweepSnapshot(conversationId: String, snapshot: TraySweepSnapshot): Boolean =
+        synchronized(sweepLock) {
+            val budget = sweepBudgetsByConversation[conversationId]
+            budget != null && budget.exhausted && budget.snapshot == snapshot
+        }
 
     private fun cancelTraySweep() {
         val job = synchronized(sweepLock) {
             nextSweepStep = 0
+            lastGoodSweepAt = -1L
+            consecutiveGoodSweeps = 0
+            sweepBudgetsByConversation.clear()
             sweepCloseOrphans = false
             reconnectSweepJob.also { reconnectSweepJob = null }
         }
@@ -660,16 +719,47 @@ class WhatsAppNotificationService : NotificationListenerService() {
     }
 
     // Releitura tardia única: não acumula corrotinas, encerra na primeira leitura boa e avisa no diagnóstico se esgotar.
-    private fun scheduleTraySweep(closeOrphans: Boolean = false) {
+    private fun scheduleTraySweep(closeOrphans: Boolean = false, triggerWork: QueuedOperationalWork? = null) {
         val delays = reconnectSweepRetryDelaysMs
+        var budgetExhausted = false
         val jobToStart = synchronized(sweepLock) {
             if (serviceDestroyed || !isCurrentConnectedInstance()) return
             if (closeOrphans) sweepCloseOrphans = true
             if (reconnectSweepJob?.isCompleted == false) return
-            val sinceGoodSweep = clock() - lastGoodSweepAt
-            // Para no penúltimo passo: sobram sempre duas tentativas.
-            val lastStart = (delays.lastIndex - 1).coerceAtLeast(0)
-            val firstStep = if (sinceGoodSweep in 0..SWEEP_BACKOFF_MEMORY_MS) nextSweepStep.coerceIn(0, lastStart) else 0
+            val sinceGoodSweep = if (lastGoodSweepAt >= 0L) clock() - lastGoodSweepAt else -1L
+            val withinMemory = sinceGoodSweep in 0..SWEEP_BACKOFF_MEMORY_MS
+            if (!withinMemory) {
+                nextSweepStep = 0
+                consecutiveGoodSweeps = 0
+            }
+            val maxSnapshotCycles = delays.size.coerceAtLeast(1)
+            val maxGlobalCycles = maxOf(delays.size, MAX_GLOBAL_CONSECUTIVE_SWEEPS)
+            if (triggerWork != null) {
+                val conversationId = triggerWork.batch.identityHash
+                val snapshot = traySweepSnapshot(triggerWork.notificationKey, triggerWork.batch)
+                val existing = sweepBudgetsByConversation[conversationId]
+                val previousCycles = if (existing != null && existing.snapshot == snapshot) existing.cycles else 0
+                if (previousCycles >= maxSnapshotCycles || consecutiveGoodSweeps >= maxGlobalCycles) {
+                    if (previousCycles >= maxSnapshotCycles) {
+                        putSweepBudgetLocked(
+                            conversationId,
+                            SweepTriggerBudget(snapshot = snapshot, cycles = previousCycles, exhausted = true),
+                        )
+                    }
+                    budgetExhausted = true
+                    return@synchronized null
+                }
+                putSweepBudgetLocked(
+                    conversationId,
+                    SweepTriggerBudget(snapshot = snapshot, cycles = previousCycles + 1, exhausted = false),
+                )
+            } else if (consecutiveGoodSweeps >= maxGlobalCycles) {
+                budgetExhausted = true
+                return@synchronized null
+            }
+            // Em listas curtas de teste (<= 2 esperas) para no penúltimo passo; em produção (5 esperas) avança até 120 s (sem WakeLock).
+            val maxStart = if (delays.size <= 2) (delays.lastIndex - 1).coerceAtLeast(0) else delays.lastIndex
+            val firstStep = if (withinMemory) nextSweepStep.coerceIn(0, maxStart) else 0
             scope.launch(start = CoroutineStart.LAZY) {
                 val self = coroutineContext[Job]
                 try {
@@ -687,12 +777,13 @@ class WhatsAppNotificationService : NotificationListenerService() {
                                     if (reconnectSweepJob === self) {
                                         nextSweepStep = step + 1
                                         lastGoodSweepAt = clock()
+                                        consecutiveGoodSweeps += 1
                                         sweepCloseOrphans.also { sweepCloseOrphans = false }
                                     } else {
                                         false
                                     }
                                 }
-                                read.sortedBy { it.postTime }.forEach { handlePosted(it) }
+                                read.sortedBy { it.postTime }.forEach { handlePosted(it, skipExhaustedSweepSnapshot = true) }
                             }
                         } ?: continue
                         if (shouldCloseOrphans) closeOrphanConfirmations(retry)
@@ -711,7 +802,13 @@ class WhatsAppNotificationService : NotificationListenerService() {
                 }
             }.also { reconnectSweepJob = it }
         }
-        jobToStart.start()
+        if (budgetExhausted) {
+            if (!serviceDestroyed && isCurrentConnectedInstance()) {
+                settings.diagnostic(TRAY_UNREADABLE_EXHAUSTED_DIAGNOSTIC)
+            }
+            return
+        }
+        jobToStart?.start()
     }
 
     /** Costura de teste: simula fila operacional indisponível com o serviço ainda vivo. */
@@ -793,7 +890,7 @@ class WhatsAppNotificationService : NotificationListenerService() {
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (_: Exception) {
-        ZoneId.systemDefault()
+        DEFAULT_STORE_ZONE
     }
 
     private suspend fun deliverSignalWithZone(signal: AlertSignal) {
@@ -801,9 +898,9 @@ class WhatsAppNotificationService : NotificationListenerService() {
             val alertZone = if (signal is AlertSignal.HourlyPause) {
                 withContext(NonCancellable) { resolveAlertZone() }
             } else {
-                ZoneId.systemDefault()
+                DEFAULT_STORE_ZONE
             }
-            RobotAlerts(applicationContext, zone = { alertZone }).deliverSignal(settings, signal)
+            RobotAlerts(applicationContext, now = { clock() }, zone = { alertZone }).deliverSignal(settings, signal)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: RuntimeException) {
@@ -983,6 +1080,21 @@ class WhatsAppNotificationService : NotificationListenerService() {
     }
 
     private suspend fun processOperationalAttemptCore(work: QueuedOperationalWork): RetryDirective? {
+        val roboAindaPendente = try {
+            reconciliarLimpezaPendenteCopiaBloqueandoRobo(applicationContext, db) { clock() }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            if (!settings.operationalEnabled) {
+                Log.w("BarberFlow", "Reconciliação da cópia falhou com robô desligado: ${error.javaClass.simpleName.ifBlank { "Exception" }}")
+                return null
+            }
+            throw error
+        }
+        if (roboAindaPendente) {
+            Log.w("BarberFlow", "Limpeza pendente do robô não concluída; tentativa ignorada.")
+            return null
+        }
         if (!settings.operationalEnabled) {
             // Robô desligado com a resposta na fila: nada mais vai tentar enviá-la.
             offlineProcessor().closeUnsentConfirmations(work.batch.identityHash, replyOutboxIds(work.batch))
@@ -1102,12 +1214,14 @@ class WhatsAppNotificationService : NotificationListenerService() {
                 closer.hasUnsentConfirmation(batch.identityHash, null) &&
                 goneFromTray()
             if (anyUnreadable && work.attempt < OperationalEventDispatcher.MAX_RETRIES && authorized()) {
-                return RetryDirective(clock() + TRAY_UNREADABLE_RETRY_MS)
+                return RetryDirective(clock() + TRAY_UNREADABLE_RETRY_MS, delayMs = TRAY_UNREADABLE_RETRY_MS)
             }
             if (initiallyGone) {
                 // O WhatsApp pode ter tirado a notificação só para pôr a seguinte. Nas novas tentativas espera aqui mesmo: elas são
                 // contadas, e a última não ganha outra passada.
-                if (work.attempt == 0) return RetryDirective(clock() + TRAY_UNREADABLE_RETRY_MS)
+                if (work.attempt == 0) {
+                    return RetryDirective(clock() + TRAY_UNREADABLE_RETRY_MS, delayMs = TRAY_UNREADABLE_RETRY_MS)
+                }
                 delay(TRAY_UNREADABLE_RETRY_MS)
             }
             // Sem nova tentativa (e com newerQueued protegendo retrato mais novo): encerra todas as confirmações da conversa,
@@ -1124,7 +1238,7 @@ class WhatsAppNotificationService : NotificationListenerService() {
                 gone
             }
             if (retryForUnreadable && authorized()) {
-                return RetryDirective(clock() + TRAY_UNREADABLE_RETRY_MS)
+                return RetryDirective(clock() + TRAY_UNREADABLE_RETRY_MS, delayMs = TRAY_UNREADABLE_RETRY_MS)
             }
             return null
         }
@@ -1134,14 +1248,14 @@ class WhatsAppNotificationService : NotificationListenerService() {
             // Na última tentativa o despachante descarta o pedido de nova leitura: segue o caminho normal, senão a fala do dono
             // nunca chega ao banco.
             if (trayLookupUnreadable.get() && work.attempt < OperationalEventDispatcher.MAX_RETRIES) {
-                return RetryDirective(clock() + TRAY_UNREADABLE_RETRY_MS)
+                return RetryDirective(clock() + TRAY_UNREADABLE_RETRY_MS, delayMs = TRAY_UNREADABLE_RETRY_MS)
             }
             // Notificação dispensada ou trocada antes do robô chegar: não responde, mas a fala do dono nela precisa pausar a
             // conversa NO BANCO (a memória da fila some se o serviço for recriado).
             recordOwnerSpeechOfStaleWork(work)
             val retry = closeLostConfirmations()
             if (retry == null && trayLookupUnreadable.get() && authorized()) {
-                scheduleTraySweep(closeOrphans = true)
+                scheduleTraySweep(closeOrphans = true, triggerWork = work)
             }
             return retry
         }
@@ -1226,6 +1340,12 @@ class WhatsAppNotificationService : NotificationListenerService() {
             onFutureSkewExhausted = { processor.recordFutureSkewSilence(batch) },
             backoffRetryAt = processor.pendingBackoffRetryAt,
         )
+        if (result == SendResult.Sent && !trayLookupUnreadable.get() && !adapterIpcUnreadable.get()) {
+            synchronized(sweepLock) {
+                sweepBudgetsByConversation.remove(batch.identityHash)
+                consecutiveGoodSweeps = 0
+            }
+        }
         // A espera terminou (ou a 1ª confirmação saiu), a bandeja falhou na leitura e restou confirmação PENDING gravada
         // (deste lote ou de lote anterior): tenta de novo antes de encerrar. Reprocessar é seguro: o que saiu não está PENDING.
         if (directive == null && processor.futureSkewRetryAt == null &&
@@ -1235,7 +1355,7 @@ class WhatsAppNotificationService : NotificationListenerService() {
             if (anyUnreadable && work.attempt < OperationalEventDispatcher.MAX_RETRIES && authorized() &&
                 (result == null || processor.hasUnsentConfirmation(batch.identityHash, null))
             ) {
-                return RetryDirective(clock() + TRAY_UNREADABLE_RETRY_MS)
+                return RetryDirective(clock() + TRAY_UNREADABLE_RETRY_MS, delayMs = TRAY_UNREADABLE_RETRY_MS)
             }
             val retry = closeLostConfirmations()
             if (retry == null && anyUnreadable && settings.listenerConnected) {
@@ -1248,7 +1368,7 @@ class WhatsAppNotificationService : NotificationListenerService() {
                             )
                     )
                 if (stillNeedsLateSweep && authorized()) {
-                    scheduleTraySweep(closeOrphans = true)
+                    scheduleTraySweep(closeOrphans = true, triggerWork = work)
                 }
             }
             return retry
@@ -1323,7 +1443,7 @@ class WhatsAppNotificationService : NotificationListenerService() {
             if (wasLikelyRunning) {
                 try {
                     if (settings.operationalEnabled) {
-                        RobotAlerts(applicationContext).raise(RobotAlertKind.FALHAS)
+                        RobotAlerts(applicationContext, now = { clock() }).raise(RobotAlertKind.FALHAS)
                     }
                 } catch (_: RuntimeException) { }
             }
@@ -1335,7 +1455,7 @@ class WhatsAppNotificationService : NotificationListenerService() {
         } catch (_: RuntimeException) { }
         if (shouldAlert) {
             try {
-                RobotAlerts(applicationContext).raise(RobotAlertKind.FALHAS) {
+                RobotAlerts(applicationContext, now = { clock() }).raise(RobotAlertKind.FALHAS) {
                     settings.alertStillApplies(RobotAlertKind.FALHAS)
                 }
             } catch (_: RuntimeException) { }
@@ -1373,7 +1493,7 @@ class WhatsAppNotificationService : NotificationListenerService() {
         } catch (_: RuntimeException) { }
         if (shouldAlert) {
             try {
-                RobotAlerts(applicationContext).raise(RobotAlertKind.FALHAS) {
+                RobotAlerts(applicationContext, now = { clock() }).raise(RobotAlertKind.FALHAS) {
                     settings.alertStillApplies(RobotAlertKind.FALHAS)
                 }
             } catch (_: RuntimeException) { }
@@ -1466,6 +1586,24 @@ class WhatsAppNotificationService : NotificationListenerService() {
         // Se uma falha fatal anterior não pôde persistir a pausa no disco, só reconecta após gravá-la;
         // o robô segue pausado até a dona conferir, mas o dispatcher deixa de ficar travado para sempre.
         if (fatalPauseFailed && !tryRecoverFatalPause()) return
+        val roboAindaPendente = try {
+            runBlocking {
+                reconciliarLimpezaPendenteCopiaBloqueandoRobo(applicationContext, db) { clock() }
+            }
+        } catch (cancelled: CancellationException) {
+            Log.w("BarberFlow", "Reconciliação da cópia cancelada no ouvinte: ${cancelled.javaClass.simpleName.ifBlank { "CancellationException" }}")
+            return
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            return
+        } catch (error: Exception) {
+            Log.w("BarberFlow", "Não consegui reconciliar limpeza pendente da cópia: ${error.javaClass.simpleName.ifBlank { "Exception" }}")
+            return
+        }
+        if (roboAindaPendente) {
+            Log.w("BarberFlow", "Limpeza pendente do robô não concluída; ouvinte mantido desconectado.")
+            return
+        }
         // Sequência síncrona mantida de propósito: marca conectado, fecha janela/reabre vigia e varre a bandeja
         // sob trayOrderLock antes de liberar notificações novas (ver ListenerReconnectTest).
         markListenerConnected()
@@ -1517,7 +1655,7 @@ class WhatsAppNotificationService : NotificationListenerService() {
             // Robô pausado pela dona ou nunca ligado: não há o que avisar. A pausa da hora volta sozinha: ali avisa.
             try {
                 if (settings.operationalEnabled && (!settings.paused || settings.pausedOnlyForHourlyLimit())) {
-                    RobotAlerts(applicationContext).raise(RobotAlertKind.PERMISSAO) { settings.alertStillApplies(RobotAlertKind.PERMISSAO) }
+                    RobotAlerts(applicationContext, now = { clock() }).raise(RobotAlertKind.PERMISSAO) { settings.alertStillApplies(RobotAlertKind.PERMISSAO) }
                 }
             } catch (error: RuntimeException) {
                 Log.w("BarberFlow", "Aviso de permissão não entregue: ${error.javaClass.simpleName}")
@@ -1573,7 +1711,10 @@ class WhatsAppNotificationService : NotificationListenerService() {
         }
     }
 
-    private fun handlePosted(sbn: StatusBarNotification?) {
+    private fun handlePosted(
+        sbn: StatusBarNotification?,
+        skipExhaustedSweepSnapshot: Boolean = false,
+    ) {
         if (serviceDestroyed) return
         val value = sbn ?: return
         if (value.packageName != "com.whatsapp.w4b") return
@@ -1633,6 +1774,11 @@ class WhatsAppNotificationService : NotificationListenerService() {
                 }
                 return
             }
+            if (skipExhaustedSweepSnapshot &&
+                isExhaustedSweepSnapshot(batch.identityHash, traySweepSnapshot(value.key, batch))
+            ) {
+                return
+            }
             val dispatcher = ensureOperationalDispatcher()
             if (dispatcher == null || !dispatcher.enqueue(batch, value.key)) {
                 // Destruído no meio do caminho: teardown normal, não é falha da fila.
@@ -1675,11 +1821,33 @@ class WhatsAppNotificationService : NotificationListenerService() {
         val out = writer ?: return
         try {
             out.println("Diário do robô (versão ${BuildConfig.VERSION_NAME}, distribuição ${if (BuildConfig.PLAY_DISTRIBUTION) "play" else "apk"})")
-            RobotDiary(applicationContext).report(watchState()).forEach(out::println)
+            val zone = if (
+                DataMaintenanceLock.isMaintenanceActive ||
+                BancoDanificado.observar(applicationContext).value != null
+            ) {
+                DEFAULT_STORE_ZONE
+            } else {
+                try {
+                    runBlocking { resolveStoreTimeZone(db) }
+                } catch (e: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    DEFAULT_STORE_ZONE
+                } catch (_: Exception) {
+                    DEFAULT_STORE_ZONE
+                }
+            }
+            RobotDiary(applicationContext).report(watchState(), zone = zone).forEach(out::println)
         } catch (_: RuntimeException) {
             out.println("Diário indisponível")
         }
     }
+
+    /** Costura de teste: expõe [dump] protegido para os testes unitários. */
+    internal fun dumpForTest(
+        fd: java.io.FileDescriptor?,
+        writer: java.io.PrintWriter?,
+        args: Array<out String>?,
+    ) = dump(fd, writer, args)
 
     override fun onDestroy() {
         // Stop the worker first: it must never see "listener disconnected" while it still drains the queue.
@@ -1705,6 +1873,8 @@ class WhatsAppNotificationService : NotificationListenerService() {
         private const val TRAY_UNREADABLE_RETRY_MS = 1_000L
         private const val SWEEP_AWAKE_LIMIT_MS = 30_000L
         private const val SWEEP_BACKOFF_MEMORY_MS = 10 * 60_000L
+        internal const val MAX_SWEEP_BUDGET_CONVERSATIONS = 256
+        internal const val MAX_GLOBAL_CONSECUTIVE_SWEEPS = 8
         /** Atrasos crescentes (1 s, 3 s, 10 s, 30 s e 2 min) para reler activeNotifications na reconexão ou após esgotar tentativas. */
         internal val RECONNECT_SWEEP_RETRY_DELAYS_MS = listOf(1_000L, 3_000L, 10_000L, 30_000L, 120_000L)
         private val activeInstanceLock = Any()

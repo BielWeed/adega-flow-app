@@ -1,6 +1,7 @@
 package com.barberflow.app.messaging
 
 import android.content.Context
+import android.os.Looper
 import com.barberflow.app.data.DataMaintenanceLock
 
 /**
@@ -10,7 +11,8 @@ import com.barberflow.app.data.DataMaintenanceLock
  *
  * Tudo é gravado com apply(): são marcas informativas, algumas gravadas na thread principal, e um commit() bloqueante
  * aqui já travou a suíte inteira uma vez (16/12/2026). Leitura no mesmo processo enxerga o valor na hora. Exceções:
- * [markPauseReleasedAndAlive], [markOwnerResumed] e [recordOwnSpeechCutoff], que precisam saber se chegaram ao disco (gravações pequenas e raras).
+ * [markPauseReleasedAndAlive], [markOwnerResumed] e [recordOwnSpeechCutoff] (sempre `commit()` para garantir disco),
+ * e [connectHeartbeat] (usa `apply()` na Main thread e `commit()` fora dela).
  */
 internal class RobotWatchState(context: Context, private val now: () -> Long = System::currentTimeMillis) {
     private val preferences = (context.applicationContext ?: context).getSharedPreferences(FILE, Context.MODE_PRIVATE)
@@ -236,7 +238,8 @@ internal class RobotWatchState(context: Context, private val now: () -> Long = S
                 .putLong(KEY_BLIND_MAX_MS, nextMax)
             opened = true
         }
-        editor.putLong(KEY_LAST_ALIVE_AT, at).apply()
+        editor.putLong(KEY_LAST_ALIVE_AT, at)
+        if (Looper.myLooper() == Looper.getMainLooper()) editor.apply() else editor.commit()
         ListenerHeartbeat(opened = opened, at = at)
     }
 
@@ -246,19 +249,26 @@ internal class RobotWatchState(context: Context, private val now: () -> Long = S
             (at - until > OperationalEventAge.BLIND_ANSWER_LIMIT_MS || until - at > FUTURE_GENERATION_TOLERANCE_MS)
 
     /**
-     * Limpa a janela se venceu (60 min depois de `blindUntil`) ou se o fim ficou no futuro. Devolve `true` se limpou.
-     * Sem [at], o relógio é lido DENTRO da trava, junto da leitura de `blindUntil` (como [recordAlive] e [connectHeartbeat]),
-     * para evitar comparar uma janela recém-gravada com um horário velho capturado fora da trava.
+     * Limpa a janela se venceu (60 min depois de `blindUntil`) ou se o fim ficou no futuro além da tolerância, e puxa
+     * `lastAliveAt` para o instante lido sob a trava se ficou no futuro além da tolerância (num único `apply()`).
+     * Sem [at], o relógio é lido DENTRO da trava (como [recordAlive] e [connectHeartbeat]). Devolve `true` se limpou a janela.
      */
     fun clearBlindWindowIfExpired(at: Long? = null): Boolean = synchronized(BLIND_LOCK) {
         val stamp = at ?: now()
+        if (stamp <= 0L) return@synchronized false
         val until = blindUntil
-        if (isBlindWindowStale(until, stamp)) {
-            preferences.edit().putLong(KEY_BLIND_FROM, 0L).putLong(KEY_BLIND_UNTIL, 0L).putLong(KEY_BLIND_RESUME_AT, 0L).apply()
-            true
-        } else {
-            false
+        val staleWindow = isBlindWindowStale(until, stamp)
+        val staleAlive = lastAliveAt > 0L && stamp > 0L && lastAliveAt - stamp > FUTURE_GENERATION_TOLERANCE_MS
+        if (!staleWindow && !staleAlive) return@synchronized false
+        val editor = preferences.edit()
+        if (staleWindow) {
+            editor.putLong(KEY_BLIND_FROM, 0L).putLong(KEY_BLIND_UNTIL, 0L).putLong(KEY_BLIND_RESUME_AT, 0L)
         }
+        if (staleAlive) {
+            editor.putLong(KEY_LAST_ALIVE_AT, stamp)
+        }
+        editor.apply()
+        staleWindow
     }
 
     /** Devolve a janela `(blindFrom, blindUntil)` ativa em [at], limpando-a em disco se venceu ou ficou no futuro. */

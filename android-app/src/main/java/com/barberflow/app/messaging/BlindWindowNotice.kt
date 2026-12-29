@@ -54,7 +54,15 @@ internal class BlindWindowNotice internal constructor(
             if (windowFrom <= 0L || conversationId.isBlank()) return@synchronized false
             val cleanName = displayName.trim().ifBlank { "Contato" }
             val storedWindow = preferences.getLong(KEY_WINDOW_FROM, 0L)
-            val entries = if (storedWindow == windowFrom) readEntries().toMutableList() else mutableListOf()
+            val entries = if (storedWindow == windowFrom) {
+                when (val readResult = readEntriesResult()) {
+                    is ParseEntriesResult.Loaded -> readResult.items.toMutableList()
+                    ParseEntriesResult.TemporarilyUnavailable -> return@synchronized false
+                    ParseEntriesResult.DecryptFailed -> mutableListOf()
+                }
+            } else {
+                mutableListOf()
+            }
             val existingIndex = entries.indexOfFirst { it.first == conversationId }
             if (storedWindow == windowFrom && existingIndex >= 0 && entries[existingIndex].second == cleanName) {
                 return@synchronized retryPendingIfUnscheduledLocked()
@@ -144,6 +152,15 @@ internal class BlindWindowNotice internal constructor(
                 val cleared = preferences.edit().clear().commit()
                 return@synchronized cleared
             }
+            if (readResult is ParseEntriesResult.TemporarilyUnavailable) {
+                // LGPD (fail-closed): falha transitória do KeyStore não prova ausência do cliente apagado.
+                Log.w(TAG, "aviso de clientes sem resposta indisponível limpo durante apagamento LGPD")
+                cancelScheduledPostLocked()
+                deliveryGeneration += 1L
+                clearGeneration += 1L
+                cancelNotification()
+                return@synchronized preferences.edit().clear().commit()
+            }
             val entries = (readResult as ParseEntriesResult.Loaded).items
             if (entries.isEmpty()) return@synchronized false
             val remaining = entries.filterNot { it.first in ids }
@@ -195,9 +212,16 @@ internal class BlindWindowNotice internal constructor(
     private fun retryPendingIfUnscheduledLocked(): Boolean {
         if (scheduledPost != null) return false
         if (!preferences.getBoolean(KEY_POST_PENDING, false)) return false
-        if (readEntries().isEmpty()) {
-            persistPendingFlag(false)
-            return false
+        when (val readResult = readEntriesResult()) {
+            ParseEntriesResult.TemporarilyUnavailable -> return false
+            ParseEntriesResult.DecryptFailed -> {
+                persistPendingFlag(false)
+                return false
+            }
+            is ParseEntriesResult.Loaded -> if (readResult.items.isEmpty()) {
+                persistPendingFlag(false)
+                return false
+            }
         }
         if (!RobotAlerts.canPost(context)) return false
         ensureChannel()
@@ -264,7 +288,18 @@ internal class BlindWindowNotice internal constructor(
         val (rawEntries, expectedGeneration, expectedClearGeneration) = snapshot
         try {
             // Fase 2 (fora de LOCK): parse JSON, checagens de canal/permissão, montagem e entrega.
-            val entries = parseEntries(rawEntries)
+            val entries = when (val readResult = parseEntriesResult(rawEntries)) {
+                ParseEntriesResult.TemporarilyUnavailable -> return
+                ParseEntriesResult.DecryptFailed -> {
+                    synchronized(LOCK) {
+                        if (deliveryGeneration == expectedGeneration) {
+                            preferences.edit().putBoolean(KEY_POST_PENDING, false).commit()
+                        }
+                    }
+                    return
+                }
+                is ParseEntriesResult.Loaded -> readResult.items
+            }
             if (entries.isEmpty()) {
                 synchronized(LOCK) {
                     if (deliveryGeneration == expectedGeneration) {
@@ -371,6 +406,7 @@ internal class BlindWindowNotice internal constructor(
     private sealed interface ParseEntriesResult {
         data class Loaded(val items: List<Pair<String, String>>) : ParseEntriesResult
         data object DecryptFailed : ParseEntriesResult
+        data object TemporarilyUnavailable : ParseEntriesResult
     }
 
     internal fun readEntries(): List<Pair<String, String>> =
@@ -390,7 +426,11 @@ internal class BlindWindowNotice internal constructor(
                 secretBox.decrypt(raw)
             } catch (error: Exception) {
                 Log.w(TAG, "não consegui decifrar aviso de clientes sem resposta: ${error.javaClass.simpleName.ifBlank { "Exception" }}")
-                return ParseEntriesResult.DecryptFailed
+                return if (AndroidKeyStoreSecretBox.isTransientOrUserAuthFailure(error)) {
+                    ParseEntriesResult.TemporarilyUnavailable
+                } else {
+                    ParseEntriesResult.DecryptFailed
+                }
             }
         } else {
             // Legado em texto claro: leitura transparente para migração; a próxima escrita regrava cifrado.
@@ -418,13 +458,11 @@ internal class BlindWindowNotice internal constructor(
     }
 
     private fun persistPendingFlag(value: Boolean) {
-        val editor = preferences.edit().putBoolean(KEY_POST_PENDING, value)
-        if (Looper.myLooper() == Looper.getMainLooper()) editor.apply() else editor.commit()
+        preferences.edit().putBoolean(KEY_POST_PENDING, value).commit()
     }
 
     private fun persistClear() {
-        val editor = preferences.edit().clear()
-        if (Looper.myLooper() == Looper.getMainLooper()) editor.apply() else editor.commit()
+        preferences.edit().clear().commit()
     }
 
     private fun saveEntries(windowFrom: Long, entries: List<Pair<String, String>>): Boolean =

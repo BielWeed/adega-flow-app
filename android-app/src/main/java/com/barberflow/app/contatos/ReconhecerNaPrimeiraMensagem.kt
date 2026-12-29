@@ -570,7 +570,16 @@ private fun numeroConfirmaCliente(numero: NumeroContato, telefoneCliente: String
  * marcador sem cliente válido e telefone conhecido com DDD. Nada de contato é anotado em registro nenhum.
  * Devolve nulo quando não leu; leitura que falha ou lança vira [LeituraContatos.Falhou].
  */
-internal suspend fun lerAgendaParaReconhecer(db: AppDatabase, id: String, label: String): LeituraContatos? {
+internal data class AgendaLeituraPedido(
+    val fonte: ContatosFonte,
+    val paraMarcadores: Boolean,
+)
+
+internal suspend fun precisaLerAgendaParaReconhecer(
+    db: AppDatabase,
+    id: String,
+    label: String,
+): AgendaLeituraPedido? {
     val fonte = FonteDeContatos.atual ?: return null
     val mostrado = truncateLabelPreservingKey(label, ROTULO_MAX)
     if (!isMatchableLabel(mostrado)) return null
@@ -590,16 +599,23 @@ internal suspend fun lerAgendaParaReconhecer(db: AppDatabase, id: String, label:
     } else {
         paraMarcadores = true
     }
-    return try {
-        val lida = fonte.ler()
-        // O id de marcador de cada contato custa um SHA-256: calculado aqui, ninguém segura o banco esperando.
-        if (paraMarcadores && lida is LeituraContatos.Lidos) lida.prepararMarcadores()
-        lida
-    } catch (cancelado: CancellationException) {
-        throw cancelado
-    } catch (_: Exception) {
-        LeituraContatos.Falhou
-    }
+    return AgendaLeituraPedido(fonte = fonte, paraMarcadores = paraMarcadores)
+}
+
+internal suspend fun lerFonteContatos(pedido: AgendaLeituraPedido): LeituraContatos = try {
+    val lida = pedido.fonte.ler()
+    // O id de marcador de cada contato custa um SHA-256: calculado aqui, ninguém segura o banco esperando.
+    if (pedido.paraMarcadores && lida is LeituraContatos.Lidos) lida.prepararMarcadores()
+    lida
+} catch (cancelado: CancellationException) {
+    throw cancelado
+} catch (_: Exception) {
+    LeituraContatos.Falhou
+}
+
+internal suspend fun lerAgendaParaReconhecer(db: AppDatabase, id: String, label: String): LeituraContatos? {
+    val pedido = precisaLerAgendaParaReconhecer(db, id, label) ?: return null
+    return lerFonteContatos(pedido)
 }
 
 private suspend fun precisaDaAgendaAoMudarRotulo(

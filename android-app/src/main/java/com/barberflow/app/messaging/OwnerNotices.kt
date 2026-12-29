@@ -402,7 +402,7 @@ internal class StoreRequestThrottle(context: Context) {
         for ((key, value) in preferences.all) {
             if (key.startsWith(KEY_PREFIX) && value is Long && at - value >= WINDOW_MS) editor.remove(key)
         }
-        editor.putLong(KEY_PREFIX + conversationId, at).apply()
+        editor.putLong(KEY_PREFIX + conversationId, at).commit()
     }
 
     /** O dono devolveu a conversa: o próximo pedido dela volta a tocar. */

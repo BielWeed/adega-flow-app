@@ -17,6 +17,7 @@ import com.barberflow.app.activation.ActivationController
 import com.barberflow.app.activation.ActivationRuntime
 import com.barberflow.app.activation.ActivationStore
 import com.barberflow.app.activation.MemoryActivationClockStore
+import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.licensing.LicenseVerifier
 import java.time.Instant
 import java.util.concurrent.atomic.AtomicInteger
@@ -88,6 +89,7 @@ class RobotWatchdogTest {
         RobotWatchdog.clock = originalClock
         MessagingSettings(context).setListenerConnected(false)
         grantListener(false)
+        AppDatabase.resetForTest()
     }
 
     // ---------- o alarme ----------
@@ -237,6 +239,8 @@ class RobotWatchdogTest {
     }
 
     @Test fun `run arms the next alarm before reading the license and keeps it if the license check throws`() {
+        val nowMs = 1_700_000_000_000L
+        RobotWatchdog.clock = { nowMs }
         RobotWatchdog.arm(context)
         eraseAlarms()
         var alarmsDuringLicenseCheck = -1
@@ -249,10 +253,12 @@ class RobotWatchdogTest {
 
         assertEquals("o próximo alarme já deve estar armado antes de ler a licença", 1, alarmsDuringLicenseCheck)
         assertEquals("mesmo se a leitura de licença falhar, o vigia continua armado", 1, alarms().size)
-        assertTrue("nextTickAt foi renovado para o próximo alarme", RobotWatchState(context).nextTickAt > System.currentTimeMillis())
+        assertTrue("nextTickAt foi renovado para o próximo alarme", RobotWatchState(context).nextTickAt > nowMs)
     }
 
     @Test fun `a fired tick clears nextTickAt right away so ensureArmed re-arms even with the old PendingIntent still alive`() {
+        val nowMs = 1_700_000_000_000L
+        RobotWatchdog.clock = { nowMs }
         // No Android o PendingIntent continua existindo depois que o alarme dispara (FLAG_NO_CREATE não prova alarme
         // armado). Aqui o PendingIntent fica vivo de propósito (alarme ainda listado), como no aparelho.
         RobotWatchdog.arm(context)
@@ -267,7 +273,7 @@ class RobotWatchdogTest {
         RobotWatchdog.ensureArmed(context)
 
         assertTrue("ensureArmed percebe nextTickAt zerado e rearma", alarms().single().triggerAtTime > first)
-        assertTrue(RobotWatchState(context).nextTickAt > System.currentTimeMillis())
+        assertTrue(RobotWatchState(context).nextTickAt > nowMs)
     }
 
     @Test fun `connected listener is never touched by a run, however many`() {
@@ -715,6 +721,7 @@ class RobotWatchdogTest {
         // Sem permissão: nunca tenta religar no boot ou atualização.
         MessagingSettings(context).setListenerConnected(false)
         grantListener(false)
+        AppDatabase.resetForTest()
         RobotWatchdogReceiver().onReceive(context, Intent(Intent.ACTION_BOOT_COMPLETED))
         RobotWatchdogReceiver().onReceive(context, Intent(Intent.ACTION_MY_PACKAGE_REPLACED))
         assertEquals("sem permissão não tenta religar no boot/atualização", 0, rebinds)

@@ -15,6 +15,7 @@ import com.barberflow.app.adega.data.DEFAULT_STORE_ZONE
 import com.barberflow.app.adega.data.resolveStoreTimeZone
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.BancoDanificado
+import com.barberflow.app.data.DEFAULT_STORE_ZONE
 import com.barberflow.app.data.DataMaintenanceLock
 import com.barberflow.app.update.UpdateBackgroundCheck
 import com.barberflow.app.update.UpdateNotification
@@ -197,7 +198,7 @@ internal object RobotWatchdog {
             if (!DataMaintenanceLock.isMaintenanceActive) {
                 watchState.clearBlindWindowIfExpired()
             }
-            val settings = MessagingSettings(app)
+            val settings = MessagingSettings(app, now = clock)
             if (!settings.operationalEnabled) {
                 cancel(app)
                 KeepAlive.stop(app)
@@ -227,7 +228,7 @@ internal object RobotWatchdog {
                             view?.paidExpired == true -> RobotAlertKind.PLANO_VENCIDO
                             else -> RobotAlertKind.ATIVACAO
                         }
-                        RobotAlerts(app).raise(kind) {
+                        RobotAlerts(app, now = clock).raise(kind) {
                             settings.alertStillApplies(kind) &&
                                 (!settings.paused || settings.pausedOnlyForHourlyLimit()) &&
                                 !robotLicenseProvider(app)
@@ -350,32 +351,32 @@ internal object RobotWatchdog {
         DEFAULT_STORE_ZONE
     }
 
-    /** Fuso do negócio para o aviso de pausa da hora; falha ao ler o banco cai no fuso do aparelho. */
+    /** Fuso do negócio para o aviso de pausa da hora; falha ao ler o banco cai no padrão de São Paulo. */
     internal fun alertZone(app: Context): ZoneId = try {
         runBlocking { resolveStoreTimeZone(AppDatabase.open(app)) }
     } catch (error: Exception) {
         Log.w(TAG, "não consegui ler fuso da adega para aviso: ${error.javaClass.simpleName.ifBlank { "Exception" }}")
-        ZoneId.systemDefault()
+        DEFAULT_STORE_ZONE
     }
 
     private fun runRobotChecks(app: Context, licensed: Boolean, countsAsRound: Boolean) {
-        val settings = MessagingSettings(app)
-        val state = RobotWatchState(app)
+        val settings = MessagingSettings(app, now = clock)
+        val state = RobotWatchState(app, now = clock)
         // Algum aviso que ficou gravado sem ninguém entregar (o processo morreu entre a pausa e o aviso).
-        RobotAlerts(app, zone = { alertZone(app) }).drain(settings)
+        RobotAlerts(app, now = clock, zone = { alertZone(app) }).drain(settings)
         // Reagenda aviso de clientes sem resposta que ficou pendente no disco após morte do processo ou falha.
         BlindWindowNotice(app).retryPending(clock())
         // Parado por segurança: o sinal do aviso é consumido uma vez só e a bandeja some no reinício do celular, então um
         // aviso que não saiu (permissão ou canal bloqueados na hora) ou que se perdeu fica sem ninguém para refazê-lo.
         // `raise` não reposta o aviso que já está ativo, então isto só age quando ele de fato falta.
         if (settings.stoppedForSafety()) {
-            RobotAlerts(app).raise(RobotAlertKind.FALHAS) { settings.alertStillApplies(RobotAlertKind.FALHAS) }
+            RobotAlerts(app, now = clock).raise(RobotAlertKind.FALHAS) { settings.alertStillApplies(RobotAlertKind.FALHAS) }
         }
         if (settings.listenerConnected) {
             state.disconnectedStrikes = 0
             // O robô responde: um aviso de queda ou de permissão que ficou na bandeja (postado numa corrida com a
             // reconexão) perdeu o sentido. Pausado: o aviso continua valendo, `clearIfRunning` confere.
-            RobotAlerts(app).clearIfRunning(settings, licensed = licensed)
+            RobotAlerts(app, now = clock).clearIfRunning(settings, licensed = licensed)
             if (!settings.paused) BatteryReminder(app, now = clock).check(RobotDiary.readBatteryFree(app))
             return
         }
@@ -385,7 +386,7 @@ internal object RobotWatchdog {
                 // Robô ligado e sem permissão: parado para sempre até a dona liberar. Pausado: ela já sabe. A pausa da hora
                 // volta sozinha (ela espera o robô às HH:mm), então sem permissão o robô voltaria calado: avisa.
                 if (!settings.paused || settings.pausedOnlyForHourlyLimit()) {
-                    RobotAlerts(app).raise(RobotAlertKind.PERMISSAO) { settings.alertStillApplies(RobotAlertKind.PERMISSAO) }
+                    RobotAlerts(app, now = clock).raise(RobotAlertKind.PERMISSAO) { settings.alertStillApplies(RobotAlertKind.PERMISSAO) }
                 }
                 return
             }
@@ -403,13 +404,13 @@ internal object RobotWatchdog {
         }
         if (settings.listenerConnected) {
             state.disconnectedStrikes = 0
-            RobotAlerts(app).clearIfRunning(settings, licensed = licensed)
+            RobotAlerts(app, now = clock).clearIfRunning(settings, licensed = licensed)
             return
         }
         // Pausada pela dona ou por segurança: ela já sabe, e não é queda. Só religa, em silêncio. A pausa da hora volta
         // sozinha: o ouvinte caído a deixaria voltar calada, então avisa.
         if (countsAsRound && strikes >= 1 && (!settings.paused || settings.pausedOnlyForHourlyLimit())) {
-            RobotAlerts(app).raise(RobotAlertKind.DESCONECTADO) { settings.alertStillApplies(RobotAlertKind.DESCONECTADO) }
+            RobotAlerts(app, now = clock).raise(RobotAlertKind.DESCONECTADO) { settings.alertStillApplies(RobotAlertKind.DESCONECTADO) }
         }
     }
 
@@ -455,7 +456,7 @@ internal object RobotWatchdog {
             Log.w(TAG, "aviso de dados danificados no boot falhou: ${error.javaClass.simpleName}")
         }
         try {
-            val settings = MessagingSettings(app)
+            val settings = MessagingSettings(app, now = clock)
             if (!settings.operationalEnabled) {
                 RobotWatchState(app).apply {
                     keepAliveStoppedForLicense = false

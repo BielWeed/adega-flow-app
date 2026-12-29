@@ -24,6 +24,7 @@ import com.barberflow.app.adega.data.storeRegistered
 import com.barberflow.app.adega.domain.AttentionReason
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.ConversationSessionEntity
+import com.barberflow.app.data.DEFAULT_STORE_ZONE
 import com.barberflow.app.data.MessagingBindingEntity
 import java.time.Instant
 import java.time.ZoneId
@@ -438,10 +439,10 @@ suspend fun readRobotStatus(
                     try {
                         resolveStoreTimeZone(db)
                     } catch (_: Exception) {
-                        ZoneId.systemDefault()
+                        DEFAULT_STORE_ZONE
                     }
                 } else {
-                    ZoneId.systemDefault()
+                    DEFAULT_STORE_ZONE
                 }
                 RobotAlerts(context, zone = { alertZone }).deliverSignal(settings, signal)
             }
@@ -522,7 +523,7 @@ internal fun rememberRobotStatusSamples(db: AppDatabase): RobotStatusPollState {
                     null
                 }
                 sample.value = RobotStatusSample(pollTick = seq, status = read)
-                delay(1500)
+                withContext(Dispatchers.Main.immediate) { delay(1500) }
             }
         }
     }
