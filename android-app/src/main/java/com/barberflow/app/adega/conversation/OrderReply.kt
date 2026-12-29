@@ -217,6 +217,7 @@ sealed interface OrderReply {
         val quantity: Int,
         val items: List<String>,
         val totalCents: Long,
+        val isPickup: Boolean = false,
     ) : OrderReply
 
     /** Escolha entre o último endereço salvo ou informar outro (`address_choice`). */

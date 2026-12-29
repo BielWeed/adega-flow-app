@@ -646,6 +646,7 @@ internal object OrderCheckout {
                 quantity = currentDeposits.sumOf { it.first.quantity },
                 items = items,
                 totalCents = totalDeposit,
+                isPickup = state.address == PICKUP_ADDRESS,
             ),
         )
     }

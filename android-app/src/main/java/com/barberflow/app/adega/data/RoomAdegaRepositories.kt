@@ -16,6 +16,7 @@ import com.barberflow.app.adega.domain.StoreHours
 import com.barberflow.app.adega.domain.StoreRepository
 import com.barberflow.app.adega.domain.StoreSettings
 import com.barberflow.app.adega.domain.Temperature
+import com.barberflow.app.adega.domain.deliversNow
 import com.barberflow.app.adega.domain.neighborhoodBecomesAvailable
 import com.barberflow.app.data.AppDatabase
 import kotlinx.coroutines.flow.Flow
@@ -185,8 +186,8 @@ class RoomStoreRepository(private val db: AppDatabase) : StoreRepository {
     override suspend fun saveNeighborhood(neighborhood: Neighborhood) {
         db.withTransaction {
             val store = db.store()
-            val wasActive = store.neighborhood(neighborhood.id)?.active
-            if (neighborhoodBecomesAvailable(wasActive, neighborhood.active)) {
+            val wasActive = store.neighborhood(neighborhood.id)?.let { it.active && !it.isPickup }
+            if (neighborhoodBecomesAvailable(wasActive, neighborhood.deliversNow)) {
                 db.adegaCustomers().forgetSavedNeighborhood(CITY_NEIGHBORHOOD_ID)
             }
             store.upsertNeighborhood(neighborhood.toEntity())

@@ -1,6 +1,7 @@
 package com.barberflow.app.adega.ui
 
 import com.barberflow.app.adega.data.toDomain
+import com.barberflow.app.adega.domain.Neighborhood
 import com.barberflow.app.adega.domain.OrderStatus
 import com.barberflow.app.adega.domain.OrderWithItems
 import com.barberflow.app.adega.domain.PICKUP_ADDRESS
@@ -43,6 +44,17 @@ class RetiradaPedido0454Test {
         assertFalse(ready, ready.contains("entrega"))
         val sent = OrderMessages.customerDispatchText(order("Rua A, 1", OrderStatus.OUT_FOR_DELIVERY), withEmojis = false)
         assertTrue(sent, sent.contains("saiu para entrega"))
+    }
+
+    @Test
+    fun `summary of neighborhoods shows pickup apart from the fees`() {
+        val centro = Neighborhood("b1", "Centro", 500L)
+        val vila = Neighborhood("b2", "Vila Nova", 700L)
+        val pickup = Neighborhood("b3", "Retirar na loja", 0L, isPickup = true)
+        assertEquals("2 bairros · R$ 5 a 7 · retirada", neighborhoodsLabel(listOf(centro, vila, pickup)))
+        assertEquals("Só retirada na loja", neighborhoodsLabel(listOf(pickup)))
+        assertEquals("Só o resto da cidade · R$ 9 · retirada", neighborhoodsLabel(listOf(pickup), cityFeeCents = 900L))
+        assertEquals("1 bairro · R$ 5", neighborhoodsLabel(listOf(centro, pickup.copy(active = false))))
     }
 
     @Test

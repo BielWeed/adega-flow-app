@@ -186,7 +186,8 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
             val title = "${prefix("🔄 ")}*Troca de casco*"
             val opts = options(reply)
             val questionPrefix = "Seu pedido tem *${reply.quantity} $label* ("
-            val questionSuffix = "). Você tem casco para trocar na entrega?"
+            val ask = "Você tem casco para trocar na ${if (reply.isPickup) "retirada" else "entrega"}?"
+            val questionSuffix = "). $ask"
             val remainingBudget = MAX_OUTBOUND_BODY_LENGTH - OUTBOUND_SUMMARY_MARGIN -
                 title.length - 2 - questionPrefix.length - questionSuffix.length - 2 - opts.length
             val itemsBudget = minOf(MAX_INLINE_SUMMARY_LENGTH, remainingBudget).coerceAtLeast(0)
@@ -199,7 +200,7 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
                 summarizeInline(cleanedItems, maxChars = itemsBudget, useAndForLast = false)
             }
             val question = if (items.isEmpty()) {
-                "Seu pedido tem *${reply.quantity} $label*. Você tem casco para trocar na entrega?"
+                "Seu pedido tem *${reply.quantity} $label*. $ask"
             } else {
                 "$questionPrefix$items$questionSuffix"
             }
@@ -623,7 +624,8 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
             "Digite apenas o valor (ex.: *50*, *100*) ou responda *1* se não precisar de troco.\n0️⃣ Menu principal"
 
         is OrderReply.Review ->
-            "1️⃣ *Confirmar pedido*\n2️⃣ *Alterar itens*\n3️⃣ *Alterar pagamento*\n4️⃣ *Alterar endereço*\n0️⃣ Menu principal"
+            "1️⃣ *Confirmar pedido*\n2️⃣ *Alterar itens*\n3️⃣ *Alterar pagamento*\n" +
+                "4️⃣ *${if (reply.isPickup) "Trocar para entrega" else "Alterar endereço"}*\n0️⃣ Menu principal"
 
         is OrderReply.PriceChangedConfirm -> options(reply.review)
         is OrderReply.StockShortageConfirm -> options(reply.review)

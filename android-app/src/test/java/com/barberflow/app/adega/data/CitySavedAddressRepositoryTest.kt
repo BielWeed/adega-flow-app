@@ -177,6 +177,18 @@ class CitySavedAddressRepositoryTest {
         assertEquals(CITY_NEIGHBORHOOD_ID, h.savedNeighborhood("cidade"))
     }
 
+    @Test fun `registering pickup keeps the city shortcut and turning it into delivery clears it`() {
+        for (h in listOf(roomHarness(), memoryHarness())) {
+            h.addClient("cidade", CITY_NEIGHBORHOOD_ID)
+            val pickup = Neighborhood("nb-retirar", "Retirar na loja", 0L, sortOrder = 3, isPickup = true)
+            h.save(pickup)
+            assertEquals(CITY_NEIGHBORHOOD_ID, h.savedNeighborhood("cidade"))
+            // Virou bairro de entrega: quem estava em "Outro bairro" pode morar nele e escolhe de novo.
+            h.save(pickup.copy(isPickup = false, deliveryFeeCents = 700L))
+            assertNull(h.savedNeighborhood("cidade"))
+        }
+    }
+
     @Test fun `changing the city fee does not clear the city shortcut`() {
         val h = roomHarness()
         h.threeCustomers()

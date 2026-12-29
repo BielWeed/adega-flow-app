@@ -10,6 +10,7 @@ import com.barberflow.app.adega.domain.OpenOrderPolicy
 import com.barberflow.app.adega.domain.Order
 import com.barberflow.app.adega.domain.OrderDraft
 import com.barberflow.app.adega.domain.OrderStatus
+import com.barberflow.app.adega.domain.PICKUP_ADDRESS
 import com.barberflow.app.adega.domain.PaymentMethod
 import com.barberflow.app.adega.domain.Product
 import com.barberflow.app.adega.domain.ProductVariant
@@ -3030,6 +3031,7 @@ private fun promptForStep(state: OrderConversationState, ctx: OrderTurnContext):
             quantity = currentDeposits.sumOf { it.first.quantity },
             items = currentDeposits.map { it.first.labelWithoutTemperature }.distinct(),
             totalCents = totalDeposit,
+            isPickup = state.address == PICKUP_ADDRESS,
         )
     }
 

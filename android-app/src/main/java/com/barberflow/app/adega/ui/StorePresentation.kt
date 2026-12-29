@@ -73,10 +73,17 @@ internal fun hoursLabel(useSchedule: Boolean, hours: List<StoreHours>): String {
  * e, quando a loja atende o resto da cidade ([cityFeeCents] preenchida; `0` é grátis), a taxa dele.
  */
 internal fun neighborhoodsLabel(list: List<Neighborhood>, cityFeeCents: Long? = null): String {
-    val active = list.filter { it.active }
+    // Retirada não é bairro nem tem taxa: aparece à parte, sem puxar a faixa para "R$ 0".
+    val hasPickup = list.any { it.active && it.isPickup }
+    val pickupText = if (hasPickup) " · retirada" else ""
+    val active = list.filter { it.active && !it.isPickup }
     val cityText = cityFeeCents?.let { if (it == 0L) "Grátis" else AdegaMoney.formatShort(it) }
     if (active.isEmpty()) {
-        return if (cityText != null) "Só o resto da cidade · $cityText" else "Nenhum bairro"
+        return when {
+            cityText != null -> "Só o resto da cidade · $cityText$pickupText"
+            hasPickup -> "Só retirada na loja"
+            else -> "Nenhum bairro"
+        }
     }
     val countText = if (active.size == 1) "1 bairro" else "${active.size} bairros"
     val minFee = active.minOf { it.deliveryFeeCents }
@@ -87,7 +94,7 @@ internal fun neighborhoodsLabel(list: List<Neighborhood>, cityFeeCents: Long? = 
         "${AdegaMoney.formatShort(minFee)} a ${AdegaMoney.formatShort(maxFee).removePrefix("R$ ")}"
     }
     val base = "$countText · $rangeText"
-    return if (cityText != null) "$base · resto da cidade $cityText" else base
+    return (if (cityText != null) "$base · resto da cidade $cityText" else base) + pickupText
 }
 
 /**

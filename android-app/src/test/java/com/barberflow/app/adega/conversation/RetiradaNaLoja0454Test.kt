@@ -109,6 +109,21 @@ class RetiradaNaLoja0454Test {
     }
 
     @Test
+    fun `bottle question asked after choosing pickup says pickup`() {
+        val ctx = AdegaTestFixture.context(neighborhoods = withPickup)
+        val bottles = listOf(
+            toCartLine(AdegaTestFixture.catalog.offer("p-skol-litrao", "v-skol-1l", Temperature.COLD)!!, quantity = 6),
+        )
+        val state = OrderConversationState(
+            step = OrderStep.NEIGHBORHOOD, orderKey = "k", cart = bottles, menu = listOf("nb:nb-ret"),
+        )
+        val asked = reply(state, "1", ctx)
+        assertEquals(OrderStep.RETURNABLE_BOTTLE, asked.next.step)
+        val text = formatter.format(asked.reply!!)
+        assertTrue(text, text.contains("casco para trocar na retirada?"))
+    }
+
+    @Test
     fun `location sent after a confirmed pickup is not marked for a courier`() {
         fun effects(address: String, neighborhood: Neighborhood, fee: Long): List<OrderEffect> {
             val order = AdegaTestFixture.sampleOrder(deliveryFeeCents = fee, neighborhood = neighborhood, address = address)
@@ -140,6 +155,7 @@ class RetiradaNaLoja0454Test {
         val review = reply(payment, (payment.menu.indexOf("pay:CARD") + 1).toString(), ctx)
         val text = formatter.format(review.reply!!)
         assertTrue(text, text.contains("*Retirada na loja:* sem taxa"))
+        assertTrue(text, text.contains("4️⃣ *Trocar para entrega*"))
         assertFalse(text, text.contains("*Endereço:*") || text.contains("*Previsão") || text.contains("*Entrega ("))
         assertTrue(text, text.contains("conferido na retirada"))
 
