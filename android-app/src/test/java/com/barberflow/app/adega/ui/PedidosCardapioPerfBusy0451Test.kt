@@ -336,12 +336,12 @@ class PedidosCardapioPerfBusy0451Test {
 
         capturedQueries.clear()
         assertTrue(orderStore.otherOpenOrderNumbersAtCreation(emptyList()).isEmpty())
-        assertTrue(capturedQueries.none { it.sql.trimStart().startsWith("SELECT", ignoreCase = true) })
+        assertTrue("Lista vazia não deveria disparar SELECT: $capturedQueries", capturedQueries.none { it.sql.trimStart().startsWith("SELECT", ignoreCase = true) })
 
         capturedQueries.clear()
         val anonOnly = orderStore.otherOpenOrderNumbersAtCreation(listOf(orders.last()))
         assertEquals(mapOf("k-anon" to null), anonOnly)
-        assertTrue(capturedQueries.none { it.sql.trimStart().startsWith("SELECT", ignoreCase = true) })
+        assertTrue("clientId null não deveria disparar SELECT: $capturedQueries", capturedQueries.none { it.sql.trimStart().startsWith("SELECT", ignoreCase = true) })
 
         val batch = orderStore.otherOpenOrderNumbersAtCreation(orders)
         for (order in orders) {
