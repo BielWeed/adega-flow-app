@@ -1841,7 +1841,7 @@ class OperationalMessageProcessorTest {
         assertEquals("reply:edit-ask-orig", sentAskProc.lastCarriedOutboxId)
         assertEquals("SENT", db.dao().outboxMessage("reply:edit-ask-orig")?.state)
         assertEquals(2, fake.sent.size)
-        assertTrue(fake.sent.last().second.contains("qual é o seu *nome*", ignoreCase = true))
+        assertTrue(fake.sent.last().second.contains("como posso te chamar?", ignoreCase = true))
 
         // Depois que a pergunta do nome saiu, o nome enviado pelo cliente é confirmado normalmente.
         val nameEvent = OperationalEvent("edit-ask-name", "Lucas", clock, own = false)

@@ -18,6 +18,14 @@ private val REJECTED_NAME_PREFIXES = listOf(
 
 private val INTRO_NAME_PHRASES: List<List<String>> = listOf(
     listOf("pode", "me", "chamar", "de"),
+    listOf("pode", "chamar", "de"),
+    listOf("pode", "me", "chamar"),
+    listOf("pode", "chamar"),
+    listOf("me", "chama", "de"),
+    listOf("me", "chame", "de"),
+    listOf("me", "chamam", "de"),
+    listOf("chama", "de"),
+    listOf("me", "chama"),
     listOf("o", "meu", "nome", "e"),
     listOf("meu", "nome", "e"),
     listOf("eu", "me", "chamo"),

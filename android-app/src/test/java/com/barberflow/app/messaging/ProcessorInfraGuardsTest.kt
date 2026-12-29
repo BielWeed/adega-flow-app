@@ -387,7 +387,7 @@ class ProcessorInfraGuardsTest {
         assertNotEquals(
             -1L,
             db.dao().enqueue(
-                OutboxEntity("sent-bold", chat, "Antes de começarmos, qual é o seu *nome*?", "sent-bold", state = "SENT", attempts = 1),
+                OutboxEntity("sent-bold", chat, "Pra começar, como posso te chamar? Manda só o seu *nome*.", "sent-bold", state = "SENT", attempts = 1),
             ),
         )
         assertNotEquals(
@@ -397,7 +397,7 @@ class ProcessorInfraGuardsTest {
         t += 1_000L
         val result = processor().process(
             batch(
-                event("echo-bold", "Antes de começarmos, qual é o seu nome?", own = true, time = t - 600L),
+                event("echo-bold", "Pra começar, como posso te chamar? Manda só o seu nome.", own = true, time = t - 600L),
                 event("echo-emoji", "1⃣ Pedir", own = true, time = t - 500L),
                 event("m1", "Oi", time = t),
             ),

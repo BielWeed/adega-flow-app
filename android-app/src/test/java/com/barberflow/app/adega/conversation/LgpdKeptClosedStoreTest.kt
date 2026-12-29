@@ -41,7 +41,7 @@ class LgpdKeptClosedStoreTest {
         for (f in listOf(withEmojis, plain)) {
             val text = f.format(reply)
             assertTrue(text, text.startsWith("Pronto, não apaguei nada: seus dados continuam guardados."))
-            assertTrue(text, text.contains("No momento estamos fechados."))
+            assertTrue(text, text.contains("Agora estamos fechados."))
             assertTrue(text, text.contains("*Horário de funcionamento:* todos os dias, das 15:00 às 03:00"))
             assertFalse(text, text.contains("Fazer pedido"))
             assertEquals("sem opções", "", f.options(reply))
@@ -95,7 +95,7 @@ class LgpdKeptClosedStoreTest {
         for (f in listOf(withEmojis, plain)) {
             val text = f.format(reply)
             assertTrue(text, text.contains("não apaguei nada"))
-            assertTrue(text, text.contains("No momento estamos fechados."))
+            assertTrue(text, text.contains("Agora estamos fechados."))
             assertFalse(text, text.contains("Horário de funcionamento"))
         }
         assertTrue(kept.closedNoticeIssued)

@@ -195,7 +195,7 @@ class SameBatchSideReplyTest {
     fun `new client greeting plus audio - the name typed next is saved`() = runBlocking<Unit> {
         val chat = newChat(nameConfirmed = false)
         val side = together(chat, "Oi", "", MediaKind.AUDIO)
-        assertTrue(side.reply.orEmpty(), side.reply.orEmpty().contains("qual é o seu *nome*?"))
+        assertTrue(side.reply.orEmpty(), side.reply.orEmpty().contains("como posso te chamar?"))
         say(chat, "Bruno Lima")
         assertEquals("Bruno Lima", name(chat))
     }
@@ -267,7 +267,7 @@ class SameBatchSideReplyTest {
         together(greeting, "Oi", "", MediaKind.AUDIO, state = "FAILED")
         val menu = turn(greeting, "1")
         assertEquals(OrderStep.MAIN_MENU, state(greeting).step)
-        assertTrue(menu.reply.orEmpty(), menu.reply.orEmpty().contains("Como podemos ajudar?"))
+        assertTrue(menu.reply.orEmpty(), menu.reply.orEmpty().contains("Como posso ajudar?"))
 
         val newcomer = newChat(nameConfirmed = false)
         together(newcomer, "Oi", "", MediaKind.AUDIO, state = "FAILED")
@@ -314,7 +314,7 @@ class SameBatchSideReplyTest {
         together(one, "Oi", "status")
         val result = turn(one, "1")
         assertEquals(OrderStep.MAIN_MENU, state(one).step)
-        assertTrue(result.reply.orEmpty(), result.reply.orEmpty().contains("Como podemos ajudar?"))
+        assertTrue(result.reply.orEmpty(), result.reply.orEmpty().contains("Como posso ajudar?"))
     }
 
     @Test

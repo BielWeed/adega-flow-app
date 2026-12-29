@@ -102,10 +102,10 @@ class StagedOrderAndStockTest {
     private fun reply(state: OrderConversationState, text: String, context: OrderTurnContext = ctx()): OrderDecision.Reply =
         machine.handle(state, OrderInput(text), context) as OrderDecision.Reply
 
-    // ---------- 1. Fluxo completo cerveja (3 etapas: embalagem -> temperatura -> quantidade) ----------
+    // ---------- 1. Fluxo completo cerveja (2 etapas: embalagem com temperatura -> quantidade) ----------
 
     @Test
-    fun `beer with multiple variants and temperatures goes through product, variant, temperature, quantity and adds same CartLine`() {
+    fun `beer with multiple variants and temperatures picks variant and temperature in one list, then quantity, and adds same CartLine`() {
         val c = ctx()
 
         val cats = reply(mainMenuState(), "1", c)
@@ -117,37 +117,42 @@ class StagedOrderAndStockTest {
         assertTrue(prodText, prodText.contains("1️⃣ Heineken lata — a partir de R$ 5,90"))
         assertTrue(prodText, prodText.contains("2️⃣ Brahma lata — R$ 4,90"))
 
-        // Etapa 1: EMBALAGEM
+        // Etapa 1: EMBALAGEM E TEMPERATURA na mesma lista
         val variants = reply(prods.next, "1", c)
         assertEquals(OrderStep.VARIANT, variants.next.step)
         assertEquals("p-hnk", variants.next.selectedProductId)
         assertNull(variants.next.selectedVariantId)
-        assertEquals(listOf("var:v-hnk-un", "var:v-hnk-fardo", "back"), variants.next.menu)
+        assertEquals(
+            listOf(
+                "offer:p-hnk|v-hnk-un|COLD",
+                "offer:p-hnk|v-hnk-un|NATURAL",
+                "offer:p-hnk|v-hnk-fardo|COLD",
+                "offer:p-hnk|v-hnk-fardo|NATURAL",
+                "back",
+            ),
+            variants.next.menu,
+        )
         val varText = withEmojis.format(variants.reply!!)
-        assertTrue(varText, varText.startsWith("*Heineken lata* — qual embalagem?"))
-        assertTrue(varText, varText.contains("1️⃣ Unidade — a partir de R$ 5,90"))
-        assertTrue(varText, varText.contains("2️⃣ Fardo com 12 — a partir de R$ 64,90"))
+        assertEquals(
+            "*Heineken lata* — qual você quer?\n\n" +
+                "1️⃣ Unidade · gelada — R$ 6,50\n" +
+                "2️⃣ Unidade · natural — R$ 5,90\n" +
+                "3️⃣ Fardo com 12 · gelada — R$ 69,90\n" +
+                "4️⃣ Fardo com 12 · natural — R$ 64,90\n\n" +
+                "5️⃣ ⬅️ Voltar aos produtos\n\n" +
+                "Responda com o *número* da opção.\n0️⃣ Menu principal",
+            varText,
+        )
 
-        // Etapa 2: TEMPERATURA
-        val temps = reply(variants.next, "2", c)
-        assertEquals(OrderStep.TEMPERATURE, temps.next.step)
-        assertEquals("p-hnk", temps.next.selectedProductId)
-        assertEquals("v-hnk-fardo", temps.next.selectedVariantId)
-        assertEquals(listOf("temp:COLD", "temp:NATURAL", "back"), temps.next.menu)
-        val tempText = withEmojis.format(temps.reply!!)
-        assertTrue(tempText, tempText.startsWith("*Heineken lata · Fardo com 12*\nGelada ou natural?"))
-        assertTrue(tempText, tempText.contains("1️⃣ Gelada — R$ 69,90"))
-        assertTrue(tempText, tempText.contains("2️⃣ Natural — R$ 64,90"))
-
-        // Etapa 3: QUANTIDADE
-        val qty = reply(temps.next, "1", c)
+        // Etapa 2: QUANTIDADE
+        val qty = reply(variants.next, "3", c)
         assertEquals(OrderStep.QUANTITY, qty.next.step)
         assertEquals("p-hnk", qty.next.selectedProductId)
         assertEquals("v-hnk-fardo", qty.next.selectedVariantId)
         assertEquals(Temperature.COLD, qty.next.selectedTemperature)
         val qtyText = withEmojis.format(qty.reply!!)
         assertTrue(qtyText, qtyText.startsWith("*Heineken lata · Fardo com 12 · Gelada*\nR$ 69,90 cada"))
-        assertTrue(qtyText, qtyText.contains("Quantos você quer? Responda com o número."))
+        assertTrue(qtyText, qtyText.contains("Quantos você quer? Manda só o número."))
         assertFalse(qtyText, qtyText.contains("restam"))
 
         // Fim: mesma CartLine no carrinho e campos selected* limpos
@@ -240,12 +245,12 @@ class StagedOrderAndStockTest {
         val prods = reply(cats.next, "1", c)
         val variants = reply(prods.next, "1", c)
         assertEquals(OrderStep.VARIANT, variants.next.step)
-        // Fardo agora só tem 1 preço vendável (natural R$ 64,90): mostra preço exato, sem "a partir de"
+        // A gelada do fardo está em falta: só a natural dele aparece na lista única
         val varText = withEmojis.format(variants.reply!!)
-        assertTrue(varText, varText.contains("2️⃣ Fardo com 12 — R$ 64,90"))
-        assertFalse(varText, varText.contains("2️⃣ Fardo com 12 — a partir de"))
+        assertTrue(varText, varText.contains("3️⃣ Fardo com 12 · natural — R$ 64,90"))
+        assertFalse(varText, varText.contains("Fardo com 12 · gelada"))
 
-        val qty = reply(variants.next, "2", c)
+        val qty = reply(variants.next, "3", c)
         assertEquals(OrderStep.QUANTITY, qty.next.step)
         assertEquals(Temperature.NATURAL, qty.next.selectedTemperature)
         val ask = qty.reply as OrderReply.AskQuantity
@@ -253,7 +258,7 @@ class StagedOrderAndStockTest {
         assertEquals(6, ask.remainingStock)
         val qtyText = withEmojis.format(ask)
         assertTrue(qtyText, qtyText.contains("Agora só temos *natural* — R$ 64,90 cada. (restam 6)"))
-        assertTrue(qtyText, qtyText.contains("Quantos você quer? Responda com o número."))
+        assertTrue(qtyText, qtyText.contains("Quantos você quer? Manda só o número."))
     }
 
     // ---------- 5 e 6. Quantidade acima do restante e desconto do que já está no carrinho (gelada + natural) ----------
@@ -275,8 +280,7 @@ class StagedOrderAndStockTest {
         val cats = reply(mainMenuState(), "1", c)
         val prods = reply(cats.next, "1", c)
         val vars = reply(prods.next, "1", c)
-        val temps = reply(vars.next, "2", c)
-        val qtyCold = reply(temps.next, "1", c)
+        val qtyCold = reply(vars.next, "3", c)
         assertEquals(OrderStep.QUANTITY, qtyCold.next.step)
         assertEquals(5, (qtyCold.reply as OrderReply.AskQuantity).remainingStock)
         assertTrue(withEmojis.format(qtyCold.reply!!).contains("R$ 69,90 cada (restam 5)"))
@@ -297,8 +301,7 @@ class StagedOrderAndStockTest {
         // Volta a Cervejas (opção 4 no CART) -> Heineken -> Fardo com 12 -> Natural: precisa ver (restam 2)!
         val prods2 = reply(inCart1.next, "4", c)
         val vars2 = reply(prods2.next, "1", c)
-        val temps2 = reply(vars2.next, "2", c)
-        val qtyNatural = reply(temps2.next, "2", c)
+        val qtyNatural = reply(vars2.next, "4", c)
         assertEquals(OrderStep.QUANTITY, qtyNatural.next.step)
         assertEquals(2, (qtyNatural.reply as OrderReply.AskQuantity).remainingStock)
         assertTrue(withEmojis.format(qtyNatural.reply!!).contains("R$ 64,90 cada (restam 2)"))
@@ -318,8 +321,7 @@ class StagedOrderAndStockTest {
         // Tentar adicionar mais do mesmo Fardo com 0 restante não deixa pedir quantidade e volta ao CART avisando
         val prods3 = reply(inCart2.next, "4", c)
         val vars3 = reply(prods3.next, "1", c)
-        val temps3 = reply(vars3.next, "2", c)
-        val zeroRemaining = reply(temps3.next, "1", c)
+        val zeroRemaining = reply(vars3.next, "3", c)
         assertEquals(OrderStep.CART, zeroRemaining.next.step)
         assertTrue(withEmojis.format(zeroRemaining.reply!!).contains("todas as unidades disponíveis"))
 
@@ -547,16 +549,13 @@ class StagedOrderAndStockTest {
         val cats = reply(mainMenuState(), "1", c)
         val prods = reply(cats.next, "1", c)
         val vars = reply(prods.next, "1", c)
-        val temps = reply(vars.next, "2", c)
-        val qty = reply(temps.next, "1", c)
+        val qty = reply(vars.next, "3", c)
 
-        // QUANTITY -> TEMPERATURE -> VARIANT -> PRODUCT -> CATEGORY
-        val backToTemp = reply(qty.next, "voltar", c)
-        assertEquals(OrderStep.TEMPERATURE, backToTemp.next.step)
-        assertNull(backToTemp.next.selectedTemperature)
-
-        val backToVar = reply(backToTemp.next, "voltar", c)
+        // QUANTITY -> VARIANT (a mesma lista única) -> PRODUCT -> CATEGORY
+        val backToVar = reply(qty.next, "voltar", c)
         assertEquals(OrderStep.VARIANT, backToVar.next.step)
+        assertEquals(vars.next.menu, backToVar.next.menu)
+        assertNull(backToVar.next.selectedTemperature)
         assertNull(backToVar.next.selectedVariantId)
 
         val backToProd = reply(backToVar.next, "voltar", c)
@@ -567,7 +566,7 @@ class StagedOrderAndStockTest {
         assertEquals(OrderStep.CATEGORY, backToCat.next.step)
 
         // "0" em qualquer etapa nova volta ao menu principal sem manter selected*
-        for (state in listOf(vars.next, temps.next, qty.next)) {
+        for (state in listOf(vars.next, qty.next)) {
             val reset = reply(state, "0", c)
             assertEquals(OrderStep.MAIN_MENU, reset.next.step)
             assertNull(reset.next.selectedProductId)

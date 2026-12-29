@@ -35,7 +35,7 @@ class RobotSimulatorTest {
         assertFalse(bubbles[1].fromClient)
         assertTrue(
             "Primeira resposta deveria perguntar o nome; veio: ${bubbles[1].text}",
-            bubbles[1].text.contains("qual é o seu *nome*?"),
+            bubbles[1].text.contains("como posso te chamar?"),
         )
         assertTrue(
             "Primeira resposta deveria citar a Adega do Zé; veio: ${bubbles[1].text}",
@@ -121,7 +121,7 @@ class RobotSimulatorTest {
         assertFalse(bubbles[1].fromClient)
         assertTrue(
             "Depois de restart(), 'Oi' deve voltar a perguntar o nome; veio: ${bubbles[1].text}",
-            bubbles[1].text.contains("qual é o seu *nome*?"),
+            bubbles[1].text.contains("como posso te chamar?"),
         )
     }
 

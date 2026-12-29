@@ -34,7 +34,7 @@ class OrderThenStoreRequestTest : OwnerNoticeHarness() {
     private var expected: ConversationBinding? = null
 
     private val confirmation =
-        "Certo! Já avisei a *Adega do Zé*. Alguém vai te responder por aqui em breve. " +
+        "Pode deixar! Já avisei a *Adega do Zé*. Logo alguém te responde por aqui. " +
             "Se quiser voltar ao atendimento automático, é só mandar o número 0. 👋"
     private val reminder = "A loja já foi avisada e vai te responder em breve. Para voltar ao atendimento automático, mande 0."
 

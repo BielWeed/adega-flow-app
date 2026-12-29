@@ -84,14 +84,14 @@ class CityFeeFormatterTest {
         val text = withEmojis.format(OrderReply.AskAddressText("Outro bairro", askNeighborhood = true))
         assertEquals(
             "*Endereço de entrega* 📍\n\n" +
-                "Informe *rua, número, bairro e ponto de referência* (ex.: Rua das Flores, 120, Centro, portão azul).\n\n" +
+                "Manda *rua, número, bairro e ponto de referência* (ex.: Rua das Flores, 120, Centro, portão azul).\n\n" +
                 "Se preferir, pode mandar sua *localização* por aqui.\n" +
                 "0️⃣ Menu principal",
             text,
         )
         assertEquals(
             "*Endereço de entrega*\n\n" +
-                "Informe *rua, número, bairro e ponto de referência* (ex.: Rua das Flores, 120, Centro, portão azul).\n\n" +
+                "Manda *rua, número, bairro e ponto de referência* (ex.: Rua das Flores, 120, Centro, portão azul).\n\n" +
                 "Se preferir, pode mandar sua *localização* por aqui.\n" +
                 "0️⃣ Menu principal",
             plain.format(OrderReply.AskAddressText("Outro bairro", askNeighborhood = true)),
@@ -102,7 +102,7 @@ class CityFeeFormatterTest {
     fun `address request for a listed neighborhood is unchanged`() {
         val text = withEmojis.format(OrderReply.AskAddressText("Centro"))
         assertTrue(text.startsWith("*Endereço em Centro* 📍"))
-        assertTrue(text.contains("Informe *rua, número e ponto de referência*"))
+        assertTrue(text.contains("Manda *rua, número e ponto de referência*"))
     }
 
     @Test

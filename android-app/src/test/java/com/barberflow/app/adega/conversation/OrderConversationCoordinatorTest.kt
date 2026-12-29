@@ -668,7 +668,7 @@ class OrderConversationCoordinatorTest {
         assertFalse(second.duplicate)
         assertTrue(second.unrecognizedInput)
         assertEquals("reply:addr-sent-2", second.outboxId)
-        assertTrue(second.reply!!.contains("Não consegui entender"))
+        assertTrue(second.reply!!.contains("essa eu não entendi"))
 
         val loaded = requireNotNull(RoomOrderSessionStore(db).load(chat))
         assertEquals(OrderStep.PAYMENT, loaded.state.step)
@@ -694,7 +694,7 @@ class OrderConversationCoordinatorTest {
         assertFalse(invalidPayment.duplicate)
         assertTrue(invalidPayment.unrecognizedInput)
         assertEquals("reply:pay-inv-1", invalidPayment.outboxId)
-        assertTrue(invalidPayment.reply!!.contains("Não consegui entender"))
+        assertTrue(invalidPayment.reply!!.contains("essa eu não entendi"))
         assertNull(RoomOrderSessionStore(db).load(chat)?.state?.addressPromptOutboxId)
 
         val secondBurst = coord.process(
@@ -761,7 +761,7 @@ class OrderConversationCoordinatorTest {
             preservePendingPrompt = true,
         )
         assertEquals("reply:nb-1", first.outboxId)
-        assertTrue(first.reply!!.contains("qual é o seu *nome*?"))
+        assertTrue(first.reply!!.contains("como posso te chamar?"))
 
         val swallowed = coord.process(
             turn("Lucas", eventId = "nb-2", clientId = "c-new", now = baseNow + 500L),
@@ -801,7 +801,7 @@ class OrderConversationCoordinatorTest {
 
         val first = coord.process(turn("Oi", eventId = "oq-1", clientId = "c-new"), preservePendingPrompt = true)
         assertEquals("reply:oq-1", first.outboxId)
-        assertTrue(first.reply!!.contains("qual é o seu *nome*?"))
+        assertTrue(first.reply!!.contains("como posso te chamar?"))
 
         val swallowed = coord.process(
             turn("Heineken gelada", eventId = "oq-2", clientId = "c-new", now = baseNow + 500L),
@@ -833,7 +833,7 @@ class OrderConversationCoordinatorTest {
 
         // O dono troca o cliente da conversa: o novo cadastro pede o nome de novo e a pergunta ainda está na fila.
         val newAsk = coord.process(turn("0", eventId = "sw-2", clientId = "c-swap", now = baseNow + 1_000L), preservePendingPrompt = true)
-        assertTrue(newAsk.reply!!.contains("qual é o seu *nome*?"))
+        assertTrue(newAsk.reply!!.contains("como posso te chamar?"))
 
         val swallowed = coord.process(
             turn("Heineken gelada", eventId = "sw-3", clientId = "c-swap", now = baseNow + 1_500L),
@@ -852,7 +852,7 @@ class OrderConversationCoordinatorTest {
         val coord = roomCoordinator()
 
         val firstAsk = coord.process(turn("Oi", eventId = "st-1", clientId = "c-st"), preservePendingPrompt = true)
-        assertTrue(firstAsk.reply!!.contains("qual é o seu *nome*?"))
+        assertTrue(firstAsk.reply!!.contains("como posso te chamar?"))
         markSent(requireNotNull(firstAsk.outboxId))
 
         val status = coord.process(turn("status", eventId = "st-2", clientId = "c-st", now = baseNow + 1_000L), preservePendingPrompt = true)
@@ -860,7 +860,7 @@ class OrderConversationCoordinatorTest {
         assertEquals("START", db.dao().conversation(chat)?.step)
 
         val secondAsk = coord.process(turn("Oi", eventId = "st-3", clientId = "c-st", now = baseNow + 60_000L), preservePendingPrompt = true)
-        assertTrue(secondAsk.reply!!.contains("qual é o seu *nome*?"))
+        assertTrue(secondAsk.reply!!.contains("como posso te chamar?"))
 
         // O balão que chega antes da pergunta nova sair não é nome: a pergunta velha foi de outra fase.
         val swallowed = coord.process(
@@ -882,7 +882,7 @@ class OrderConversationCoordinatorTest {
 
         val later = baseNow + 31 * 60_000L
         val secondAsk = coord.process(turn("Oi", eventId = "to-2", clientId = "c-new", now = later), preservePendingPrompt = true)
-        assertTrue(secondAsk.reply!!.contains("qual é o seu *nome*?"))
+        assertTrue(secondAsk.reply!!.contains("como posso te chamar?"))
 
         val swallowed = coord.process(
             turn("Heineken gelada", eventId = "to-3", clientId = "c-new", now = later + 500L),
@@ -996,7 +996,7 @@ class OrderConversationCoordinatorTest {
         assertEquals(OrderStep.START, broken.state.step)
 
         val res = coordinator().process(turn("Oi"), preservePendingPrompt = false)
-        assertTrue(res.reply!!.contains("*Olá, Lucas!*"))
+        assertTrue(res.reply!!.contains("*Oi, Lucas!*"))
         assertEquals(RoomOrderSessionStore.MENU_KIND_ORDER_STATE, db.menus().get(chat)?.kind)
         assertEquals("MAIN_MENU", db.dao().conversation(chat)?.step)
     }
@@ -1045,7 +1045,7 @@ class OrderConversationCoordinatorTest {
         }
 
         val first = send("Oi")
-        assertTrue("Primeira resposta deve perguntar o nome", first.reply!!.contains("qual é o seu *nome*?"))
+        assertTrue("Primeira resposta deve perguntar o nome", first.reply!!.contains("como posso te chamar?"))
         assertEquals(OrderStep.ASK_NAME, RoomOrderSessionStore(db).load(chat)?.state?.step)
 
         val askAge = send("Maria")
@@ -1377,7 +1377,7 @@ class OrderConversationCoordinatorTest {
         assertNotNull(result.reply)
         assertTrue(
             "Loja cadastrada mas fechada deve avisar que está fechada; veio: ${result.reply}",
-            result.reply!!.contains("No momento estamos fechados"),
+            result.reply!!.contains("Agora estamos fechados"),
         )
         val outbox = requireNotNull(db.dao().outboxMessage("reply:reg-closed"))
         assertEquals("PENDING", outbox.state)

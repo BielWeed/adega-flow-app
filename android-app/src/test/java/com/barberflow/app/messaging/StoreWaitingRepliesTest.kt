@@ -45,7 +45,7 @@ class StoreWaitingRepliesTest : OwnerNoticeHarness() {
 
     // Texto do pedido de uma pessoa da loja (estilo padrão, com emoji): nome da loja e o "0" para voltar.
     private val confirmation =
-        "Certo! Já avisei a *Adega do Zé*. Alguém vai te responder por aqui em breve. " +
+        "Pode deixar! Já avisei a *Adega do Zé*. Logo alguém te responde por aqui. " +
             "Se quiser voltar ao atendimento automático, é só mandar o número 0. 👋"
     private val reminder = "A loja já foi avisada e vai te responder em breve. Para voltar ao atendimento automático, mande 0."
 
@@ -702,7 +702,7 @@ class StoreWaitingRepliesTest : OwnerNoticeHarness() {
         clientSays("l2", "xyz", 2)
         clientSays("l3", "xyz", 3)
         assertTrue("o robô respondeu ao cliente antes de parar", sent().size > before)
-        assertTrue(sent().last().startsWith("Não consegui entender sua escolha. Já avisei a *Adega do Zé*"))
+        assertTrue(sent().last().startsWith("Desculpa, não estou conseguindo te entender. Já avisei a *Adega do Zé*"))
         assertTrue(bindings.get(chat)!!.attentionReason != "HUMAN")
         assertTrue("não é pedido de pessoa: ninguém espera a loja", !isWaitingForStoreNow(db, chat))
     }
@@ -1013,7 +1013,7 @@ class StoreWaitingRepliesTest : OwnerNoticeHarness() {
         assertEquals("na dúvida se saiu, o robô não repete em 1 minuto", listOf(confirmation), sent())
     }
 
-    // Cliente novo (nome ainda não confirmado) que pediu a loja na primeira mensagem NUNCA viu "qual é o seu nome?".
+    // Cliente novo (nome ainda não confirmado) que pediu a loja na primeira mensagem NUNCA viu a pergunta do nome.
     private val fresh = "wa:" + "d".repeat(64)
     private suspend fun clientOf(chatId: String) = requireNotNull(db.dao().client(requireNotNull(bindings.get(chatId)?.clientId)))
 
@@ -1032,7 +1032,7 @@ class StoreWaitingRepliesTest : OwnerNoticeHarness() {
         assertFalse("a palavra não pode virar o nome", client.nameConfirmed)
         assertTrue(client.name != "Corte")
         assertEquals("ASK_NAME", step(fresh))
-        assertTrue("a pergunta do nome sai: ${sent()}", sent().last().contains("qual é o seu *nome*"))
+        assertTrue("a pergunta do nome sai: ${sent()}", sent().last().contains("como posso te chamar?"))
         assertFalse(sent().any { it.contains("Prazer") })
     }
 
@@ -1044,13 +1044,13 @@ class StoreWaitingRepliesTest : OwnerNoticeHarness() {
         proc().process(batch(fresh, event("z", "0", t - 1), event("w", "Barba", t)))
         assertFalse(clientOf(fresh).nameConfirmed)
         assertEquals("ASK_NAME", step(fresh))
-        assertTrue(sent().last().contains("qual é o seu *nome*"))
+        assertTrue(sent().last().contains("como posso te chamar?"))
     }
 
     @Test fun `once the name question really reached the client, the next word is his name`() = runBlocking {
         newContactAsksForTheStore()
         clientSays("z", "0", 2, fresh)
-        assertTrue("a pergunta chegou ao cliente", sent().last().contains("qual é o seu *nome*"))
+        assertTrue("a pergunta chegou ao cliente", sent().last().contains("como posso te chamar?"))
         clientSays("w", "Maria", 3, fresh)
         val client = clientOf(fresh)
         assertTrue(client.nameConfirmed)

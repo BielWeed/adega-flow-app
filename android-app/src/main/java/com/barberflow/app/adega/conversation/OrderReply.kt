@@ -11,6 +11,8 @@ data class OfferLine(
     val unitPriceCents: Long,
     val hasReturnableDeposit: Boolean = false,
     val fromPrice: Boolean = false,
+    /** Preenchida na lista única de embalagem e temperatura: "Lata · gelada — R$ 6,90". */
+    val temperature: Temperature? = null,
 )
 
 /** Opção de temperatura e preço em centavos para a etapa `TEMPERATURE`. */
@@ -121,7 +123,7 @@ sealed interface OrderReply {
         val hasBack: Boolean = false,
     ) : OrderReply
 
-    /** Lista de embalagens de um produto (`choose_variant`). */
+    /** Lista de embalagens de um produto, com a temperatura na mesma linha quando ela também é escolha (`choose_variant`). */
     data class ChooseVariant(
         val productName: String,
         val variants: List<OfferLine>,

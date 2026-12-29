@@ -108,7 +108,7 @@ class StoreRequestFullSendPathTest : OwnerNoticeHarness() {
         val outbox = db.dao().outboxMessages().single { it.conversationId == batch.identityHash }
         assertTrue("linha do aviso do pedido (handoff:)", HumanWaiting.isNotice(outbox.deduplicationKey))
         assertEquals("SENT", outbox.state)
-        val approved = "Certo! Já avisei a *Adega do Zé*. Alguém vai te responder por aqui em breve. " +
+        val approved = "Pode deixar! Já avisei a *Adega do Zé*. Logo alguém te responde por aqui. " +
             "Se quiser voltar ao atendimento automático, é só mandar o número 0. 👋"
         assertEquals("a resposta que o WhatsApp recebeu pelo RemoteInput é exatamente o aviso aprovado", listOf(approved), repliesSent())
         assertEquals(approved, outbox.body)

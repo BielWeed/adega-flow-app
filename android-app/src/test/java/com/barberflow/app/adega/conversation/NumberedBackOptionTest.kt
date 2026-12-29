@@ -161,17 +161,26 @@ class NumberedBackOptionTest {
         val vars = send(prods.next, "1", c)
 
         assertEquals(OrderStep.VARIANT, vars.next.step)
-        assertEquals(listOf("var:v-hnk-un", "var:v-hnk-fardo", "back"), vars.next.menu)
+        assertEquals(
+            listOf(
+                "offer:p-hnk|v-hnk-un|COLD",
+                "offer:p-hnk|v-hnk-un|NATURAL",
+                "offer:p-hnk|v-hnk-fardo|COLD",
+                "offer:p-hnk|v-hnk-fardo|NATURAL",
+                "back",
+            ),
+            vars.next.menu,
+        )
 
         val emojiText = withEmojis.format(vars.reply!!)
-        assertTrue(emojiText, emojiText.contains("\n\n3️⃣ ⬅️ Voltar aos produtos\n\n"))
+        assertTrue(emojiText, emojiText.contains("\n\n5️⃣ ⬅️ Voltar aos produtos\n\n"))
         assertTrue(emojiText, emojiText.endsWith("0️⃣ Menu principal"))
 
         val plainText = plain.format(vars.reply!!)
-        assertTrue(plainText, plainText.contains("\n\n3️⃣ Voltar aos produtos\n\n"))
+        assertTrue(plainText, plainText.contains("\n\n5️⃣ Voltar aos produtos\n\n"))
         assertFalse(plainText, plainText.contains("⬅️"))
 
-        val backByNumber = send(vars.next, "3", c)
+        val backByNumber = send(vars.next, "5", c)
         val backByWord = send(vars.next, "voltar", c)
         assertEquals(OrderStep.PRODUCT, backByNumber.next.step)
         assertEquals(catCervejas.id, backByNumber.next.categoryId)
@@ -214,7 +223,8 @@ class NumberedBackOptionTest {
 
         // 1) Produto com 2 embalagens à venda (Heineken) -> "⬅️ Voltar às embalagens" -> VARIANT
         val vars = send(prods.next, "1", c)
-        val tempsMulti = send(vars.next, "2", c)
+        // (a pergunta de temperatura separada só aparece em conversa antiga ou quando a lista única não cabe)
+        val tempsMulti = openTemperatures(vars.next, c, productId = "p-hnk", variantId = "v-hnk-fardo")
         assertEquals(OrderStep.TEMPERATURE, tempsMulti.next.step)
         assertEquals(listOf("temp:COLD", "temp:NATURAL", "back"), tempsMulti.next.menu)
 
@@ -265,7 +275,7 @@ class NumberedBackOptionTest {
         val cats = send(mainMenu(), "1", c)
         val prods = send(cats.next, "1", c)
         val vars = send(prods.next, "1", c)
-        val temps = send(vars.next, "2", c)
+        val temps = openTemperatures(vars.next, c, productId = "p-hnk", variantId = "v-hnk-fardo")
 
         // Item novo adicionado depois não deve refazer nenhuma lista que tem "back"
         val extraProd = Product("p-extra", catCervejas.id, "Amstel", isAlcoholic = true, sortOrder = 0)
@@ -289,7 +299,7 @@ class NumberedBackOptionTest {
         assertEquals(vars.next.menu, varInvalid.next.menu)
         assertFalse(varInvalid.menuRebuilt)
         val varRepeated = withEmojis.format(varInvalid.reply!!)
-        assertTrue(varRepeated, varRepeated.contains("3️⃣ ⬅️ Voltar aos produtos"))
+        assertTrue(varRepeated, varRepeated.contains("5️⃣ ⬅️ Voltar aos produtos"))
         assertFalse(varRepeated, varRepeated.contains("Caixa"))
 
         val tempInvalid = send(temps.next, "abc", cWithNew)

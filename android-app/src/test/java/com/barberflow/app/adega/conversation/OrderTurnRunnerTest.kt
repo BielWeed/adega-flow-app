@@ -256,7 +256,7 @@ class OrderTurnRunnerTest {
         )
         assertEquals(OrderStep.MAIN_MENU, answeredAgain.step)
         assertNotNull(answeredAgain.reply)
-        assertTrue(answeredAgain.reply!!.contains("*Olá, Mariana!*"))
+        assertTrue(answeredAgain.reply!!.contains("*Oi, Mariana!*"))
     }
 
     @Test
@@ -392,6 +392,6 @@ class OrderTurnRunnerTest {
         // Próxima mensagem na conversa recomeça do zero pedindo o nome
         val restarted = runner.run(convId, clientId, OrderInput("Oi"), baseNow + 120_000L, withEmojis = true, timeoutMinutes = 30)
         assertEquals(OrderStep.ASK_NAME, restarted.step)
-        assertTrue(restarted.reply!!.contains("qual é o seu *nome*?"))
+        assertTrue(restarted.reply!!.contains("como posso te chamar?"))
     }
 }

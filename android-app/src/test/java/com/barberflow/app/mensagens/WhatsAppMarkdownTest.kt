@@ -11,8 +11,8 @@ class WhatsAppMarkdownTest {
 
     @Test
     fun `parseWhatsAppMarkdown renders bold italic and nested formatting`() {
-        val bold = parseWhatsAppMarkdown("*Olá!* Que bom ter você por aqui. ✂️")
-        assertEquals("Olá! Que bom ter você por aqui. ✂️", bold.text)
+        val bold = parseWhatsAppMarkdown("*Olá!* Que bom te ver por aqui. ✂️")
+        assertEquals("Olá! Que bom te ver por aqui. ✂️", bold.text)
         assertEquals(1, bold.spanStyles.size)
         assertEquals(0, bold.spanStyles[0].start)
         assertEquals(4, bold.spanStyles[0].end)

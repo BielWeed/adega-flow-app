@@ -1284,7 +1284,7 @@ class OrderStateMachineTest {
         // #7 1 (1 unidade) → CART
         val r5 = step("1") as OrderDecision.Reply
         assertEquals(OrderStep.CART, state.step)
-        assertTrue(formatter.format(r5.reply!!).contains("🛒 *Adicionado: 1x Heineken 350 ml (fardo c/ 12) · gelada*"))
+        assertTrue(formatter.format(r5.reply!!).contains("🛒 *Anotado: 1x Heineken 350 ml (fardo c/ 12) · gelada*"))
 
         // #8 7 (Gelo e Carvão) → PRODUCT
         val r6 = step("7") as OrderDecision.Reply
@@ -1554,7 +1554,7 @@ class OrderStateMachineTest {
 
         // Adiciona item da categoria 1 para abrir CART com 9 categorias
         val item1 = toCartLine(bigCatalog.offer("prod-1", "var-1", Temperature.NONE)!!)
-        val opened = openCart(startState(), listOf(item1), ctx, feedback = "Adicionado: 1x Item 1 un")
+        val opened = openCart(startState(), listOf(item1), ctx, feedback = "Anotado: 1x Item 1 un")
         val page0Reply = opened.reply as OrderReply.CartSummary
         assertEquals(6, page0Reply.categoriesFrom4.size)
         assertTrue(page0Reply.hasMore)

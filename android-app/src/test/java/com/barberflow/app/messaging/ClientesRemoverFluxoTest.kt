@@ -87,7 +87,7 @@ class ClientesRemoverFluxoTest {
         assertEquals("whatsapp", novo.source)
         assertEquals("ASK_NAME", db.dao().conversation(chat)?.step)
         assertEquals(enviadasAntes + 1, fake.sent.size)
-        assertTrue(fake.sent.last().second.contains("qual é o seu *nome*"))
+        assertTrue(fake.sent.last().second.contains("como posso te chamar?"))
         assertTrue("e o aviso LGPD vai junto", fake.sent.last().second.contains("Usamos seu nome e endereço"))
         assertNotNull(db.dao().client(novo.id))
     }
@@ -107,7 +107,7 @@ class ClientesRemoverFluxoTest {
         send("keep-1", "oi")
         assertEquals("client", bindings.get(chat)?.clientId)
         assertEquals(1, fake.sent.size)
-        assertFalse("não pergunta o nome de novo", fake.sent.last().second.contains("qual é o seu *nome*"))
+        assertFalse("não pergunta o nome de novo", fake.sent.last().second.contains("como posso te chamar?"))
         assertNotEquals("ASK_NAME", db.dao().conversation(chat)?.step)
         assertEquals(1, db.dao().clients().first().count { it.id == "client" })
     }

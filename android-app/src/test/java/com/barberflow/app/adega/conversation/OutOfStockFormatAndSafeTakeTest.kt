@@ -146,7 +146,7 @@ class OutOfStockFormatAndSafeTakeTest {
         assertTrue(productText.contains("0️⃣ Menu principal"))
 
         val productFallback = plain.format(OrderReply.ChooseProduct("Cervejas", offers, outOfStockItem = "***"))
-        assertTrue(productFallback.startsWith("Um item acabou de ficar em falta. Confira a lista atualizada:"))
+        assertTrue(productFallback.startsWith("Um item acabou agorinha. Olha o que ainda tem:"))
 
         val variantText = withEmojis.format(
             OrderReply.ChooseVariant(productName = hugeItem, variants = offers, outOfStockItem = hugeItem),
@@ -160,7 +160,7 @@ class OutOfStockFormatAndSafeTakeTest {
         val variantFallback = plain.format(
             OrderReply.ChooseVariant(productName = "Heineken", variants = offers, outOfStockItem = "~~~"),
         )
-        assertTrue(variantFallback.startsWith("Um item acabou de ficar em falta. Confira as embalagens disponíveis de *Heineken*:"))
+        assertTrue(variantFallback.startsWith("Um item acabou agorinha. Olha o que ainda tem de *Heineken*:"))
     }
 
     @Test

@@ -23,12 +23,12 @@ import java.time.ZoneId
 
 /**
  * Mede quantas respostas do robô uma conversa real consome no fluxo em etapas (sem tela, JUnit puro).
- * Garante que um pedido grande de festa com "Ver mais" e correções passe do teto antigo (90) sem bater no novo (120).
+ * Garante que um pedido grande de festa com "Ver mais" e correções caiba no teto de 120 com folga.
  */
 class OrderReplyCountTest {
 
     @Test
-    fun `party order of 12 distinct items with Ver mais and corrections finishes between 91 and 120 replies`() = runBlocking {
+    fun `party order of 12 distinct items with Ver mais and corrections fits the reply ceiling with room to spare`() = runBlocking {
         val inputs = listOf(
             // Cadastro de cliente novo (3 respostas)
             text("Oi, boa noite"),
@@ -39,17 +39,15 @@ class OrderReplyCountTest {
             text("6"), // Spaten (olha embalagens e volta)
             text("voltar"),
             text("1"), // Heineken
-            text("2"), // Fardo c/ 12
-            text("1"), // Gelada
+            text("3"), // Fardo c/ 12 gelada
             text("dois"), // quantidade inválida
             text("2"),
-            // Item 2: Brahma Fardo c/ 12 Gelada (2x), escolhe Natural e volta para Gelada (#3)
+            // Item 2: Brahma Fardo c/ 12 Gelada (2x), escolhe natural e volta para gelada (#3)
             text("4"), // Cervejas
             text("2"), // Brahma
-            text("2"), // Fardo c/ 12
-            text("2"), // Natural (engano)
+            text("4"), // Fardo c/ 12 natural (engano)
             text("voltar"),
-            text("1"), // Gelada
+            text("3"), // Fardo c/ 12 gelada
             text("2"),
             // Item 3: Skol Litrão Gelada (6x, com casco), muda quantidade no carrinho de 4 para 6 (#4)
             text("4"), // Cervejas
@@ -62,16 +60,14 @@ class OrderReplyCountTest {
             text("4"), // Cervejas pág. 0
             text("10"), // Ver mais -> pág. 1 (1 Original, 2 Bohemia)
             text("1"), // Original
-            text("2"), // Garrafa 600 ml
-            text("1"), // Gelada
+            text("3"), // Garrafa 600 ml gelada
             text("6"),
             // Item 5: Bohemia Fardo c/ 12 Gelada (1x), usa "Ver mais" e manda áudio no meio (#5)
             text("4"), // Cervejas pág. 0
             text("10"), // Ver mais -> pág. 1
             OrderInput("🎤 Mensagem de voz", MediaKind.AUDIO),
             text("2"), // Bohemia
-            text("2"), // Fardo c/ 12
-            text("1"), // Gelada
+            text("3"), // Fardo c/ 12 gelada
             text("1"),
             // Item 6: Corona Pack c/ 6 Gelada (2x), depois de adicionar Heineken Long Neck e tirar (#6)
             text("4"), // Cervejas
@@ -81,14 +77,12 @@ class OrderReplyCountTest {
             text("3"), // Tirar último item
             text("4"), // Cervejas
             text("5"), // Corona
-            text("2"), // Pack c/ 6
-            text("1"), // Gelada
+            text("3"), // Pack c/ 6 gelada
             text("2"),
             // Item 7: Stella Artois Pack c/ 6 Gelada (1x)
             text("4"), // Cervejas
             text("7"), // Stella Artois
-            text("2"), // Pack c/ 6
-            text("1"), // Gelada
+            text("3"), // Pack c/ 6 gelada
             text("1"),
             // Item 8: Whisky Red Label 1 L Natural (1x), com opção inválida antes (#7)
             text("5"), // Destilados e Combos
@@ -105,15 +99,13 @@ class OrderReplyCountTest {
             // Item 10: Coca-Cola 2 L Gelada (4x), tenta pedir 60 acima do teto de 50 (#9)
             text("6"), // Refrigerantes e Águas
             text("2"), // Coca-Cola
-            text("2"), // Garrafa 2 L
-            text("1"), // Gelada
+            text("3"), // Garrafa 2 L gelada
             text("60"), // acima do limite por item
             text("4"),
             // Item 11: Energético Monster Pack c/ 6 Gelada (1x)
             text("6"), // Refrigerantes e Águas
             text("3"), // Energético Monster
-            text("2"), // Pack c/ 6
-            text("1"), // Gelada
+            text("3"), // Pack c/ 6 gelada
             text("1"),
             // Fechamento inicial com endereço curto (#10a) e troco abaixo do total (#10b)
             text("1"), // Fechar pedido -> pergunta casco
@@ -175,8 +167,8 @@ class OrderReplyCountTest {
         assertEquals("Ana Paula", saved.order.customerNameSnapshot)
         assertEquals(86_080L, saved.order.totalCents)
         assertTrue(
-            "Pedido grande deveria passar do teto antigo de 90 respostas; gastou ${run.replies}",
-            run.replies > 90,
+            "O roteiro precisa continuar sendo de um pedido grande; gastou ${run.replies}",
+            run.replies > 80,
         )
         assertTrue(
             "Pedido grande deveria caber no teto novo de ${MessagingSettings.MAX_CONVERSATION_HOURLY_REPLIES} respostas; gastou ${run.replies}",
@@ -187,12 +179,12 @@ class OrderReplyCountTest {
     @Test
     fun `measure replies per order for 1, 3 and 6 items with new and known customers`() = runBlocking {
         val expectedReplies = mapOf(
-            (false to 1) to 13,
-            (false to 3) to 22,
-            (false to 6) to 33,
-            (true to 1) to 11,
-            (true to 3) to 20,
-            (true to 6) to 31,
+            (false to 1) to 12,
+            (false to 3) to 20,
+            (false to 6) to 30,
+            (true to 1) to 10,
+            (true to 3) to 18,
+            (true to 6) to 28,
         )
         for (knownCustomer in listOf(false, true)) {
             for (itemCount in listOf(1, 3, 6)) {
@@ -243,8 +235,7 @@ class OrderReplyCountTest {
         // Item 1: Heineken Fardo c/ 12 Gelada (2 embalagens + 2 temperaturas)
         add(text("1")) // Cervejas
         add(text("1")) // Heineken
-        add(text("2")) // Fardo c/ 12
-        add(text("1")) // Gelada
+        add(text("3")) // Fardo c/ 12 gelada
         add(text("1")) // 1x
 
         if (itemCount >= 3) {
@@ -256,8 +247,7 @@ class OrderReplyCountTest {
             // Item 3: Coca-Cola Garrafa 2 L Gelada (2 embalagens + 2 temperaturas)
             add(text("6")) // Refrigerantes e Águas
             add(text("2")) // Coca-Cola
-            add(text("2")) // Garrafa 2 L
-            add(text("1")) // Gelada
+            add(text("3")) // Garrafa 2 L gelada
             add(text("1")) // 1x
         }
 
@@ -265,8 +255,7 @@ class OrderReplyCountTest {
             // Item 4: Brahma Fardo c/ 12 Gelada (2 embalagens + 2 temperaturas)
             add(text("4")) // Cervejas
             add(text("2")) // Brahma
-            add(text("2")) // Fardo c/ 12
-            add(text("1")) // Gelada
+            add(text("3")) // Fardo c/ 12 gelada
             add(text("1")) // 1x
             // Item 5: Combo Gin + Energético (1 embalagem, sem temperatura)
             add(text("5")) // Destilados e Combos

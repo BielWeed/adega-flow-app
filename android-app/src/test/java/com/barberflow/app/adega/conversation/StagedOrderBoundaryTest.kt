@@ -200,7 +200,7 @@ class StagedOrderBoundaryTest {
         val decision = openQuantityForOffer(state, c, offer)
         val text = withEmojis.format(decision.reply!!)
         assertFalse(text, text.contains("Você já tem no carrinho"))
-        assertTrue(text, text.contains("acabou de ficar em falta"))
+        assertTrue(text, text.contains("acabou agorinha"))
         assertEquals(2, decision.next.cart.single().quantity)
     }
 

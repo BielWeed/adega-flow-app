@@ -169,7 +169,7 @@ class ScreenNotDeliveredTest {
             assertEquals("$label não conta erro", 0, state(chat).invalidCount)
             assertFalse(label, result.unrecognizedInput)
             val reply = requireNotNull(result.reply) { "$label: o cliente precisa receber a tela" }
-            assertFalse("$label: é a tela, não 'não entendi': $reply", reply.contains("Não consegui"))
+            assertFalse("$label: é a tela, não 'não entendi': $reply", reply.contains("não entendi"))
             for (marker in markers) assertTrue("$label: falta '$marker' em: $reply", reply.contains(marker))
             assertEquals("$label: uma mensagem só", rows + 1, outboxSize())
             // A tela reapresentada também se perde: o próximo lote segue sem escolher.
@@ -190,7 +190,7 @@ class ScreenNotDeliveredTest {
     fun `main menu not delivered`() = runBlocking<Unit> {
         for (lost in lostStates) {
             assertLostScreenHoldsTheAnswer(
-                newChat(), "Oi", lost, listOf("2", "4", "3"), listOf("Como podemos ajudar?", "Fazer pedido"), "1",
+                newChat(), "Oi", lost, listOf("2", "4", "3"), listOf("Como posso ajudar?", "Fazer pedido"), "1",
             ) { assertEquals(OrderStep.CATEGORY, it.step) }
         }
     }
@@ -362,7 +362,7 @@ class ScreenNotDeliveredTest {
         for (lost in lostStates) {
             val chat = newChat(nameConfirmed = false)
             assertLostScreenHoldsTheAnswer(
-                chat, "Oi", lost, listOf("Diego Costa", "2"), listOf("Bem-vindo", "qual é o seu *nome*?"), "Bruno Lima",
+                chat, "Oi", lost, listOf("Diego Costa", "2"), listOf("Que bom ter você aqui", "como posso te chamar?"), "Bruno Lima",
             ) {
                 assertEquals(OrderStep.ASK_AGE_18, it.step)
                 assertEquals("Bruno Lima", db.dao().client(chat.clientId)?.name)
@@ -617,7 +617,7 @@ class ScreenNotDeliveredTest {
             val screen = requireNotNull(turn(chat, "1").outboxId)
             store.saveSettings(openStore.copy(isOpen = false))
             val result = turn(chat, answer)
-            assertTrue("$answer: ${result.reply}", result.reply.orEmpty().contains("Assim que abrirmos"))
+            assertTrue("$answer: ${result.reply}", result.reply.orEmpty().contains("Quando a gente abrir"))
             assertEquals("a tela velha não sai depois", "CANCELLED", db.dao().outboxMessage(screen)?.state)
             assertEquals(OrderStep.START, state(chat).step)
         }
@@ -765,6 +765,6 @@ class ScreenNotDeliveredTest {
         store.saveSettings(store.settings().copy(isOpen = false))
         val notice = turn(closed, "2")
         assertEquals(OrderStep.START, state(closed).step)
-        assertTrue(notice.reply.orEmpty(), notice.reply.orEmpty().contains("Assim que abrirmos"))
+        assertTrue(notice.reply.orEmpty(), notice.reply.orEmpty().contains("Quando a gente abrir"))
     }
 }

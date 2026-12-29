@@ -133,7 +133,7 @@ class PixReceiptPendingSwallowsNextTurnTest : OwnerNoticeHarness() {
     private fun assertOnlyTheReceiptWentOut(why: String) {
         assertEquals("$why: saiu uma mensagem só: ${sent()}", 1, sent().size)
         assertTrue("$why: é o comprovante: ${sent()}", sent().single().contains("Recebi sua imagem"))
-        assertFalse("$why: o robô não diz que não abre foto: ${sent()}", sent().single().contains("Por aqui eu não consigo"))
+        assertFalse("$why: o robô não diz que não abre foto: ${sent()}", sent().single().contains("eu não consigo"))
     }
 
     // --- 1 a 5: o que passa a ser engolido (VERMELHO na 0.3.4) ---
@@ -386,7 +386,7 @@ class PixReceiptPendingSwallowsNextTurnTest : OwnerNoticeHarness() {
         deliver(photo("f1", photoAt), audio("a1", t))
         assertEquals("CANCELLED", row("reply:f1")?.state)
         assertEquals(1, sent().size)
-        assertTrue(sent().single(), sent().single().contains("Por aqui eu não consigo"))
+        assertTrue(sent().single(), sent().single().contains("eu não consigo"))
     }
 
     @Test fun `a receipt for an order the store cancelled meanwhile does not swallow an audio`() = runBlocking<Unit> {
@@ -402,7 +402,7 @@ class PixReceiptPendingSwallowsNextTurnTest : OwnerNoticeHarness() {
         t += 3_000L
         deliver(photo("f1", photoAt), audio("a1", t))
         assertEquals("o áudio teve resposta", 1, sent().size)
-        assertTrue(sent().single(), sent().single().contains("Por aqui eu não consigo"))
+        assertTrue(sent().single(), sent().single().contains("eu não consigo"))
     }
 
     @Test fun `a photo without an open Pix order and then an audio behave as in 0_3_4`() = runBlocking<Unit> {
@@ -412,7 +412,7 @@ class PixReceiptPendingSwallowsNextTurnTest : OwnerNoticeHarness() {
         t += 5_000L
         deliver(photo("f1", t - 1), audio("a1", t))
         assertEquals(1, sent().size)
-        assertTrue(sent().single(), sent().single().contains("Por aqui eu não consigo"))
+        assertTrue(sent().single(), sent().single().contains("eu não consigo"))
         assertFalse(sent().single(), sent().single().contains("Recebi sua imagem"))
         assertEquals("a resposta da foto foi trocada pela do áudio", "CANCELLED", row("reply:f1")?.state)
     }
@@ -425,7 +425,7 @@ class PixReceiptPendingSwallowsNextTurnTest : OwnerNoticeHarness() {
         deliver(audio("a1", t))
         assertEquals(2, sent().size)
         assertTrue(sent()[0], sent()[0].contains("Recebi sua imagem"))
-        assertTrue(sent()[1], sent()[1].contains("Por aqui eu não consigo"))
+        assertTrue(sent()[1], sent()[1].contains("eu não consigo"))
     }
 
     @Test fun `an audio and then the photo - the receipt wins`() = runBlocking<Unit> {

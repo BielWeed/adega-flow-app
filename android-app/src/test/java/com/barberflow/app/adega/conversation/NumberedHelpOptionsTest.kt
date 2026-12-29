@@ -66,7 +66,7 @@ class NumberedHelpOptionsTest {
             val status = sim.lastBot()
             assertTrue(status, status.contains("*Pedido #1*"))
             assertTrue(status, status.contains("*Recebido*"))
-            assertFalse("não é o menu principal de volta", status.contains("Que bom ter você"))
+            assertFalse("não é o menu principal de volta", status.contains("Que bom te ver"))
         }
     }
 
@@ -135,12 +135,12 @@ class NumberedHelpOptionsTest {
         qty.sendAll("Oi, boa noite", "Lucas", "1", "1", "1", "1")
         assertTrue(qty.lastBot(), qty.lastBot().contains("Quantos você quer"))
         qty.send("4")
-        assertTrue(qty.lastBot(), qty.lastBot().contains("Adicionado: 4x"))
+        assertTrue(qty.lastBot(), qty.lastBot().contains("Anotado: 4x"))
 
         val qty3 = RobotSimulator(clock = advancingClock())
         qty3.sendAll("Oi, boa noite", "Lucas", "1", "1", "1", "1")
         qty3.send("3")
-        assertTrue(qty3.lastBot(), qty3.lastBot().contains("Adicionado: 3x"))
+        assertTrue(qty3.lastBot(), qty3.lastBot().contains("Anotado: 3x"))
 
         // Carrinho e bairro: o número é item de lista, nunca status nem loja.
         for (steps in listOf(

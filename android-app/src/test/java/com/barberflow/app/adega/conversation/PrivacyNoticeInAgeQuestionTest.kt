@@ -111,7 +111,7 @@ class PrivacyNoticeInAgeQuestionTest {
             db.dao().deleteConversation(chat)
             client(name = "Cliente", confirmed = false)
             val first = say("mídia", kind)
-            assertTrue(first, first.contains("qual é o seu *nome*?"))
+            assertTrue(first, first.contains("como posso te chamar?"))
             assertFalse(first, first.contains(notice))
             assertNull("$kind: a pergunta do nome saiu sem o aviso", noticeAt())
 
@@ -133,7 +133,7 @@ class PrivacyNoticeInAgeQuestionTest {
     @Test fun `a client who already confirmed the age sees nothing new`() = runBlocking<Unit> {
         client(age18At = start - 1_000L)
         val menu = say("Oi")
-        assertTrue(menu, menu.contains("Como podemos ajudar?"))
+        assertTrue(menu, menu.contains("Como posso ajudar?"))
         assertFalse(menu, menu.contains(notice))
         assertNull(noticeAt())
     }

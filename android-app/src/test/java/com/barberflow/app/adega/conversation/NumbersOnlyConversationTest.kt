@@ -310,7 +310,7 @@ class NumbersOnlyConversationTest {
         val askName = machine.handle(inState(OrderStep.ASK_NAME), audio(), fresh) as OrderDecision.Reply
         assertEquals(OrderStep.ASK_NAME, askName.next.step)
         val nameText = withEmojis.format(askName.reply!!)
-        assertTrue(nameText, nameText.contains("Antes de começarmos, qual é o seu *nome*?"))
+        assertTrue(nameText, nameText.contains("Pra começar, como posso te chamar? Manda só o seu *nome*."))
         assertFalse(nameText, nameText.contains("mande *0* e depois"))
         assertFalse(nameText, nameText.contains("falar com alguém"))
         assertNoTypedWord(askName.reply!!, "áudio pedindo o nome")
@@ -499,8 +499,8 @@ class NumbersOnlyConversationTest {
         val reply = status.reply as OrderReply.OrderStatusNoneClosed
         for (f in listOf(withEmojis, plain)) {
             val text = f.format(reply)
-            assertTrue(text, text.startsWith("Não encontrei nenhum pedido em andamento por aqui."))
-            assertTrue(text, text.contains("No momento estamos fechados."))
+            assertTrue(text, text.startsWith("Não achei nenhum pedido seu em andamento."))
+            assertTrue(text, text.contains("Agora estamos fechados."))
             assertTrue(text, text.contains("*Horário de funcionamento:* todos os dias, das 15:00 às 03:00"))
             assertFalse(text, text.contains("Fazer pedido"))
             assertFalse(text, text.contains("*número*"))

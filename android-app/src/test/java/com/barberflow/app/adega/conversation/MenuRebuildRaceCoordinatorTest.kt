@@ -261,7 +261,7 @@ class MenuRebuildRaceCoordinatorTest {
         // O cliente digita 1 (a Heineken que acabou): o robô avisa e mostra a lista de agora.
         val refreshed = burst("1")
         assertTrue(refreshed.reply!!.contains("Heineken"))
-        assertTrue(refreshed.reply!!.contains("acabou de ficar em falta"))
+        assertTrue(refreshed.reply!!.contains("acabou agorinha"))
         val refreshedId = requireNotNull(refreshed.outboxId)
 
         // O 2 da tela velha era a Brahma; na lista nova o 2 é a Skol: não pode escolher nenhuma das duas.

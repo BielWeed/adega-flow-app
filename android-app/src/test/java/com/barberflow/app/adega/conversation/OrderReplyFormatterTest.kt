@@ -113,23 +113,23 @@ class OrderReplyFormatterTest {
     fun `ask_name matches both styles`() {
         val reply = OrderReply.AskName("Adega do Zé")
         assertEquals(
-            "*Olá!* Bem-vindo à *Adega do Zé*. 🍻\n\n" +
+            "*Oi!* Que bom ter você aqui na *Adega do Zé*. 🍻\n\n" +
                 "Usamos seu nome e endereço só para entregar seus pedidos. Para excluir seus dados, responda *APAGAR*.\n\n" +
-                "Antes de começarmos, qual é o seu *nome*?",
+                "Pra começar, como posso te chamar? Manda só o seu *nome*.",
             withEmojis.format(reply),
         )
         assertEquals(
-            "*Olá!* Bem-vindo à *Adega do Zé*.\n\n" +
+            "*Oi!* Que bom ter você aqui na *Adega do Zé*.\n\n" +
                 "Usamos seu nome e endereço só para entregar seus pedidos. Para excluir seus dados, responda *APAGAR*.\n\n" +
-                "Antes de começarmos, qual é o seu *nome*?",
+                "Pra começar, como posso te chamar? Manda só o seu *nome*.",
             plain.format(reply),
         )
     }
 
     @Test
     fun `name_invalid matches roteiro identically in both styles`() {
-        val expected = "*Não consegui identificar seu nome.*\n\n" +
-            "Por favor, me diga apenas o seu *nome* para continuarmos."
+        val expected = "*Opa, não peguei seu nome.*\n\n" +
+            "Manda só o seu *nome*?"
         assertEquals(expected, withEmojis.format(OrderReply.NameInvalid))
         assertEquals(expected, plain.format(OrderReply.NameInvalid))
     }
@@ -190,8 +190,8 @@ class OrderReplyFormatterTest {
     fun `main_menu matches both styles`() {
         val reply = OrderReply.MainMenu("Mariana", expired = false)
         assertEquals(
-            "*Olá, Mariana!* Que bom ter você por aqui. 🍻\n\n" +
-                "Como podemos ajudar?\n\n" +
+            "*Oi, Mariana!* Que bom te ver por aqui. 🍻\n\n" +
+                "Como posso ajudar?\n\n" +
                 "1️⃣ *Fazer pedido*\n" +
                 "2️⃣ *Repetir último pedido*\n" +
                 "3️⃣ *Meu pedido* (status)\n" +
@@ -200,8 +200,8 @@ class OrderReplyFormatterTest {
             withEmojis.format(reply),
         )
         assertEquals(
-            "*Olá, Mariana!* Que bom ter você por aqui.\n\n" +
-                "Como podemos ajudar?\n\n" +
+            "*Oi, Mariana!* Que bom te ver por aqui.\n\n" +
+                "Como posso ajudar?\n\n" +
                 "1️⃣ *Fazer pedido*\n" +
                 "2️⃣ *Repetir último pedido*\n" +
                 "3️⃣ *Meu pedido* (status)\n" +
@@ -215,8 +215,8 @@ class OrderReplyFormatterTest {
     fun `expired matches both styles`() {
         val reply = OrderReply.MainMenu("Mariana", expired = true)
         assertEquals(
-            "*Olá de novo, Mariana!* Faz um tempinho desde nossa última mensagem, então recomeçamos seu atendimento. 🍻\n\n" +
-                "Como podemos ajudar?\n\n" +
+            "*Oi de novo, Mariana!* Faz um tempinho que a gente não se fala, então começamos do início. 🍻\n\n" +
+                "Como posso ajudar?\n\n" +
                 "1️⃣ *Fazer pedido*\n" +
                 "2️⃣ *Repetir último pedido*\n" +
                 "3️⃣ *Meu pedido* (status)\n" +
@@ -225,8 +225,8 @@ class OrderReplyFormatterTest {
             withEmojis.format(reply),
         )
         assertEquals(
-            "*Olá de novo, Mariana!* Faz um tempinho desde nossa última mensagem, então recomeçamos seu atendimento.\n\n" +
-                "Como podemos ajudar?\n\n" +
+            "*Oi de novo, Mariana!* Faz um tempinho que a gente não se fala, então começamos do início.\n\n" +
+                "Como posso ajudar?\n\n" +
                 "1️⃣ *Fazer pedido*\n" +
                 "2️⃣ *Repetir último pedido*\n" +
                 "3️⃣ *Meu pedido* (status)\n" +
@@ -356,7 +356,7 @@ class OrderReplyFormatterTest {
             ),
             outOfStockItem = "Heineken 350 ml (fardo c/ 12) · gelada",
         )
-        val expected = "*Heineken 350 ml (fardo c/ 12) · gelada* acabou de ficar em falta. Confira a lista atualizada:\n\n" +
+        val expected = "*Heineken 350 ml (fardo c/ 12) · gelada* acabou agorinha. Olha o que ainda tem:\n\n" +
             "1️⃣ Heineken 350 ml (fardo c/ 12) · natural — R$ 59,90\n" +
             "2️⃣ Brahma 350 ml (fardo c/ 12) · gelada — R$ 44,90\n\n" +
             "Responda com o *número* do item.\n" +
@@ -368,12 +368,12 @@ class OrderReplyFormatterTest {
     @Test
     fun `cart_summary matches both styles with and without min order notice`() {
         val met = OrderReply.CartSummary(
-            feedback = "Adicionado: 1x Heineken 350 ml (fardo c/ 12) · gelada",
+            feedback = "Anotado: 1x Heineken 350 ml (fardo c/ 12) · gelada",
             cart = listOf(heinekenCold),
             categoriesFrom4 = categories,
         )
         assertEquals(
-            "🛒 *Adicionado: 1x Heineken 350 ml (fardo c/ 12) · gelada*\n\n" +
+            "🛒 *Anotado: 1x Heineken 350 ml (fardo c/ 12) · gelada*\n\n" +
                 "*Seu carrinho:*\n" +
                 "• 1x Heineken 350 ml (fardo c/ 12) · gelada — R$ 64,90\n" +
                 "*Subtotal:* R$ 64,90\n\n" +
@@ -391,7 +391,7 @@ class OrderReplyFormatterTest {
             withEmojis.format(met),
         )
         assertEquals(
-            "*Adicionado: 1x Heineken 350 ml (fardo c/ 12) · gelada*\n\n" +
+            "*Anotado: 1x Heineken 350 ml (fardo c/ 12) · gelada*\n\n" +
                 "*Seu carrinho:*\n" +
                 "• 1x Heineken 350 ml (fardo c/ 12) · gelada — R$ 64,90\n" +
                 "*Subtotal:* R$ 64,90\n\n" +
@@ -410,14 +410,14 @@ class OrderReplyFormatterTest {
         )
 
         val belowMin = OrderReply.CartSummary(
-            feedback = "Adicionado: 1x Skol Litrão 1 L · gelada",
+            feedback = "Anotado: 1x Skol Litrão 1 L · gelada",
             cart = listOf(skolLitrao(1)),
             minOrderMissingCents = 1910L,
             minOrderCents = 3000L,
             categoriesFrom4 = categories,
         )
         assertEquals(
-            "🛒 *Adicionado: 1x Skol Litrão 1 L · gelada*\n\n" +
+            "🛒 *Anotado: 1x Skol Litrão 1 L · gelada*\n\n" +
                 "*Seu carrinho:*\n" +
                 "• 1x Skol Litrão 1 L · gelada — R$ 10,90\n" +
                 "*Subtotal:* R$ 10,90\n" +
@@ -457,7 +457,7 @@ class OrderReplyFormatterTest {
     fun `ask_quantity matches roteiro identically in both styles`() {
         val reply = OrderReply.AskQuantity("Skol Litrão 1 L · gelada")
         val expected = "Quantas unidades de *Skol Litrão 1 L · gelada* você quer?\n\n" +
-            "Digite só o *número* da quantidade (ex.: *2*, *3*, *6*).\n" +
+            "Manda só o *número* da quantidade (ex.: *2*, *3*, *6*).\n" +
             "0️⃣ Menu principal"
         assertEquals(expected, withEmojis.format(reply))
         assertEquals(expected, plain.format(reply))
@@ -465,8 +465,8 @@ class OrderReplyFormatterTest {
 
     @Test
     fun `quantity_invalid matches roteiro identically in both styles`() {
-        val expected = "*Não entendi a quantidade.*\n\n" +
-            "Digite apenas um *número* (ex.: *2*, *3*, *6*).\n" +
+        val expected = "*Opa, não entendi a quantidade.*\n\n" +
+            "Manda só o *número* (ex.: *2*, *3*, *6*).\n" +
             "0️⃣ Menu principal"
         assertEquals(expected, withEmojis.format(OrderReply.QuantityInvalid))
         assertEquals(expected, plain.format(OrderReply.QuantityInvalid))
@@ -476,7 +476,7 @@ class OrderReplyFormatterTest {
     fun `quantity_too_high matches roteiro identically in both styles`() {
         val reply = OrderReply.QuantityTooHigh(50)
         val expected = "Por aqui o limite é de até *50 unidades* por item. Para quantidades maiores, mande *0* e depois *4* para falar com a loja.\n\n" +
-            "Digite outra quantidade ou responda *0* para o menu."
+            "Manda outra quantidade, ou *0* para o menu."
         assertEquals(expected, withEmojis.format(reply))
         assertEquals(expected, plain.format(reply))
     }
@@ -564,7 +564,7 @@ class OrderReplyFormatterTest {
     @Test
     fun `repeat_no_history matches roteiro identically in both styles`() {
         val reply = OrderReply.RepeatNoHistory(categories)
-        val expected = "Você ainda não tem um pedido anterior por aqui. Vamos montar seu pedido agora!\n\n" +
+        val expected = "Você ainda não pediu por aqui. Bora montar o primeiro!\n\n" +
             "Escolha uma categoria:\n\n" +
             "1️⃣ Cervejas\n" +
             "2️⃣ Destilados e Combos\n" +
@@ -588,7 +588,7 @@ class OrderReplyFormatterTest {
             removedItems = listOf("Heineken 350 ml (fardo c/ 12) · gelada"),
             variant = CartVariant.REPEAT_PARTIAL,
         )
-        val expected = "Alguns itens do seu último pedido não estão disponíveis agora e foram retirados:\n" +
+        val expected = "Alguns itens do seu último pedido estão em falta agora, então tirei:\n" +
             "• Heineken 350 ml (fardo c/ 12) · gelada\n\n" +
             "*No seu carrinho agora:*\n" +
             "• 1x Gelo filtrado 5 kg — R$ 22,00\n" +
@@ -708,14 +708,14 @@ class OrderReplyFormatterTest {
         val reply = OrderReply.AskAddressText("Centro")
         assertEquals(
             "*Endereço em Centro* 📍\n\n" +
-                "Informe *rua, número e ponto de referência* (ex.: Rua das Flores, 120, portão azul).\n\n" +
+                "Manda *rua, número e ponto de referência* (ex.: Rua das Flores, 120, portão azul).\n\n" +
                 "Se preferir, pode mandar sua *localização* por aqui.\n" +
                 "0️⃣ Menu principal",
             withEmojis.format(reply),
         )
         assertEquals(
             "*Endereço em Centro*\n\n" +
-                "Informe *rua, número e ponto de referência* (ex.: Rua das Flores, 120, portão azul).\n\n" +
+                "Manda *rua, número e ponto de referência* (ex.: Rua das Flores, 120, portão azul).\n\n" +
                 "Se preferir, pode mandar sua *localização* por aqui.\n" +
                 "0️⃣ Menu principal",
             plain.format(reply),
@@ -724,8 +724,8 @@ class OrderReplyFormatterTest {
 
     @Test
     fun `address_invalid matches roteiro identically in both styles`() {
-        val expected = "*Endereço incompleto.*\n\n" +
-            "Informe *rua, número e ponto de referência* na mesma mensagem (ou mande sua localização).\n" +
+        val expected = "*Opa, faltou um pedaço do endereço.*\n\n" +
+            "Manda *rua, número e ponto de referência* na mesma mensagem (ou a sua localização).\n" +
             "0️⃣ Menu principal"
         assertEquals(expected, withEmojis.format(OrderReply.AddressInvalid))
         assertEquals(expected, plain.format(OrderReply.AddressInvalid))
@@ -735,13 +735,13 @@ class OrderReplyFormatterTest {
     fun `location_received_ask_complement matches both styles`() {
         assertEquals(
             "*Localização recebida!* 📍 Ela ficou marcada para o entregador ver aqui na conversa.\n\n" +
-                "Agora me informe só o *número da casa/prédio* e um *ponto de referência*.\n" +
+                "Agora me manda só o *número da casa/prédio* e um *ponto de referência*.\n" +
                 "0️⃣ Menu principal",
             withEmojis.format(OrderReply.LocationReceivedAskComplement),
         )
         assertEquals(
             "*Localização recebida!* Ela ficou marcada para o entregador ver aqui na conversa.\n\n" +
-                "Agora me informe só o *número da casa/prédio* e um *ponto de referência*.\n" +
+                "Agora me manda só o *número da casa/prédio* e um *ponto de referência*.\n" +
                 "0️⃣ Menu principal",
             plain.format(OrderReply.LocationReceivedAskComplement),
         )
@@ -910,8 +910,8 @@ class OrderReplyFormatterTest {
 
     @Test
     fun `change_invalid matches roteiro identically in both styles`() {
-        val expected = "*Não entendi o valor do troco.*\n\n" +
-            "Digite apenas o valor (ex.: *50*, *100*) ou responda *1* se não precisar de troco.\n" +
+        val expected = "*Opa, não entendi o valor do troco.*\n\n" +
+            "Manda só o valor (ex.: *50*, *100*) ou responda *1* se não precisar de troco.\n" +
             "0️⃣ Menu principal"
         assertEquals(expected, withEmojis.format(OrderReply.ChangeInvalid))
         assertEquals(expected, plain.format(OrderReply.ChangeInvalid))
@@ -1148,22 +1148,22 @@ class OrderReplyFormatterTest {
     fun `store_closed matches both styles and omits blank hours`() {
         val withHours = OrderReply.StoreClosed("todos os dias, das 15:00 às 03:00")
         assertEquals(
-            "🕒 *No momento estamos fechados.*\n\n" +
+            "🕒 *Agora estamos fechados.*\n\n" +
                 "*Horário de funcionamento:* todos os dias, das 15:00 às 03:00\n\n" +
-                "Assim que abrirmos, é só mandar uma mensagem por aqui para fazer seu pedido.",
+                "Quando a gente abrir, é só mandar mensagem aqui que eu anoto seu pedido.",
             withEmojis.format(withHours),
         )
         assertEquals(
-            "*No momento estamos fechados.*\n\n" +
+            "*Agora estamos fechados.*\n\n" +
                 "*Horário de funcionamento:* todos os dias, das 15:00 às 03:00\n\n" +
-                "Assim que abrirmos, é só mandar uma mensagem por aqui para fazer seu pedido.",
+                "Quando a gente abrir, é só mandar mensagem aqui que eu anoto seu pedido.",
             plain.format(withHours),
         )
 
         val noHours = OrderReply.StoreClosed("")
         assertEquals(
-            "🕒 *No momento estamos fechados.*\n\n" +
-                "Assim que abrirmos, é só mandar uma mensagem por aqui para fazer seu pedido.",
+            "🕒 *Agora estamos fechados.*\n\n" +
+                "Quando a gente abrir, é só mandar mensagem aqui que eu anoto seu pedido.",
             withEmojis.format(noHours),
         )
     }
@@ -1606,7 +1606,7 @@ class OrderReplyFormatterTest {
 
     @Test
     fun `order_status_none matches roteiro identically in both styles`() {
-        val expected = "Não encontrei nenhum pedido em andamento por aqui.\n\n" +
+        val expected = "Não achei nenhum pedido seu em andamento.\n\n" +
             "1️⃣ *Fazer pedido*\n" +
             "2️⃣ *Repetir último pedido*\n" +
             "3️⃣ *Meu pedido* (status)\n" +
@@ -1619,7 +1619,7 @@ class OrderReplyFormatterTest {
     @Test
     fun `media_not_supported matches roteiro identically in both styles`() {
         val reply = OrderReply.MediaNotSupported(withEmojis.options(OrderReply.MainMenu("Rafael")))
-        val expected = "Por aqui eu não consigo ouvir áudio nem abrir foto ou figurinha, mas já avisei a loja.\n\n" +
+        val expected = "Opa, eu não consigo ouvir áudio nem abrir foto ou figurinha, mas já avisei a loja.\n\n" +
             "Para montar seu pedido agora, responda com o *número* da opção abaixo (ou mande *0* e depois *4* para falar com alguém):\n\n" +
             "1️⃣ *Fazer pedido*\n" +
             "2️⃣ *Repetir último pedido*\n" +
@@ -1672,12 +1672,12 @@ class OrderReplyFormatterTest {
     fun `handoff_human matches both styles`() {
         val reply = OrderReply.HandoffHuman("Adega do Zé")
         assertEquals(
-            "Certo! Já avisei a *Adega do Zé*. Alguém vai te responder por aqui em breve. " +
+            "Pode deixar! Já avisei a *Adega do Zé*. Logo alguém te responde por aqui. " +
                 "Se quiser voltar ao atendimento automático, é só mandar o número 0. 👋",
             withEmojis.format(reply),
         )
         assertEquals(
-            "Certo! Já avisei a *Adega do Zé*. Alguém vai te responder por aqui em breve. " +
+            "Pode deixar! Já avisei a *Adega do Zé*. Logo alguém te responde por aqui. " +
                 "Se quiser voltar ao atendimento automático, é só mandar o número 0.",
             plain.format(reply),
         )
@@ -1686,7 +1686,7 @@ class OrderReplyFormatterTest {
     @Test
     fun `invalid_input matches roteiro identically in both styles`() {
         val reply = OrderReply.InvalidInput(withEmojis.options(OrderReply.AskAge18("Lucas")))
-        val expected = "*Não consegui entender sua resposta.*\n\n" +
+        val expected = "*Opa, essa eu não entendi.*\n\n" +
             "1️⃣ *Sim, tenho 18 anos ou mais*\n" +
             "2️⃣ *Não, tenho menos de 18*\n\n" +
             "Responda com o *número* da opção."
@@ -1697,7 +1697,7 @@ class OrderReplyFormatterTest {
     @Test
     fun `loop_breaker_handoff matches roteiro identically in both styles`() {
         val reply = OrderReply.LoopBreakerHandoff("Adega do Zé")
-        val expected = "Não consegui entender sua escolha. Já avisei a *Adega do Zé* para continuar seu atendimento por aqui."
+        val expected = "Desculpa, não estou conseguindo te entender. Já avisei a *Adega do Zé*, e alguém continua com você por aqui."
         assertEquals(expected, withEmojis.format(reply))
         assertEquals(expected, plain.format(reply))
     }
@@ -1776,7 +1776,7 @@ class OrderReplyFormatterTest {
         val literalName = "{{total}}"
         assertTrue(withEmojis.format(OrderReply.AskName(literalName)).contains("*{{total}}*"))
         assertTrue(withEmojis.format(OrderReply.AskAge18(literalName)).contains("Prazer, *{{total}}*!"))
-        assertTrue(withEmojis.format(OrderReply.MainMenu(literalName)).contains("*Olá, {{total}}!*"))
+        assertTrue(withEmojis.format(OrderReply.MainMenu(literalName)).contains("*Oi, {{total}}!*"))
         assertTrue(
             withEmojis.format(
                 OrderReply.OrderConfirmed(
@@ -1807,7 +1807,7 @@ class OrderReplyFormatterTest {
             OrderReply.NoItemsAvailable,
             OrderReply.MainMenu("Lucas"),
             OrderReply.ChooseCategory("Adega do Zé", categories, alcoholCutoff = "23:00"),
-            OrderReply.CartSummary("Adicionado: 1x Gelo filtrado 5 kg", listOf(gelo5), categoriesFrom4 = categories),
+            OrderReply.CartSummary("Anotado: 1x Gelo filtrado 5 kg", listOf(gelo5), categoriesFrom4 = categories),
             OrderReply.CartSummary("", listOf(gelo5), categoriesFrom4 = categories, removedItems = listOf("Heineken 350 ml (fardo c/ 12) · gelada"), variant = CartVariant.OUT_OF_STOCK_CONFIRM),
             OrderReply.MinOrderNotMet(3000L, 800L, listOf(gelo5), categories),
             OrderReply.RepeatLastOrder(listOf(gelo5), "Rua A, 10", "Centro", 500L),
@@ -1930,7 +1930,7 @@ class OrderReplyFormatterTest {
     @Test
     fun `cart summary and min order not met paginate categories up to keycap 10`() {
         val firstPage = OrderReply.CartSummary(
-            feedback = "Adicionado: 1x Gelo filtrado 5 kg",
+            feedback = "Anotado: 1x Gelo filtrado 5 kg",
             cart = listOf(gelo5),
             categoriesFrom4 = listOf("Cat 1", "Cat 2", "Cat 3", "Cat 4", "Cat 5", "Cat 6"),
             hasMore = true,
@@ -2320,7 +2320,7 @@ class OrderReplyFormatterTest {
         )
         val expectedQtyWithStock = "*Heineken · Fardo com 12 · Gelada*\n" +
             "R$ 69,90 cada (restam 5)\n\n" +
-            "Quantos você quer? Responda com o número.\n" +
+            "Quantos você quer? Manda só o número.\n" +
             "0️⃣ Menu principal"
         assertEquals(expectedQtyWithStock, withEmojis.format(askQtyWithStock))
         assertEquals(expectedQtyWithStock, plain.format(askQtyWithStock))
@@ -2333,14 +2333,14 @@ class OrderReplyFormatterTest {
         )
         val expectedQtyOnlyNatural = "*Heineken · Fardo com 12 · Natural*\n" +
             "Agora só temos *natural* — R$ 64,90 cada. (restam 3)\n\n" +
-            "Quantos você quer? Responda com o número.\n" +
+            "Quantos você quer? Manda só o número.\n" +
             "0️⃣ Menu principal"
         assertEquals(expectedQtyOnlyNatural, withEmojis.format(askQtyOnlyNatural))
         assertEquals(expectedQtyOnlyNatural, plain.format(askQtyOnlyNatural))
 
         val aboveStock = OrderReply.QuantityAboveStock(4)
         val expectedAboveStock = "Só temos *4*. Quantas você quer?\n\n" +
-            "Responda com o número ou *0* para o menu."
+            "Manda o número, ou *0* para o menu."
         assertEquals(expectedAboveStock, withEmojis.format(aboveStock))
         assertEquals(expectedAboveStock, plain.format(aboveStock))
 
@@ -2435,7 +2435,7 @@ class OrderReplyFormatterTest {
         assertTrue(
             withFeedback,
             withFeedback.contains(
-                "Alguns itens do seu último pedido não estão disponíveis agora e foram retirados:\n" +
+                "Alguns itens do seu último pedido estão em falta agora, então tirei:\n" +
                     "• Brahma 350 ml (fardo c/ 12) · gelada\n" +
                     "*Ajustamos as quantidades ao estoque de agora*",
             ),
@@ -2452,7 +2452,7 @@ class OrderReplyFormatterTest {
         assertTrue(
             withoutFeedback,
             withoutFeedback.contains(
-                "Alguns itens do seu último pedido não estão disponíveis agora e foram retirados:\n" +
+                "Alguns itens do seu último pedido estão em falta agora, então tirei:\n" +
                     "• Brahma 350 ml (fardo c/ 12) · gelada\n\n" +
                     "*No seu carrinho agora:*",
             ),

@@ -34,14 +34,14 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
     /** Formata a mensagem completa pronta para envio no WhatsApp. */
     fun format(reply: OrderReply): String = when (reply) {
         is OrderReply.AskName -> joinBlocks(
-            "*Olá!* Bem-vindo à *${safe(reply.storeName)}*.${suffix(" 🍻")}",
+            "*Oi!* Que bom ter você aqui na *${safe(reply.storeName)}*.${suffix(" 🍻")}",
             PRIVACY_NOTICE,
-            "Antes de começarmos, qual é o seu *nome*?",
+            "Pra começar, como posso te chamar? Manda só o seu *nome*.",
         )
 
         OrderReply.NameInvalid -> joinBlocks(
-            "*Não consegui identificar seu nome.*",
-            "Por favor, me diga apenas o seu *nome* para continuarmos.",
+            "*Opa, não peguei seu nome.*",
+            "Manda só o seu *nome*?",
         )
 
         is OrderReply.AskAge18 -> joinBlocks(
@@ -70,11 +70,11 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
         is OrderReply.MainMenu -> {
             val safeName = safe(reply.name)
             val intro = if (reply.expired) {
-                "*Olá de novo, $safeName!* Faz um tempinho desde nossa última mensagem, então recomeçamos seu atendimento.${suffix(" 🍻")}"
+                "*Oi de novo, $safeName!* Faz um tempinho que a gente não se fala, então começamos do início.${suffix(" 🍻")}"
             } else {
-                "*Olá, $safeName!* Que bom ter você por aqui.${suffix(" 🍻")}"
+                "*Oi, $safeName!* Que bom te ver por aqui.${suffix(" 🍻")}"
             }
-            joinBlocks(intro, "Como podemos ajudar?", options(reply))
+            joinBlocks(intro, "Como posso ajudar?", options(reply))
         }
 
         is OrderReply.ChooseCategory -> {
@@ -105,7 +105,8 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
             val header = if (reply.outOfStockItem != null) {
                 formatChooseVariantOutOfStockHeader(reply.outOfStockItem, reply.productName, opts.length + 2)
             } else {
-                "*${safe(reply.productName)}* — qual embalagem?"
+                val question = if (reply.variants.any { it.temperature != null }) "qual você quer?" else "qual embalagem?"
+                "*${safe(reply.productName)}* — $question"
             }
             joinBlocks(header, opts)
         }
@@ -144,7 +145,7 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
         }
 
         OrderReply.QuantityInvalid -> joinBlocks(
-            "*Não entendi a quantidade.*",
+            "*Opa, não entendi a quantidade.*",
             options(reply),
         )
 
@@ -176,7 +177,7 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
         }
 
         is OrderReply.RepeatNoHistory -> joinBlocks(
-            "Você ainda não tem um pedido anterior por aqui. Vamos montar seu pedido agora!",
+            "Você ainda não pediu por aqui. Bora montar o primeiro!",
             "Escolha uma categoria:",
             options(reply),
         )
@@ -236,7 +237,7 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
         )
 
         OrderReply.AddressInvalid -> joinBlocks(
-            "*Endereço incompleto.*",
+            "*Opa, faltou um pedaço do endereço.*",
             options(reply),
         )
 
@@ -283,7 +284,7 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
         )
 
         OrderReply.ChangeInvalid -> joinBlocks(
-            "*Não entendi o valor do troco.*",
+            "*Opa, não entendi o valor do troco.*",
             options(reply),
         )
 
@@ -347,17 +348,17 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
         is OrderReply.OrderStatusReply -> formatOrderStatus(reply)
 
         OrderReply.OrderStatusNone -> joinBlocks(
-            "Não encontrei nenhum pedido em andamento por aqui.",
+            "Não achei nenhum pedido seu em andamento.",
             options(reply),
         )
 
         is OrderReply.OrderStatusNoneClosed -> joinBlocks(
-            "Não encontrei nenhum pedido em andamento por aqui.",
+            "Não achei nenhum pedido seu em andamento.",
             storeClosedNotice(reply.openingHours),
         )
 
         is OrderReply.MediaNotSupported -> joinBlocks(
-            "Por aqui eu não consigo ouvir áudio nem abrir foto ou figurinha, mas já avisei a loja.",
+            "Opa, eu não consigo ouvir áudio nem abrir foto ou figurinha, mas já avisei a loja.",
             // No menu principal o "4" já fala com a loja; nos passos de lista o número é escolha de item: manda voltar com "0" antes.
             // No cadastro e com a loja fechada o "0" não abre o menu: o aviso não promete esse caminho e só repete a pergunta do passo.
             when {
@@ -399,16 +400,16 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
         )
 
         is OrderReply.HandoffHuman ->
-            "Certo! Já avisei a *${safe(reply.storeName)}*. Alguém vai te responder por aqui em breve. " +
+            "Pode deixar! Já avisei a *${safe(reply.storeName)}*. Logo alguém te responde por aqui. " +
                 "Se quiser voltar ao atendimento automático, é só mandar o número 0.${suffix(" 👋")}"
 
         is OrderReply.InvalidInput -> joinBlocks(
-            "*Não consegui entender sua resposta.*",
+            "*Opa, essa eu não entendi.*",
             reply.currentOptions,
         )
 
         is OrderReply.LoopBreakerHandoff ->
-            "Não consegui entender sua escolha. Já avisei a *${safe(reply.storeName)}* para continuar seu atendimento por aqui."
+            "Desculpa, não estou conseguindo te entender. Já avisei a *${safe(reply.storeName)}*, e alguém continua com você por aqui."
     }
 
     /**
@@ -416,8 +417,8 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
      * sem cabeçalho, para reapresentar em `InvalidInput`, `MediaNotSupported` e `LocationNoted`.
      */
     fun options(reply: OrderReply): String = when (reply) {
-        is OrderReply.AskName -> "Antes de começarmos, qual é o seu *nome*?"
-        OrderReply.NameInvalid -> "Por favor, me diga apenas o seu *nome* para continuarmos."
+        is OrderReply.AskName -> "Pra começar, como posso te chamar? Manda só o seu *nome*."
+        OrderReply.NameInvalid -> "Manda só o seu *nome*?"
         is OrderReply.AskAge18 -> joinBlocks(
             "1️⃣ *Sim, tenho 18 anos ou mais*\n2️⃣ *Não, tenho menos de 18*",
             FOOTER_OPTION,
@@ -503,19 +504,19 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
         )
 
         is OrderReply.AskQuantity -> if (reply.unitPriceCents != null) {
-            "Quantos você quer? Responda com o número.\n0️⃣ Menu principal"
+            "Quantos você quer? Manda só o número.\n0️⃣ Menu principal"
         } else {
-            "Digite só o *número* da quantidade (ex.: *2*, *3*, *6*).\n0️⃣ Menu principal"
+            "Manda só o *número* da quantidade (ex.: *2*, *3*, *6*).\n0️⃣ Menu principal"
         }
 
         OrderReply.QuantityInvalid ->
-            "Digite apenas um *número* (ex.: *2*, *3*, *6*).\n0️⃣ Menu principal"
+            "Manda só o *número* (ex.: *2*, *3*, *6*).\n0️⃣ Menu principal"
 
         is OrderReply.QuantityTooHigh ->
-            "Digite outra quantidade ou responda *0* para o menu."
+            "Manda outra quantidade, ou *0* para o menu."
 
         is OrderReply.QuantityAboveStock ->
-            "Responda com o número ou *0* para o menu."
+            "Manda o número, ou *0* para o menu."
 
         is OrderReply.MinOrderNotMet -> {
             val actions = joinBands(
@@ -584,18 +585,18 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
 
         is OrderReply.AskAddressText -> joinBlocks(
             if (reply.askNeighborhood) {
-                "Informe *rua, número, bairro e ponto de referência* (ex.: Rua das Flores, 120, Centro, portão azul)."
+                "Manda *rua, número, bairro e ponto de referência* (ex.: Rua das Flores, 120, Centro, portão azul)."
             } else {
-                "Informe *rua, número e ponto de referência* (ex.: Rua das Flores, 120, portão azul)."
+                "Manda *rua, número e ponto de referência* (ex.: Rua das Flores, 120, portão azul)."
             },
             "Se preferir, pode mandar sua *localização* por aqui.\n0️⃣ Menu principal",
         )
 
         OrderReply.AddressInvalid ->
-            "Informe *rua, número e ponto de referência* na mesma mensagem (ou mande sua localização).\n0️⃣ Menu principal"
+            "Manda *rua, número e ponto de referência* na mesma mensagem (ou a sua localização).\n0️⃣ Menu principal"
 
         OrderReply.LocationReceivedAskComplement ->
-            "Agora me informe só o *número da casa/prédio* e um *ponto de referência*.\n0️⃣ Menu principal"
+            "Agora me manda só o *número da casa/prédio* e um *ponto de referência*.\n0️⃣ Menu principal"
 
         is OrderReply.LocationNoted -> reply.currentOptions
 
@@ -621,7 +622,7 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
             "Digite um valor maior (ex.: *${Brl.format(reply.suggestedCents)}*) ou responda *1* para pagar sem troco.\n0️⃣ Menu principal"
 
         OrderReply.ChangeInvalid ->
-            "Digite apenas o valor (ex.: *50*, *100*) ou responda *1* se não precisar de troco.\n0️⃣ Menu principal"
+            "Manda só o valor (ex.: *50*, *100*) ou responda *1* se não precisar de troco.\n0️⃣ Menu principal"
 
         is OrderReply.Review ->
             "1️⃣ *Confirmar pedido*\n2️⃣ *Alterar itens*\n3️⃣ *Alterar pagamento*\n" +
@@ -631,7 +632,7 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
         is OrderReply.StockShortageConfirm -> options(reply.review)
         is OrderReply.OrderConfirmed -> TRACK_HINT
         is OrderReply.StoreClosed ->
-            "Assim que abrirmos, é só mandar uma mensagem por aqui para fazer seu pedido."
+            "Quando a gente abrir, é só mandar mensagem aqui que eu anoto seu pedido."
 
         is OrderReply.AlcoholCutoffMidOrder -> reply.next?.let(::options).orEmpty()
         is OrderReply.OpenOrdersLimit -> OPEN_ORDERS_LIMIT_OPTIONS
@@ -673,7 +674,7 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
                 if (reply.feedback.isNotBlank()) "${prefix("🛒 ")}*${safe(reply.feedback)}*" else ""
 
             CartVariant.REPEAT_PARTIAL -> joinBands(
-                "Alguns itens do seu último pedido não estão disponíveis agora e foram retirados:",
+                "Alguns itens do seu último pedido estão em falta agora, então tirei:",
                 bullets(reply.removedItems),
                 if (reply.feedback.isNotBlank()) "*${safe(reply.feedback)}*" else "",
             )
@@ -687,11 +688,11 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
     }
 
     private fun formatChooseProductOutOfStockHeader(outOfStockItem: String, restLength: Int): String {
-        val fallback = "Um item acabou de ficar em falta. Confira a lista atualizada:"
+        val fallback = "Um item acabou agorinha. Olha o que ainda tem:"
         val cleaned = safe(cleanMenuPart(outOfStockItem)).trim()
         if (cleaned.isEmpty()) return fallback
         val headerPrefix = "*"
-        val headerSuffix = "* acabou de ficar em falta. Confira a lista atualizada:"
+        val headerSuffix = "* acabou agorinha. Olha o que ainda tem:"
         val remainingBudget = MAX_OUTBOUND_BODY_LENGTH - OUTBOUND_SUMMARY_MARGIN -
             headerPrefix.length - headerSuffix.length - restLength
         val itemBudget = minOf(MAX_MENU_LINE_LENGTH, remainingBudget)
@@ -708,7 +709,7 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
         val cleanedItem = safe(cleanMenuPart(outOfStockItem)).trim()
         if (cleanedItem.isEmpty() || cleanedProduct.isEmpty()) {
             if (cleanedProduct.isNotEmpty()) {
-                val basePrefix = "Um item acabou de ficar em falta. Confira as embalagens disponíveis de *"
+                val basePrefix = "Um item acabou agorinha. Olha o que ainda tem de *"
                 val baseSuffix = "*:"
                 val pBudget = minOf(
                     MAX_MENU_LINE_LENGTH,
@@ -719,17 +720,17 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
                     return "$basePrefix${truncateWithEllipsis(cleanedProduct, pBudget)}$baseSuffix"
                 }
             }
-            return "Um item acabou de ficar em falta. Confira as embalagens disponíveis:"
+            return "Um item acabou agorinha. Olha o que ainda tem:"
         }
         val headerPrefix = "*"
-        val headerMid = "* acabou de ficar em falta. Confira as embalagens disponíveis de *"
+        val headerMid = "* acabou agorinha. Olha o que ainda tem de *"
         val headerSuffix = "*:"
         val remainingBudget = MAX_OUTBOUND_BODY_LENGTH - OUTBOUND_SUMMARY_MARGIN -
             headerPrefix.length - headerMid.length - headerSuffix.length - restLength
         val pBudget = minOf(MAX_MENU_LINE_LENGTH, (remainingBudget / 2).coerceAtLeast(0))
         val iBudget = minOf(MAX_MENU_LINE_LENGTH, remainingBudget - minOf(cleanedProduct.length, pBudget))
         if (pBudget < 2 || iBudget < 2) {
-            return "Um item acabou de ficar em falta. Confira as embalagens disponíveis:"
+            return "Um item acabou agorinha. Olha o que ainda tem:"
         }
         val finalProduct = truncateWithEllipsis(cleanedProduct, pBudget)
         val finalItem = truncateWithEllipsis(cleanedItem, iBudget)
@@ -958,9 +959,9 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
     private fun storeClosedNotice(openingHours: String): String {
         val hoursBlock = if (openingHours.isNotBlank()) "*Horário de funcionamento:* $openingHours" else ""
         return joinBlocks(
-            "${prefix("🕒 ")}*No momento estamos fechados.*",
+            "${prefix("🕒 ")}*Agora estamos fechados.*",
             hoursBlock,
-            "Assim que abrirmos, é só mandar uma mensagem por aqui para fazer seu pedido.",
+            "Quando a gente abrir, é só mandar mensagem aqui que eu anoto seu pedido.",
         )
     }
 
@@ -1000,7 +1001,13 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
         } else {
             Brl.format(offer.unitPriceCents)
         }
-        return MenuLine(offer.label, "— $price$deposit")
+        // A temperatura vai com o preço, na parte que nunca é cortada: nome comprido não pode esconder a escolha.
+        val temperature = when (offer.temperature) {
+            Temperature.COLD -> "· gelada "
+            Temperature.NATURAL -> "· natural "
+            Temperature.NONE, null -> ""
+        }
+        return MenuLine(offer.label, "$temperature— $price$deposit")
     }
 
     private fun cartLines(cart: List<CartLine>): String = cart.joinToString("\n") { line ->

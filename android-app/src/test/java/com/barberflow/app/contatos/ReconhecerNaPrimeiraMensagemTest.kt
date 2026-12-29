@@ -229,7 +229,7 @@ class ReconhecerNaPrimeiraMensagemTest {
         assertEquals(OrigemCliente.Contatos(null, "Gu do gelo"), decodeOrigem(db.dao().client("gustavo")!!.source))
         assertEquals(1, fake.sent.size)
         // Na Adega o contato trazido NÃO pula nenhuma pergunta do robô de pedidos: nome (com o aviso LGPD) e depois a idade.
-        assertTrue("pergunta o nome: ${fake.sent[0].second}", fake.sent[0].second.contains("qual é o seu *nome*"))
+        assertTrue("pergunta o nome: ${fake.sent[0].second}", fake.sent[0].second.contains("como posso te chamar?"))
         assertTrue("e mostra o aviso LGPD", fake.sent[0].second.contains("Usamos seu nome e endereço só para entregar seus pedidos"))
         assertEquals("ASK_NAME", db.dao().conversation(chat)?.step)
         val clienteLigado = db.dao().client("gustavo")!!
@@ -608,7 +608,7 @@ class ReconhecerNaPrimeiraMensagemTest {
         val depois = clock + 2 * 3_600_000L
         processor(depois).process(batch(chat, "Gustavo Reis", "e2", "oi", time = depois))
         assertEquals(1, fake.sent.size)
-        assertTrue(fake.sent[0].second, fake.sent[0].second.contains("qual é o seu *nome*"))
+        assertTrue(fake.sent[0].second, fake.sent[0].second.contains("como posso te chamar?"))
         assertEquals("gustavo", bindings.get(chat)!!.clientId)
         assertEquals(1, clientCount())
     }

@@ -188,7 +188,7 @@ class ScreenNotDeliveredProcessorTest : OwnerNoticeHarness() {
         fake.sent.clear()
         deliver("g3", "1")
         assertEquals("MAIN_MENU", step())
-        assertTrue(sent().single(), sent().single().contains("Como podemos ajudar?"))
+        assertTrue(sent().single(), sent().single().contains("Como posso ajudar?"))
     }
 
     @Test fun `a whole order on the normal path keeps one message per client message`() = runBlocking<Unit> {

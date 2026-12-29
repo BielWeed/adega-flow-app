@@ -715,7 +715,7 @@ class MenuRebuildRaceTest : OwnerNoticeHarness() {
         assertEquals(SendResult.Sent, proc().process(batch(chat, evClosed, evExtra)))
         assertEquals("SENT", db.dao().outboxMessage("reply:st1")?.state)
         assertEquals(before + 1, sent().size)
-        assertTrue(sent().last(), sent().last().contains("No momento estamos fechados"))
+        assertTrue(sent().last(), sent().last().contains("Agora estamos fechados"))
     }
 
     @Test
@@ -733,7 +733,7 @@ class MenuRebuildRaceTest : OwnerNoticeHarness() {
         )
         assertEquals(beforeErase + 1, sent().size)
         assertTrue(sent().last(), sent().last().contains("Seus dados foram apagados"))
-        assertFalse(sent().last(), sent().last().contains("qual é o seu *nome*"))
+        assertFalse(sent().last(), sent().last().contains("como posso te chamar?"))
         assertEquals("SENT", db.dao().outboxMessage("reply:st4")?.state)
         assertNull("o 'obrigado' do mesmo lote não gera resposta própria", db.dao().outboxMessage("reply:st5"))
         assertNotNull(db.dao().client("client2")?.anonymizedAt)
@@ -741,7 +741,7 @@ class MenuRebuildRaceTest : OwnerNoticeHarness() {
         // Controle: depois que a confirmação do apagamento SAIU, o próximo "oi" volta a abrir o cadastro normalmente.
         t += 5_000L
         assertEquals(SendResult.Sent, proc().process(batch(otherChat, event("st6", "oi", t))))
-        assertTrue(sent().last(), sent().last().contains("qual é o seu *nome*"))
+        assertTrue(sent().last(), sent().last().contains("como posso te chamar?"))
     }
 
     @Test

@@ -1179,6 +1179,19 @@ class OrderStateMachine(
                 advanceAfterVariantChosen(state, ctx, productId, variantOffers)
             }
 
+            // Lista única: o número já diz a embalagem e a temperatura.
+            token.startsWith("offer:") -> {
+                val (offerProductId, variantId, temperature) = decodeOfferToken(token)
+                    ?: return invalidForCurrentStep(state, ctx)
+                val includeAlcohol = !state.minorThisSession && ctx.storeStatus.alcoholAllowed
+                val offer = ctx.catalog.offer(offerProductId, variantId, temperature)
+                if (offer == null || (!includeAlcohol && offer.product.isAlcoholic)) {
+                    quantityOfferGone(state, ctx, offerProductId, variantId, temperature)
+                } else {
+                    openQuantityForOffer(state, ctx, offer)
+                }
+            }
+
             else -> invalidForCurrentStep(state, ctx)
         }
     }
@@ -1539,7 +1552,7 @@ class OrderStateMachine(
                 if (remaining.isEmpty()) {
                     openCartEmptied(cleanState, last.label, ctx)
                 } else {
-                    openCart(cleanState, remaining, ctx, feedback = "Removido: ${last.label}")
+                    openCart(cleanState, remaining, ctx, feedback = "Tirei: ${last.label}")
                 }
             }
 
@@ -1587,6 +1600,7 @@ class OrderStateMachine(
             val variantOffers = productOffers.filter { it.variant.id == selectedVariantId }
             val distinctVariants = productOffers.map { it.variant.id }.distinct()
             return when {
+                usesCombinedList(productOffers) -> openVariants(state, ctx, selectedProductId, page = 0)
                 variantOffers.size > 1 -> openTemperatures(state, ctx, selectedProductId, selectedVariantId)
                 distinctVariants.size > 1 -> openVariants(state, ctx, selectedProductId, page = 0)
                 else -> {
@@ -1684,7 +1698,7 @@ class OrderStateMachine(
                 ),
                 cart = updatedCart,
                 ctx = ctx,
-                feedback = "Adicionado: ${qty}x ${addedLine.label}",
+                feedback = "Anotado: ${qty}x ${addedLine.label}",
             )
         }
 
@@ -1951,6 +1965,10 @@ internal fun toVariantOfferLine(variantOffers: List<MenuOffer>): OfferLine {
     )
 }
 
+/** Linha da lista única: a embalagem, a temperatura e o preço exato daquela combinação. */
+internal fun toCombinedOfferLine(offer: MenuOffer): OfferLine =
+    toVariantOfferLine(listOf(offer)).copy(temperature = offer.temperature)
+
 internal fun sellableOffersForProduct(
     ctx: OrderTurnContext,
     productId: String,
@@ -2180,6 +2198,9 @@ internal fun openVariants(
     if (variantGroups.size == 1 && outOfStockItem == null) {
         return advanceAfterVariantChosen(state, ctx, productId, variantGroups.single())
     }
+    if (usesCombinedList(productOffers)) {
+        return combinedVariantScreen(state, product, variantGroups.flatten(), outOfStockItem)
+    }
 
     val pages = paginateMenuItems(variantGroups)
     val effectivePage = page.coerceIn(0, pages.lastIndex)
@@ -2218,6 +2239,43 @@ internal fun openVariants(
         ),
     )
 }
+
+/**
+ * Embalagem e temperatura numa pergunta só ("Lata · gelada", "Lata · natural", "Fardo · gelada"). Vale quando as duas são
+ * escolha e todas as combinações cabem numa página; passou disso, volta a perguntar a embalagem e depois a temperatura.
+ */
+internal fun usesCombinedList(productOffers: List<MenuOffer>): Boolean {
+    val variants = productOffers.map { it.variant.id }.distinct().size
+    return variants > 1 && productOffers.size > variants && paginateMenuItems(productOffers).size == 1
+}
+
+private fun combinedVariantScreen(
+    state: OrderConversationState,
+    product: Product,
+    offers: List<MenuOffer>,
+    outOfStockItem: String?,
+): OrderDecision.Reply = OrderDecision.Reply(
+    next = state.copy(
+        step = OrderStep.VARIANT,
+        categoryId = state.categoryId ?: product.categoryId,
+        selectedProductId = product.id,
+        selectedVariantId = null,
+        selectedTemperature = null,
+        menu = offers.map(::encodeOfferToken) + BACK_TOKEN,
+        page = 0,
+        reviewedTotalCents = null,
+        invalidCount = 0,
+        mediaCount = 0,
+        softErrorCount = 0,
+        firstContact = false,
+    ),
+    reply = OrderReply.ChooseVariant(
+        productName = product.name,
+        variants = offers.map(::toCombinedOfferLine),
+        outOfStockItem = outOfStockItem,
+        hasBack = true,
+    ),
+)
 
 internal fun advanceAfterVariantChosen(
     state: OrderConversationState,
@@ -2800,6 +2858,15 @@ private fun isMenuStale(state: OrderConversationState, ctx: OrderTurnContext): B
             val productId = state.selectedProductId ?: return true
             if (ctx.catalog.product(productId) == null) return true
             val offers = sellableOffersForProduct(ctx, productId, includeAlcohol)
+            if (state.menu.any { it.startsWith("offer:") }) {
+                return listIsStale(
+                    state,
+                    valid = offers.map(::encodeOfferToken).toSet(),
+                    pageCount = 1,
+                    requireItems = true,
+                    allowBack = true,
+                )
+            }
             val variantGroups = offers.groupBy { it.variant.id }.values.toList()
             val pages = paginateMenuItems(variantGroups)
             listIsStale(
@@ -2940,9 +3007,15 @@ private fun promptForStep(state: OrderConversationState, ctx: OrderTurnContext):
     OrderStep.VARIANT -> {
         val productId = state.selectedProductId.orEmpty()
         val includeAlcohol = !state.minorThisSession && ctx.storeStatus.alcoholAllowed
-        val byVariant = sellableOffersForProduct(ctx, productId, includeAlcohol).groupBy { it.variant.id }
-        val variants = state.menu.filter { it.startsWith("var:") }.mapNotNull { token ->
-            byVariant[token.removePrefix("var:")]?.let(::toVariantOfferLine)
+        val productOffers = sellableOffersForProduct(ctx, productId, includeAlcohol)
+        val variants = if (state.menu.any { it.startsWith("offer:") }) {
+            val byToken = productOffers.associateBy(::encodeOfferToken)
+            state.menu.mapNotNull { token -> byToken[token]?.let(::toCombinedOfferLine) }
+        } else {
+            val byVariant = productOffers.groupBy { it.variant.id }
+            state.menu.filter { it.startsWith("var:") }.mapNotNull { token ->
+                byVariant[token.removePrefix("var:")]?.let(::toVariantOfferLine)
+            }
         }
         OrderReply.ChooseVariant(
             productName = ctx.catalog.product(productId)?.name.orEmpty(),

@@ -374,7 +374,7 @@ class OrderProcessorSafetyTest {
         val firstResult = processor(adapter = throwingAdapter, now = { t }).process(batch(firstEvent))
 
         assertTrue(firstResult is SendResult.Failed)
-        assertTrue(uncertainBody.contains("*Olá, Lucas!*"))
+        assertTrue(uncertainBody.contains("*Oi, Lucas!*"))
         val uncertainRow = requireNotNull(db.dao().outboxMessage("reply:u1"))
         assertEquals("UNCERTAIN", uncertainRow.state)
         assertEquals(1, uncertainRow.attempts)
@@ -876,7 +876,7 @@ class OrderProcessorSafetyTest {
         assertEquals(3, fake.sent.size)
         assertTrue(
             "Despedida do corta-loop precisa chegar ao adapter: ${fake.sent[2].second}",
-            fake.sent[2].second.contains("Não consegui entender sua escolha. Já avisei a *Adega do Zé*"),
+            fake.sent[2].second.contains("Desculpa, não estou conseguindo te entender. Já avisei a *Adega do Zé*"),
         )
         assertEquals("SENT", db.dao().outboxMessage("reply:st3")?.state)
         assertEquals(OrderStep.HANDOFF, RoomOrderSessionStore(db).load(chat)?.state?.step)
@@ -1162,7 +1162,7 @@ class OrderProcessorSafetyTest {
         assertEquals(SendResult.Sent, result)
         assertEquals(1, fake.sent.size)
         val reply = fake.sent.single().second
-        assertTrue("Esperava abertura da adega: $reply", reply.contains("*Olá, Lucas!*"))
+        assertTrue("Esperava abertura da adega: $reply", reply.contains("*Oi, Lucas!*"))
         assertTrue("Esperava menu de pedidos da adega: $reply", reply.contains("1️⃣ *Fazer pedido*"))
         assertEquals(OrderStep.MAIN_MENU, RoomOrderSessionStore(db).load(chat)?.state?.step)
     }
