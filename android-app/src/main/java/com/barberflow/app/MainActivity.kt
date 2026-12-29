@@ -64,9 +64,7 @@ class MainActivity : ComponentActivity() {
                 clearNotificationExtras(intent)
                 val requestKey = request.key
                 if (savedInstanceState == null || !isNotificationKeyConsumed(request, requestKey)) {
-                    if (launchNotificationKey == null) {
-                        launchNotificationKey = requestKey
-                    }
+                    launchNotificationKey = requestKey
                     recordConsumedNotificationKey(requestKey)
                     if (savedInstanceState == null) {
                         initialDestination = decodeInitialDestination(request)

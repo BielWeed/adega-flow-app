@@ -2,8 +2,13 @@ package com.barberflow.app.diagnostics
 
 import android.content.Context
 import androidx.room.Room
+import androidx.sqlite.db.SupportSQLiteDatabase
+import androidx.sqlite.db.SupportSQLiteOpenHelper
+import androidx.sqlite.db.SupportSQLiteQuery
+import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
 import androidx.test.core.app.ApplicationProvider
 import com.barberflow.app.data.*
+import com.barberflow.app.messaging.ManualNotifyEcho
 import com.barberflow.app.testOrderEntity
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
@@ -14,6 +19,8 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.io.File
+import java.util.concurrent.atomic.AtomicInteger
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28])
@@ -88,5 +95,116 @@ class DiagnosticReportTest {
                 fail("Expected invalid environment metadata to be refused")
             } catch (_: IllegalArgumentException) { }
         }
+    }
+
+    @Test(timeout = 30_000)
+    fun `capture uses one read-only UNION ALL query without opening a transaction or writableDatabase`() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val dbFile = context.getDatabasePath("diag-readonly-${System.nanoTime()}.db")
+        deleteDbFiles(dbFile)
+        val writableCalls = AtomicInteger(0)
+        val txCalls = AtomicInteger(0)
+        val queryCalls = AtomicInteger(0)
+        val observedSql = mutableListOf<String>()
+        var countingEnabled = false
+
+        val baseFactory = FrameworkSQLiteOpenHelperFactory()
+        val spyFactory = SupportSQLiteOpenHelper.Factory { config ->
+            val delegate = baseFactory.create(config)
+            object : SupportSQLiteOpenHelper by delegate {
+                private fun shouldCount(): Boolean =
+                    countingEnabled && !Thread.currentThread().name.startsWith("arch_disk_io")
+
+                override val writableDatabase: SupportSQLiteDatabase
+                    get() {
+                        if (shouldCount()) writableCalls.incrementAndGet()
+                        return delegate.writableDatabase
+                    }
+
+                override val readableDatabase: SupportSQLiteDatabase
+                    get() {
+                        val db = delegate.readableDatabase
+                        return object : SupportSQLiteDatabase by db {
+                            override fun beginTransaction() {
+                                if (shouldCount()) txCalls.incrementAndGet()
+                                db.beginTransaction()
+                            }
+
+                            override fun beginTransactionNonExclusive() {
+                                if (shouldCount()) txCalls.incrementAndGet()
+                                db.beginTransactionNonExclusive()
+                            }
+
+                            override fun query(query: SupportSQLiteQuery): android.database.Cursor {
+                                if (shouldCount()) {
+                                    queryCalls.incrementAndGet()
+                                    observedSql += query.sql
+                                }
+                                return db.query(query)
+                            }
+
+                            override fun query(query: String): android.database.Cursor {
+                                if (shouldCount()) {
+                                    queryCalls.incrementAndGet()
+                                    observedSql += query
+                                }
+                                return db.query(query)
+                            }
+                        }
+                    }
+            }
+        }
+
+        val spyDb = Room.databaseBuilder(context, AppDatabase::class.java, dbFile.absolutePath)
+            .openHelperFactory(spyFactory)
+            .build()
+        try {
+            val expectedSchemaVersion = spyDb.openHelper.readableDatabase.version
+            spyDb.dao().saveClient(ClientEntity("c-committed", "Cliente Committed", "+5511999999999"))
+            spyDb.orders().insertOrder(testOrderEntity("o-committed-1", 1, "c-committed", "NEW"))
+            spyDb.orders().insertOrder(testOrderEntity("o-committed-2", 2, "c-committed", "CANCELLED"))
+            spyDb.dao().enqueue(OutboxEntity("o-pending", "chat-1", "body", "k-pending", "PENDING"))
+            spyDb.dao().enqueue(OutboxEntity("o-sent", "chat-1", "body", "k-sent", "SENT"))
+            spyDb.dao().enqueue(OutboxEntity("o-unknown", "chat-1", "body", "k-unknown", "secret_committed_state"))
+            ManualNotifyEcho.record(spyDb, "wa:" + "d".repeat(64), "Aviso manual secreto")
+            spyDb.invalidationTracker.refreshVersionsSync()
+
+            countingEnabled = true
+            val report = DiagnosticReport.capture(spyDb, safety)
+            countingEnabled = false
+
+            assertEquals("DiagnosticReport não deve chamar writableDatabase", 0, writableCalls.get())
+            assertEquals("DiagnosticReport não deve abrir transação", 0, txCalls.get())
+            assertEquals("DiagnosticReport deve executar 1 query UNION ALL de contagens", 1, queryCalls.get())
+            val sql = observedSql.single()
+            assertTrue("Query deve ser UNION ALL: $sql", sql.contains("UNION ALL"))
+            assertTrue("Query deve ler clients: $sql", sql.contains("FROM clients"))
+            assertTrue("Query deve ler orders: $sql", sql.contains("FROM orders"))
+            assertTrue("Query deve ler outbox: $sql", sql.contains("FROM outbox"))
+
+            assertEquals(expectedSchemaVersion, report.schemaVersion)
+            assertEquals(1L, report.totalClients)
+            assertEquals(2L, report.totalOrders)
+            assertEquals(
+                DiagnosticOutboxCounts(pending = 1, sent = 1, failed = 0, uncertain = 0, cancelled = 0, unknown = 1),
+                report.outbox,
+            )
+            val json = report.toJson()
+            listOf("secret_committed_state", "Aviso manual secreto", "c-committed", "Cliente Committed").forEach {
+                assertFalse("Relatório não pode vazar '$it'", json.contains(it))
+            }
+            assertEquals(2L, JSONObject(json).getJSONObject("totals").getLong("ordersIncludingCancelled"))
+        } finally {
+            countingEnabled = false
+            spyDb.close()
+            deleteDbFiles(dbFile)
+        }
+    }
+
+    private fun deleteDbFiles(dbFile: File) {
+        dbFile.delete()
+        File("${dbFile.path}-wal").delete()
+        File("${dbFile.path}-shm").delete()
+        File("${dbFile.path}-journal").delete()
     }
 }

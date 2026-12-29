@@ -8,6 +8,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.util.concurrent.CopyOnWriteArraySet
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.AbstractCoroutineContextElement
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.coroutineContext
@@ -35,11 +36,20 @@ object DataMaintenanceLock {
 
     val processingMutex: Mutex = Mutex()
     private val activeMaintenanceCount = AtomicInteger(0)
+    private val maintenanceEpoch = AtomicLong(0L)
     private val maintenanceHooks = CopyOnWriteArraySet<() -> Unit>()
 
     /** `true` enquanto restaurar cópia ou apagar dados está em andamento (ou aguardando a trava). */
     val isMaintenanceActive: Boolean
         get() = activeMaintenanceCount.get() > 0
+
+    /** Contador monotônico incrementado a cada reset de manutenção (exceto quando [markDatabaseUntouched] preserva o banco). */
+    internal val currentMaintenanceEpoch: Long
+        get() = maintenanceEpoch.get()
+
+    /** `true` quando a corrotina atual já detém [processingMutex] via [withProcessingIfIdle] ou [withProcessingLock]. */
+    internal fun isHoldingProcessingLock(context: CoroutineContext): Boolean =
+        context[ProcessingContextKey] != null
 
     internal fun addMaintenanceHook(hook: () -> Unit) {
         maintenanceHooks.add(hook)
@@ -50,6 +60,7 @@ object DataMaintenanceLock {
     }
 
     internal fun notifyMaintenanceReset() {
+        maintenanceEpoch.incrementAndGet()
         invalidateStatusCountsCache()
         for (hook in maintenanceHooks) {
             try {
@@ -82,13 +93,13 @@ object DataMaintenanceLock {
             "withMaintenance não pode ser chamado dentro de withProcessingIfIdle ou withProcessingLock"
         }
         coroutineContext.ensureActive()
-        return withContext(NonCancellable) {
+        return withContextExactVm(NonCancellable) {
             activeMaintenanceCount.incrementAndGet()
             try {
                 processingMutex.withLock {
                     val maintenance = MaintenanceContextElement()
                     try {
-                        withContext(maintenance) {
+                        withContextExactVm(maintenance) {
                             block()
                         }
                     } finally {

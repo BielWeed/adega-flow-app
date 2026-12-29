@@ -141,6 +141,9 @@ data class StoreHoursEntity(
         Index(value = ["status", "createdAt"]),
         Index(value = ["createdAt"]),
         Index(value = ["clientId", "createdAt"]),
+        Index(value = ["acceptedAt"]),
+        Index(value = ["deliveredAt"]),
+        Index(value = ["cancelledAt"]),
     ],
 )
 data class OrderEntity(

@@ -201,7 +201,7 @@ class DanoNoBancoTest {
         shadowOf(ApplicationProvider.getApplicationContext<Application>()).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
         val avisos = shadowOf(context.getSystemService(NotificationManager::class.java))
         semear()
-        // Sobe user_version para 99 (maior que a versão 4 do app).
+        // Sobe user_version para 99 (maior que a versão 5 do app).
         val semente = Room.databaseBuilder(context, AppDatabase::class.java, AppDatabase.DATABASE_NAME)
             .addMigrations(*AppMigrations.ALL).build()
         semente.openHelper.writableDatabase.version = 99
