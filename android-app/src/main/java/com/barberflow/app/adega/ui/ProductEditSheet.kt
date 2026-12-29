@@ -580,6 +580,13 @@ internal fun ProductEditSheet(
 ) {
     val formKey = "${existing?.id ?: "new"}-$sessionKey"
     val executionState = LocalOperationalExecutionState.current
+    val currentExecutionState by rememberUpdatedState(executionState)
+    val busyNow by rememberUpdatedState(host.busy)
+    val hostOrExecBusy = host.busy || executionState?.busy == true
+    fun isBusyNow(): Boolean =
+        busyNow ||
+            currentExecutionState?.busy == true ||
+            currentExecutionState?.inFlight?.get() == true
     val executionFailureSeq = executionState?.failureSeq ?: 0
     val executionCommitSeq = executionState?.commitSeq ?: 0
     val repo = remember(db) { RoomCatalogRepository(db) }
@@ -705,19 +712,23 @@ internal fun ProductEditSheet(
     var falhaSeqAoIniciar by rememberSaveable(formKey) { mutableIntStateOf(0) }
     var commitSeqAoIniciar by rememberSaveable(formKey) { mutableIntStateOf(0) }
 
-    LaunchedEffect(executionState, host.busy, salvandoAcao, falhaSeqAoIniciar, executionFailureSeq) {
+    LaunchedEffect(executionState, host.busy, executionState?.busy, salvandoAcao, falhaSeqAoIniciar, executionFailureSeq) {
         if (executionState == null || salvandoAcao == null || host.busy) return@LaunchedEffect
+        if (currentExecutionState?.busy == true || currentExecutionState?.inFlight?.get() == true) {
+            return@LaunchedEffect
+        }
         if (executionFailureSeq < falhaSeqAoIniciar) {
             falhaSeqAoIniciar = executionFailureSeq
         } else if (executionFailureSeq != falhaSeqAoIniciar) {
             salvandoAcao = null
             salvandoCategoriaId = null
-            executionState.claimFailure()?.let { sheetError = it }
+            currentExecutionState?.claimFailure()?.let { sheetError = it }
         }
     }
     LaunchedEffect(
         executionState,
         host.busy,
+        executionState?.busy,
         salvandoAcao,
         salvandoCategoriaId,
         existing?.active,
@@ -728,6 +739,9 @@ internal fun ProductEditSheet(
     ) {
         val acao = salvandoAcao ?: return@LaunchedEffect
         if (executionState == null || host.busy || executionFailureSeq != falhaSeqAoIniciar) return@LaunchedEffect
+        if (currentExecutionState?.busy == true || currentExecutionState?.inFlight?.get() == true) {
+            return@LaunchedEffect
+        }
         if (executionCommitSeq < commitSeqAoIniciar) {
             commitSeqAoIniciar = executionCommitSeq
         }
@@ -769,16 +783,15 @@ internal fun ProductEditSheet(
         scrollState.scrollTo(0)
     }
 
-    val busyNow by rememberUpdatedState(host.busy)
     val sheetState = rememberModalBottomSheetState(
         skipPartiallyExpanded = true,
-        confirmValueChange = { target -> target != SheetValue.Hidden || !busyNow },
+        confirmValueChange = { target -> target != SheetValue.Hidden || !isBusyNow() },
     )
     val fechamento = rememberFechamentoDaFolha(
         sheetState = sheetState,
-        podeFechar = !host.busy,
-        onFechar = { if (!busyNow) onDismiss() },
-        podeFecharAoVivo = { !busyNow && executionState?.busy != true },
+        podeFechar = !hostOrExecBusy,
+        onFechar = { if (!isBusyNow()) onDismiss() },
+        podeFecharAoVivo = { !isBusyNow() },
     )
     val stackActionButtons = LocalDensity.current.fontScale > 1.3f
 
@@ -811,6 +824,7 @@ internal fun ProductEditSheet(
             OutlinedTextField(
                 value = name,
                 onValueChange = {
+                    if (isBusyNow()) return@OutlinedTextField
                     salvandoAcao = null
                     salvandoCategoriaId = null
                     name = it
@@ -820,7 +834,7 @@ internal fun ProductEditSheet(
                 },
                 label = { Text("Nome do produto") },
                 // O texto digitado durante a gravação nunca iria ao banco.
-                readOnly = host.busy,
+                readOnly = hostOrExecBusy,
                 placeholder = { Text("Ex.: Heineken 350 ml") },
                 singleLine = true,
                 isError = nameError != null,
@@ -850,8 +864,8 @@ internal fun ProductEditSheet(
             if (nameSuggestions.isNotEmpty()) {
                 NameSuggestionList(
                     suggestions = nameSuggestions,
-                    enabled = !host.busy,
-                    onPick = ::pickSuggestion,
+                    enabled = !hostOrExecBusy,
+                    onPick = { if (!isBusyNow()) pickSuggestion(it) },
                 )
             }
 
@@ -884,15 +898,23 @@ internal fun ProductEditSheet(
                             val chipLabel = if (cat.active) cat.name else "${cat.name} (oculta)"
                             Surface(
                                 onClick = {
+                                    if (isBusyNow()) return@Surface
                                     categoryId = cat.id
                                     categoryTouched = true
                                     categoryError = null
                                     sheetError = null
                                 },
-                                enabled = !host.busy,
+                                enabled = !hostOrExecBusy,
                                 shape = CircleShape,
                                 color = if (isSelected) BarberColors.ChipSelected else MaterialTheme.colorScheme.surface,
-                                border = if (isSelected) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                border = if (isSelected) null else BorderStroke(
+                                    1.dp,
+                                    if (!hostOrExecBusy) {
+                                        MaterialTheme.colorScheme.outline
+                                    } else {
+                                        MaterialTheme.colorScheme.outlineVariant
+                                    },
+                                ),
                                 modifier = Modifier
                                     .heightIn(min = 48.dp)
                                     .semantics { selected = isSelected },
@@ -934,8 +956,9 @@ internal fun ProductEditSheet(
                         "Mostra alerta para conferir documento na entrega."
                     },
                     checked = isAlcoholic,
-                    enabled = !host.busy,
+                    enabled = !hostOrExecBusy,
                     onCheckedChange = {
+                        if (isBusyNow()) return@ProductOptionSwitchRow
                         isAlcoholic = it
                         alcoholTouched = true
                         sheetError = null
@@ -949,8 +972,9 @@ internal fun ProductEditSheet(
                         "Sem escolha de temperatura (ex.: gelo, carvão, combo)."
                     },
                     checked = temperatureApplies,
-                    enabled = !host.busy,
+                    enabled = !hostOrExecBusy,
                     onCheckedChange = { checked ->
+                        if (isBusyNow()) return@ProductOptionSwitchRow
                         temperatureApplies = checked
                         variantErrors = variantErrors.mapValues { (_, err) ->
                             err.copy(coldPriceError = null, rowError = null)
@@ -962,8 +986,9 @@ internal fun ProductEditSheet(
                     title = "Combo",
                     subtitle = "Mostra como preço fechado no cardápio.",
                     checked = isCombo,
-                    enabled = !host.busy,
+                    enabled = !hostOrExecBusy,
                     onCheckedChange = { checked ->
+                        if (isBusyNow()) return@ProductOptionSwitchRow
                         isCombo = checked
                         if (checked && variants.size == 1 && variants.first().label.isBlank()) {
                             variants = listOf(variants.first().copy(label = "Combo"))
@@ -1000,8 +1025,8 @@ internal fun ProductEditSheet(
                     temperatureApplies = temperatureApplies,
                     variantErrors = variantErrors,
                     productInStock = existing?.inStock ?: true,
-                    enabled = !host.busy,
-                    onOpen = { draft -> openVariantSheet(draft, isNew = false) },
+                    enabled = !hostOrExecBusy,
+                    onOpen = { draft -> if (!isBusyNow()) openVariantSheet(draft, isNew = false) },
                 )
 
                 val currentVariantsError = variantsError
@@ -1018,11 +1043,12 @@ internal fun ProductEditSheet(
 
                 TextButton(
                     onClick = {
+                        if (isBusyNow()) return@TextButton
                         variantsError = null
                         sheetError = null
                         openVariantSheet(newVariantDraft(sortOrder = variants.size), isNew = true)
                     },
-                    enabled = !host.busy,
+                    enabled = !hostOrExecBusy,
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = 48.dp),
@@ -1060,6 +1086,7 @@ internal fun ProductEditSheet(
             }
 
             val onSaveClick: () -> Unit = {
+                if (!isBusyNow()) {
                 sheetError = null
                 val validation = try {
                     validateProductEditForm(
@@ -1166,6 +1193,7 @@ internal fun ProductEditSheet(
                         }
                     }
                 }
+                }
             }
 
             if (existing != null && onCopyProduct != null) {
@@ -1175,8 +1203,8 @@ internal fun ProductEditSheet(
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         OutlinedButton(
-                            enabled = !host.busy,
-                            onClick = onCopyProduct,
+                            enabled = !hostOrExecBusy,
+                            onClick = { if (!isBusyNow()) onCopyProduct() },
                             shape = MaterialTheme.shapes.medium,
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
@@ -1193,7 +1221,7 @@ internal fun ProductEditSheet(
                             )
                         }
                         Button(
-                            enabled = !host.busy,
+                            enabled = !hostOrExecBusy,
                             onClick = onSaveClick,
                             shape = MaterialTheme.shapes.medium,
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
@@ -1216,8 +1244,8 @@ internal fun ProductEditSheet(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         OutlinedButton(
-                            enabled = !host.busy,
-                            onClick = onCopyProduct,
+                            enabled = !hostOrExecBusy,
+                            onClick = { if (!isBusyNow()) onCopyProduct() },
                             shape = MaterialTheme.shapes.medium,
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
@@ -1234,7 +1262,7 @@ internal fun ProductEditSheet(
                             )
                         }
                         Button(
-                            enabled = !host.busy,
+                            enabled = !hostOrExecBusy,
                             onClick = onSaveClick,
                             shape = MaterialTheme.shapes.medium,
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
@@ -1254,7 +1282,7 @@ internal fun ProductEditSheet(
                 }
             } else {
                 Button(
-                    enabled = !host.busy,
+                    enabled = !hostOrExecBusy,
                     onClick = onSaveClick,
                     shape = MaterialTheme.shapes.medium,
                     modifier = Modifier
@@ -1270,8 +1298,9 @@ internal fun ProductEditSheet(
 
             if (existing != null) {
                 TextButton(
-                    enabled = !host.busy,
+                    enabled = !hostOrExecBusy,
                     onClick = {
+                        if (isBusyNow()) return@TextButton
                         sheetError = null
                         // Evita que o segundo toque confirme "Confirmar" no diálogo que acabou de abrir.
                         archiveTapGuard.screenChanged()
@@ -1290,8 +1319,8 @@ internal fun ProductEditSheet(
             }
 
             TextButton(
-                enabled = !host.busy,
-                onClick = { if (!busyNow) onDismiss() },
+                enabled = !hostOrExecBusy,
+                onClick = { if (!isBusyNow()) onDismiss() },
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 48.dp),
@@ -1313,7 +1342,7 @@ internal fun ProductEditSheet(
             canRemove = variants.size > 1,
             temperatureApplies = temperatureApplies,
             errors = workErrors,
-            enabled = !host.busy,
+            enabled = !hostOrExecBusy,
             onOtherModeChange = { workOther = it },
             onChange = { updated, clearErrors ->
                 work = listOf(updated)
@@ -1386,7 +1415,7 @@ internal fun ProductEditSheet(
     if (confirmArchive && existing != null) {
         AlertDialog(
             onDismissRequest = {
-                if (!host.busy) {
+                if (!isBusyNow()) {
                     archiveTapGuard.screenChanged()
                     confirmArchive = false
                 }
@@ -1402,10 +1431,11 @@ internal fun ProductEditSheet(
             },
             confirmButton = {
                 TextButton(
-                    enabled = !host.busy,
+                    enabled = !hostOrExecBusy,
                     colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
                     onClick = {
                         archiveTapGuard.tap {
+                            if (isBusyNow()) return@tap
                             confirmArchive = false
                             val targetId = existing.id
                             val targetName = existing.name
@@ -1444,10 +1474,12 @@ internal fun ProductEditSheet(
             },
             dismissButton = {
                 TextButton(
-                    enabled = !host.busy,
+                    enabled = !hostOrExecBusy,
                     onClick = {
-                        archiveTapGuard.screenChanged()
-                        confirmArchive = false
+                        if (!isBusyNow()) {
+                            archiveTapGuard.screenChanged()
+                            confirmArchive = false
+                        }
                     },
                 ) {
                     Text("Voltar")
@@ -1997,16 +2029,22 @@ private fun VariantSheet(
     onDismiss: () -> Unit,
 ) {
     val executionState = LocalOperationalExecutionState.current
+    val currentExecutionState by rememberUpdatedState(executionState)
     val enabledNow by rememberUpdatedState(enabled)
+    val controlsEnabled = enabled && executionState?.busy != true
+    fun isEnabledNow(): Boolean =
+        enabledNow &&
+            currentExecutionState?.busy != true &&
+            currentExecutionState?.inFlight?.get() != true
     val sheetState = rememberModalBottomSheetState(
         skipPartiallyExpanded = true,
-        confirmValueChange = { target -> target != SheetValue.Hidden || enabledNow },
+        confirmValueChange = { target -> target != SheetValue.Hidden || isEnabledNow() },
     )
     val fechamento = rememberFechamentoDaFolha(
         sheetState = sheetState,
-        podeFechar = enabled,
-        onFechar = { if (enabledNow) onDismiss() },
-        podeFecharAoVivo = { enabledNow && executionState?.busy != true },
+        podeFechar = controlsEnabled,
+        onFechar = { if (isEnabledNow()) onDismiss() },
+        podeFecharAoVivo = { isEnabledNow() },
     )
     ModalBottomSheet(
         onDismissRequest = fechamento.aoDispensar,
@@ -2049,8 +2087,9 @@ private fun VariantSheet(
                     PackagingChip(
                         text = preset.chipLabel,
                         selected = isSelected,
-                        enabled = enabled,
+                        enabled = controlsEnabled,
                         onClick = {
+                            if (!isEnabledNow()) return@PackagingChip
                             onOtherModeChange(false)
                             onChange(draft.copy(label = preset.fillValue)) { it.copy(labelError = null) }
                         },
@@ -2059,18 +2098,22 @@ private fun VariantSheet(
                 PackagingChip(
                     text = "Outra…",
                     selected = otherMode,
-                    enabled = enabled,
-                    onClick = { onOtherModeChange(true) },
+                    enabled = controlsEnabled,
+                    onClick = { if (isEnabledNow()) onOtherModeChange(true) },
                 )
             }
             if (otherMode) {
                 OutlinedTextField(
                     value = draft.label,
-                    onValueChange = { value -> onChange(draft.copy(label = value)) { it.copy(labelError = null) } },
+                    onValueChange = { value ->
+                        if (isEnabledNow()) {
+                            onChange(draft.copy(label = value)) { it.copy(labelError = null) }
+                        }
+                    },
                     label = { Text("Embalagem") },
                     placeholder = { Text("Ex.: Garrafa 2 L") },
                     singleLine = true,
-                    enabled = enabled,
+                    enabled = controlsEnabled,
                     isError = errors.labelError != null,
                     supportingText = errors.labelError?.let { message ->
                         {
@@ -2127,13 +2170,15 @@ private fun VariantSheet(
                     price = draft.naturalPrice,
                     error = errors.naturalPriceError,
                     available = draft.naturalInStock,
-                    enabled = enabled,
+                    enabled = controlsEnabled,
                     imeAction = ImeAction.Next,
                     stackLabel = stackPriceLabel,
                     onPriceChange = { value ->
-                        onChange(draft.copy(naturalPrice = value)) { it.copy(naturalPriceError = null, rowError = null) }
+                        if (isEnabledNow()) {
+                            onChange(draft.copy(naturalPrice = value)) { it.copy(naturalPriceError = null, rowError = null) }
+                        }
                     },
-                    onAvailableChange = { on -> onChange(draft.copy(naturalInStock = on), null) },
+                    onAvailableChange = { on -> if (isEnabledNow()) onChange(draft.copy(naturalInStock = on), null) },
                 )
                 PriceAvailabilityRow(
                     title = "Gelada",
@@ -2142,13 +2187,15 @@ private fun VariantSheet(
                     price = draft.coldPrice,
                     error = errors.coldPriceError,
                     available = draft.coldInStock,
-                    enabled = enabled,
+                    enabled = controlsEnabled,
                     imeAction = ImeAction.Done,
                     stackLabel = stackPriceLabel,
                     onPriceChange = { value ->
-                        onChange(draft.copy(coldPrice = value)) { it.copy(coldPriceError = null, rowError = null) }
+                        if (isEnabledNow()) {
+                            onChange(draft.copy(coldPrice = value)) { it.copy(coldPriceError = null, rowError = null) }
+                        }
                     },
-                    onAvailableChange = { on -> onChange(draft.copy(coldInStock = on), null) },
+                    onAvailableChange = { on -> if (isEnabledNow()) onChange(draft.copy(coldInStock = on), null) },
                 )
                 Text(
                     text = "Deixe o preço vazio se não vende essa temperatura.",
@@ -2163,13 +2210,15 @@ private fun VariantSheet(
                     price = draft.naturalPrice,
                     error = errors.naturalPriceError,
                     available = draft.naturalInStock,
-                    enabled = enabled,
+                    enabled = controlsEnabled,
                     imeAction = ImeAction.Done,
                     stackLabel = stackPriceLabel,
                     onPriceChange = { value ->
-                        onChange(draft.copy(naturalPrice = value)) { it.copy(naturalPriceError = null, rowError = null) }
+                        if (isEnabledNow()) {
+                            onChange(draft.copy(naturalPrice = value)) { it.copy(naturalPriceError = null, rowError = null) }
+                        }
                     },
-                    onAvailableChange = { on -> onChange(draft.copy(naturalInStock = on), null) },
+                    onAvailableChange = { on -> if (isEnabledNow()) onChange(draft.copy(naturalInStock = on), null) },
                 )
             }
             errors.rowError?.let { message ->
@@ -2188,13 +2237,15 @@ private fun VariantSheet(
                 trackStock = draft.trackStock,
                 stockCountText = draft.stockCountText,
                 error = errors.stockCountError,
-                enabled = enabled,
+                enabled = controlsEnabled,
                 onTrackStockChange = { track ->
+                    if (!isEnabledNow()) return@VariantStockSection
                     // Ligar começa vazio para obrigar a dona a informar quantas ainda tem;
                     // alternar o switch limpa stockCountSeen para gravar a nova contagem mesmo se igual à lida.
                     onChange(applyStockTrackToggle(draft, track)) { it.copy(stockCountError = null) }
                 },
                 onCountTextChange = { text ->
+                    if (!isEnabledNow()) return@VariantStockSection
                     // Editar manualmente a quantidade limpa stockCountSeen para não ignorar recontagem igual à lida.
                     onChange(applyStockCountChange(draft, text)) { it.copy(stockCountError = null) }
                 },
@@ -2204,8 +2255,9 @@ private fun VariantSheet(
                 title = "Retornável (casco)",
                 subtitle = "Cobra o casco se o cliente não devolver",
                 checked = draft.hasReturnableDeposit,
-                enabled = enabled,
+                enabled = controlsEnabled,
                 onCheckedChange = { hasDeposit ->
+                    if (!isEnabledNow()) return@ProductOptionSwitchRow
                     onChange(
                         draft.copy(
                             hasReturnableDeposit = hasDeposit,
@@ -2218,13 +2270,15 @@ private fun VariantSheet(
                 OutlinedTextField(
                     value = draft.depositPrice,
                     onValueChange = { value ->
-                        onChange(draft.copy(depositPrice = value)) { it.copy(depositPriceError = null) }
+                        if (isEnabledNow()) {
+                            onChange(draft.copy(depositPrice = value)) { it.copy(depositPriceError = null) }
+                        }
                     },
                     label = { Text("Preço do casco") },
                     prefix = { Text("R$ ") },
                     placeholder = { Text("8,00") },
                     singleLine = true,
-                    enabled = enabled,
+                    enabled = controlsEnabled,
                     isError = errors.depositPriceError != null,
                     supportingText = errors.depositPriceError?.let { message ->
                         {
@@ -2248,9 +2302,17 @@ private fun VariantSheet(
                     modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    VariantDoneButton(enabled = enabled, onDone = onDone, modifier = Modifier.fillMaxWidth())
+                    VariantDoneButton(
+                        enabled = controlsEnabled,
+                        onDone = { if (isEnabledNow()) onDone() },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
                     if (canRemove && !isNew) {
-                        VariantRemoveButton(enabled = enabled, onRemove = onRemove, modifier = Modifier.fillMaxWidth())
+                        VariantRemoveButton(
+                            enabled = controlsEnabled,
+                            onRemove = { if (isEnabledNow()) onRemove() },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
                     }
                 }
             } else {
@@ -2260,11 +2322,17 @@ private fun VariantSheet(
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     if (canRemove && !isNew) {
-                        VariantRemoveButton(enabled = enabled, onRemove = onRemove)
+                        VariantRemoveButton(
+                            enabled = controlsEnabled,
+                            onRemove = { if (isEnabledNow()) onRemove() },
+                        )
                     } else {
                         Spacer(Modifier.width(1.dp))
                     }
-                    VariantDoneButton(enabled = enabled, onDone = onDone)
+                    VariantDoneButton(
+                        enabled = controlsEnabled,
+                        onDone = { if (isEnabledNow()) onDone() },
+                    )
                 }
             }
             Spacer(Modifier.height(8.dp))
@@ -2316,7 +2384,10 @@ private fun PackagingChip(
         enabled = enabled,
         shape = CircleShape,
         color = if (selected) BarberColors.ChipSelected else MaterialTheme.colorScheme.surface,
-        border = if (selected) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        border = if (selected) null else BorderStroke(
+            1.dp,
+            if (enabled) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.outlineVariant,
+        ),
         modifier = Modifier
             .heightIn(min = 44.dp)
             .semantics { this.selected = selected },

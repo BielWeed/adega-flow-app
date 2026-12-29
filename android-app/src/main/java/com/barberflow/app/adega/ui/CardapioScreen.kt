@@ -52,6 +52,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -78,6 +79,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.barberflow.app.LocalOperationalExecutionState
 import com.barberflow.app.adega.data.RoomCatalogRepository
 import com.barberflow.app.adega.domain.CatalogSnapshot
 import com.barberflow.app.adega.domain.Category
@@ -246,6 +248,14 @@ internal fun productStockBadges(
 @Composable
 internal fun CardapioScreen(db: AppDatabase, host: ScreenHost) {
     val repo = remember(db) { RoomCatalogRepository(db) }
+    val executionState = LocalOperationalExecutionState.current
+    val currentExecutionState by rememberUpdatedState(executionState)
+    val busyNow by rememberUpdatedState(host.busy)
+    val hostOrExecBusy = host.busy || executionState?.busy == true
+    fun isBusyNow(): Boolean =
+        busyNow ||
+            currentExecutionState?.busy == true ||
+            currentExecutionState?.inFlight?.get() == true
     // Falha de leitura nunca derruba o app nem vira "cardápio vazio": mostra aviso com "Tentar de novo".
     var readRetry by remember(repo) { mutableIntStateOf(0) }
     var readFailed by remember(repo, readRetry) { mutableStateOf(false) }
@@ -354,7 +364,7 @@ internal fun CardapioScreen(db: AppDatabase, host: ScreenHost) {
                     TabHeader(
                         overline = if (readFailed) "" else cardapioOverline(activeProducts.size, outOfStockCount),
                         title = "Cardápio",
-                        onOpenInstalacao = host::openInstalacao,
+                        onOpenInstalacao = { if (!isBusyNow()) host.openInstalacao() },
                     )
                 }
             }
@@ -383,7 +393,8 @@ internal fun CardapioScreen(db: AppDatabase, host: ScreenHost) {
                 ) {
                     CardapioSearchBar(
                         query = query,
-                        onQueryChange = { query = it },
+                        enabled = !hostOrExecBusy,
+                        onQueryChange = { if (!isBusyNow()) query = it },
                     )
                 }
             }
@@ -404,8 +415,9 @@ internal fun CardapioScreen(db: AppDatabase, host: ScreenHost) {
                             label = label,
                             isSelected = isSelected,
                             muted = !category.active,
-                            enabled = !host.busy,
+                            enabled = !hostOrExecBusy,
                             onClick = {
+                                if (isBusyNow()) return@CategoryFilterChip
                                 selectedCategoryId = category.id
                                 if (query.isNotEmpty()) query = ""
                             },
@@ -413,8 +425,9 @@ internal fun CardapioScreen(db: AppDatabase, host: ScreenHost) {
                     }
                     item(key = "add-category", contentType = "add-category-chip") {
                         AddCategoryChip(
-                            enabled = !host.busy,
+                            enabled = !hostOrExecBusy,
                             onClick = {
+                                if (isBusyNow()) return@AddCategoryChip
                                 editingCategoryId = null
                                 categorySheetSession += 1
                                 categorySheetOpen = true
@@ -448,12 +461,13 @@ internal fun CardapioScreen(db: AppDatabase, host: ScreenHost) {
                 item(key = "add-product-inline", contentType = "add-product-inline") {
                     Button(
                         onClick = {
+                            if (isBusyNow()) return@Button
                             editingProductId = null
                             copySourceProductId = null
                             productSheetSession += 1
                             productSheetOpen = true
                         },
-                        enabled = !host.busy,
+                        enabled = !hostOrExecBusy,
                         shape = MaterialTheme.shapes.medium,
                         colors = ButtonDefaults.buttonColors(
                             containerColor = MaterialTheme.colorScheme.primary,
@@ -479,8 +493,9 @@ internal fun CardapioScreen(db: AppDatabase, host: ScreenHost) {
                         title = "Seu cardápio está vazio",
                         detail = "Crie a primeira categoria (ex.: Cervejas, Destilados) para cadastrar os produtos.",
                         actionLabel = "Criar categoria",
-                        actionEnabled = !host.busy,
+                        actionEnabled = !hostOrExecBusy,
                         onAction = {
+                            if (isBusyNow()) return@EmptyCardapioCard
                             editingCategoryId = null
                             categorySheetSession += 1
                             categorySheetOpen = true
@@ -496,7 +511,8 @@ internal fun CardapioScreen(db: AppDatabase, host: ScreenHost) {
                         title = "Nenhum produto encontrado",
                         detail = "Tente buscar por outro nome ou limpe a busca.",
                         actionLabel = "Limpar busca",
-                        onAction = { query = "" },
+                        actionEnabled = !hostOrExecBusy,
+                        onAction = { if (!isBusyNow()) query = "" },
                         modifier = Modifier
                             .padding(horizontal = CARDAPIO_HORIZONTAL_PADDING)
                             .padding(top = 16.dp),
@@ -555,8 +571,9 @@ internal fun CardapioScreen(db: AppDatabase, host: ScreenHost) {
                             priceLine = priceLine,
                             subtitle = subtitle,
                             stockBadges = stockBadges,
-                            busy = host.busy,
+                            busy = hostOrExecBusy,
                             onEdit = {
+                                if (isBusyNow()) return@CardapioProductRow
                                 editingProductId = product.id
                                 copySourceProductId = null
                                 productSheetSession += 1
@@ -565,6 +582,7 @@ internal fun CardapioScreen(db: AppDatabase, host: ScreenHost) {
                             onToggleInStock = { newInStock ->
                                 // Só bloqueia toque vazado do fechamento de folha; chaves de produtos diferentes seguem livres.
                                 tapGuard.afterScreenChange {
+                                    if (isBusyNow()) return@afterScreenChange
                                     host.execute {
                                         val ok = finishDespiteRotation { repo.setProductInStock(product.id, newInStock) }
                                         if (!ok) throw FeedbackNotice("Produto não encontrado.")
@@ -592,11 +610,12 @@ internal fun CardapioScreen(db: AppDatabase, host: ScreenHost) {
                     ) {
                         TextButton(
                             onClick = {
+                                if (isBusyNow()) return@TextButton
                                 editingCategoryId = selectedCategory.id
                                 categorySheetSession += 1
                                 categorySheetOpen = true
                             },
-                            enabled = !host.busy,
+                            enabled = !hostOrExecBusy,
                             modifier = Modifier.heightIn(min = 48.dp),
                         ) {
                             Text(
@@ -610,9 +629,10 @@ internal fun CardapioScreen(db: AppDatabase, host: ScreenHost) {
             }
         }
 
-        if (!inlineAction && catalogLoaded && !host.busy) {
+        if (!inlineAction && catalogLoaded && !hostOrExecBusy) {
             FloatingActionButton(
                 onClick = {
+                    if (isBusyNow()) return@FloatingActionButton
                     editingProductId = null
                     copySourceProductId = null
                     productSheetSession += 1
@@ -727,12 +747,14 @@ private fun CardapioSearchBar(
     query: String,
     onQueryChange: (String) -> Unit,
     modifier: Modifier = Modifier,
+    enabled: Boolean = true,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val focused by interactionSource.collectIsFocusedAsState()
     BasicTextField(
         value = query,
         onValueChange = onQueryChange,
+        readOnly = !enabled,
         modifier = modifier
             .fillMaxWidth()
             .semantics { contentDescription = SEARCH_PLACEHOLDER },
@@ -753,7 +775,11 @@ private fun CardapioSearchBar(
                 color = MaterialTheme.colorScheme.surface,
                 border = BorderStroke(
                     1.dp,
-                    if (focused) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+                    when {
+                        focused -> MaterialTheme.colorScheme.primary
+                        enabled -> MaterialTheme.colorScheme.outline
+                        else -> MaterialTheme.colorScheme.outlineVariant
+                    },
                 ),
             ) {
                 Row(
@@ -782,7 +808,7 @@ private fun CardapioSearchBar(
                         innerTextField()
                     }
                     if (query.isNotEmpty()) {
-                        IconButton(onClick = { onQueryChange("") }) {
+                        IconButton(enabled = enabled, onClick = { onQueryChange("") }) {
                             Icon(
                                 imageVector = Icons.Filled.Close,
                                 contentDescription = "Limpar busca",
@@ -809,7 +835,10 @@ private fun CategoryFilterChip(
         enabled = enabled,
         shape = CircleShape,
         color = if (isSelected) BarberColors.ChipSelected else MaterialTheme.colorScheme.surface,
-        border = if (isSelected) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        border = if (isSelected) null else BorderStroke(
+            1.dp,
+            if (enabled) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.outlineVariant,
+        ),
         modifier = Modifier
             .heightIn(min = 48.dp)
             .semantics { selected = isSelected },
@@ -843,7 +872,10 @@ private fun AddCategoryChip(
         enabled = enabled,
         shape = CircleShape,
         color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        border = BorderStroke(
+            1.dp,
+            if (enabled) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.outlineVariant,
+        ),
         modifier = Modifier.heightIn(min = 48.dp),
     ) {
         Box(
