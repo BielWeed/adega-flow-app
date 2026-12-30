@@ -36,7 +36,11 @@ class NumbersOnlyConversationTest {
     /** Na quantidade todo número é quantidade: "voltar" é a única saída que não esvazia o carrinho (0.4.55). */
     private val backFromQuantity = Regex("(mande|ou) \\*voltar\\*")
 
-    private fun asksTypedWord(text: String) = typedWordInstruction.containsMatchIn(backFromQuantity.replace(text, ""))
+    /** Escrever o produto é um convite a mais: as opções numeradas continuam bastando (0.4.56). */
+    private val writeProduct = Regex("Ou só escreva o (nome do produto|produto que você quer, que a gente verifica)\\.|ou escreva o nome do produto:")
+
+    private fun asksTypedWord(text: String) =
+        typedWordInstruction.containsMatchIn(writeProduct.replace(backFromQuantity.replace(text, ""), ""))
 
     private fun inState(step: OrderStep, cart: List<CartLine> = emptyList(), menu: List<String> = emptyList()) =
         OrderConversationState(step = step, orderKey = "num-only-0", cart = cart, menu = menu)

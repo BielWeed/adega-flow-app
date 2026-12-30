@@ -57,7 +57,7 @@ class MenuRebuildOnInvalidInputTest {
         assertEquals("prod:p-heineken", products.next.menu[0])
 
         val now = AdegaTestFixture.context(catalog = withoutHeineken())
-        val retry = step(products.next, "abc", now)
+        val retry = step(products.next, "???", now)
         val shown = options(retry)
         assertFalse(shown, shown.contains("1️⃣ Heineken"))
         assertTrue(shown, shown.contains("1️⃣ Brahma"))

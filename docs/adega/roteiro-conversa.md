@@ -45,7 +45,7 @@ Ordem exata de avaliação quando chega evento na conversa:
 | `START` | Não | *(Estado inicial sem menu salvo)* | Qualquer mensagem válida | `!client.nameConfirmed` → `ASK_NAME`; `!age18Answered` → `ASK_AGE_18`; loja fechada → `STORE_CLOSED`; senão → `MAIN_MENU` |
 | `ASK_NAME` | **Sim** | Boas-vindas + aviso LGPD de 1 linha + pergunta do nome | Nome validado por `parseClientName` (2..40 chars, ≤ 4 palavras, sem dígitos, [PersistentConversationCoordinator.kt:114-142](android-app/src/main/java/com/barberflow/app/conversation/PersistentConversationCoordinator.kt#L114-L142)) | Válido: salva `nameConfirmed = true` → `ASK_AGE_18` (se ainda não respondeu 18+) ou `MAIN_MENU`. Inválido → `name_invalid` (permanece em `ASK_NAME`, `unrecognizedInput = true`) |
 | `ASK_AGE_18` | Não | Saudação pelo nome + pergunta de maioridade (18+) + aviso de conferência de documento na entrega | `1` (Sim, 18+) · `2` (Não tenho 18) | `1`: salva `age18ConfirmedAt = now`, `isMinor = false` → `CATEGORY` (no 1º contato) ou `MAIN_MENU`. `2`: salva `isMinor = true` (sem `age18ConfirmedAt`) → se há itens sem álcool, avisa e vai para `CATEGORY` (filtrado sem álcool); se não há, envia `minor_no_items` → `START` |
-| `MAIN_MENU` | Não | Saudação + 4 opções: `1️⃣ Fazer pedido`, `2️⃣ Repetir último pedido`, `3️⃣ Meu pedido (status)`, `4️⃣ Falar com a loja` | `1` · `2` · `3` · `4` (e `status`, `falar com a loja`). Este é o único lugar, além do `COMPLETE` com cadastro confirmado, onde `3` e `4` são atalhos: em qualquer etapa de lista, quantidade ou bairro o número é a escolha daquela etapa | **Limite no começo (regra de 18/12):** número novo (nenhum pedido entregue) que já tem 1 pedido em andamento NÃO abre cardápio com `1` nem `2`: recebe `open_orders_limit` e fica em `MAIN_MENU`. Cliente conhecido segue e ganha a linha `open_order_notice` no topo da MESMA primeira mensagem. `1` → `CATEGORY` (checa loja aberta e restrição de álcool). `2` → se tem último pedido: valida estoque/álcool/preço → tudo OK vai para `REPEAT_ADDRESS`, com faltas vai para `CART`, sem pedido anterior avisa e vai para `CATEGORY`. `3` → envia status e mantém `MAIN_MENU`. `4` → envia `handoff_human` → `HUMAN` |
+| `MAIN_MENU` | Não | Saudação + 4 opções: `1️⃣ Ver produtos`, `2️⃣ Repetir último pedido`, `3️⃣ Meu pedido (status)`, `4️⃣ Falar com a loja` | `1` · `2` · `3` · `4` (e `status`, `falar com a loja`). Este é o único lugar, além do `COMPLETE` com cadastro confirmado, onde `3` e `4` são atalhos: em qualquer etapa de lista, quantidade ou bairro o número é a escolha daquela etapa | **Limite no começo (regra de 18/12):** número novo (nenhum pedido entregue) que já tem 1 pedido em andamento NÃO abre cardápio com `1` nem `2`: recebe `open_orders_limit` e fica em `MAIN_MENU`. Cliente conhecido segue e ganha a linha `open_order_notice` no topo da MESMA primeira mensagem. `1` → `CATEGORY` (checa loja aberta e restrição de álcool). `2` → se tem último pedido: valida estoque/álcool/preço → tudo OK vai para `REPEAT_ADDRESS`, com faltas vai para `CART`, sem pedido anterior avisa e vai para `CATEGORY`. `3` → envia status e mantém `MAIN_MENU`. `4` → envia `handoff_human` → `HUMAN` |
 | `CATEGORY` | Não | Lista numerada de categorias ativas (com pelo menos 1 item disponível; oculta alcoólicas se `isMinor` ou após horário limite de álcool, mostrando aviso `alcohol_cutoff_notice`). Paginação `Ver mais` / `Anteriores` + `0️⃣ Menu principal` | `1`..`N` (categoria) · `Ver mais` / `Anteriores` · `0` | Categoria escolhida → `PRODUCT` (pág. 0). Paginação → `CATEGORY` (pág. ±1). Se nenhuma categoria disponível (ex.: tudo em falta ou só álcool fora do horário) → `no_items_available` → `START` |
 | `PRODUCT` | Não | Nome da categoria + UMA linha por produto: `nome — a partir de R$ X` quando as ofertas vendáveis do produto têm mais de um preço, ou `nome — R$ X` quando só há um (+ `(casco)` se todas as embalagens tiverem). Paginação `Ver mais` / `Anteriores` + `0️⃣ Menu principal` | `1`..`N` (produto) · `Ver mais` / `Anteriores` · `voltar` · `0` | Produto com 2+ embalagens vendáveis → `VARIANT`. Uma embalagem só e 2 temperaturas → `TEMPERATURE`. Uma embalagem e uma temperatura (ou `Temperature.NONE`) → `QUANTITY`. Produto recém-marcado "em falta" → `item_out_of_stock_select` + lista atualizada em `PRODUCT` (ou `CATEGORY` se zerou). `voltar` → `CATEGORY`, ou `CART` quando já há itens (o carrinho também lista as categorias). *(Menu salvo no formato antigo, produto × embalagem × temperatura: o número vale aquela oferta exata e segue para `QUANTITY`.)* |
 | `VARIANT` | Não | `*Produto* — qual embalagem?` + uma linha por embalagem vendável (`Embalagem — a partir de R$ X` ou preço exato). Paginação como `PRODUCT` + `0️⃣ Menu principal` | `1`..`N` · `Ver mais` / `Anteriores` · `voltar` · `0` | Lista única (embalagem · temperatura, até 10 combinações) → `QUANTITY`. Lista só de embalagens: embalagem com 2 temperaturas vendáveis → `TEMPERATURE`; com uma só → `QUANTITY` (avisa "Agora só temos *natural*" quando a gelada está cadastrada mas em falta). `voltar` → `PRODUCT` |
@@ -168,6 +168,7 @@ Você pode pedir nossos *itens sem álcool*:
 {{category_lines}}
 
 Responda com o *número* da categoria.
+Ou só escreva o nome do produto.
 0️⃣ Menu principal
 ```
 - **Sem emojis:** *(idêntico)*
@@ -194,27 +195,29 @@ Se precisar de ajuda, responda *4* para falar com a loja.
 ```text
 *Oi, {{name}}!* Que bom te ver por aqui. 🍻
 
-Como posso ajudar?
+O que você deseja?
 
-1️⃣ *Fazer pedido*
+1️⃣ *Ver produtos*
 2️⃣ *Repetir último pedido*
 3️⃣ *Meu pedido* (status)
 4️⃣ *Falar com a loja*
 
 Responda com o *número* da opção.
+Ou só escreva o produto que você quer, que a gente verifica.
 ```
 - **Sem emojis:**
 ```text
 *Oi, {{name}}!* Que bom te ver por aqui.
 
-Como posso ajudar?
+O que você deseja?
 
-1️⃣ *Fazer pedido*
+1️⃣ *Ver produtos*
 2️⃣ *Repetir último pedido*
 3️⃣ *Meu pedido* (status)
 4️⃣ *Falar com a loja*
 
 Responda com o *número* da opção.
+Ou só escreva o produto que você quer, que a gente verifica.
 ```
 
 #### `expired` (tempo esgotado com rascunho em aberto)
@@ -222,27 +225,29 @@ Responda com o *número* da opção.
 ```text
 *Oi de novo, {{name}}!* Faz um tempinho que a gente não se fala, então começamos do início. 🍻
 
-Como posso ajudar?
+O que você deseja?
 
-1️⃣ *Fazer pedido*
+1️⃣ *Ver produtos*
 2️⃣ *Repetir último pedido*
 3️⃣ *Meu pedido* (status)
 4️⃣ *Falar com a loja*
 
 Responda com o *número* da opção.
+Ou só escreva o produto que você quer, que a gente verifica.
 ```
 - **Sem emojis:**
 ```text
 *Oi de novo, {{name}}!* Faz um tempinho que a gente não se fala, então começamos do início.
 
-Como posso ajudar?
+O que você deseja?
 
-1️⃣ *Fazer pedido*
+1️⃣ *Ver produtos*
 2️⃣ *Repetir último pedido*
 3️⃣ *Meu pedido* (status)
 4️⃣ *Falar com a loja*
 
 Responda com o *número* da opção.
+Ou só escreva o produto que você quer, que a gente verifica.
 ```
 
 ---
@@ -261,6 +266,7 @@ Escolha uma categoria:
 {{category_lines}}
 
 Responda com o *número* da categoria.
+Ou só escreva o nome do produto.
 0️⃣ Menu principal
 ```
 - **Sem emojis:**
@@ -274,6 +280,7 @@ Escolha uma categoria:
 {{category_lines}}
 
 Responda com o *número* da categoria.
+Ou só escreva o nome do produto.
 0️⃣ Menu principal
 ```
 *(No primeiro contato logo após confirmar 18+, o título pode começar com `Tudo certo, *{{name}}*! Escolha uma categoria:` no lugar de `*Cardápio — {{store_name}}*`.)*
@@ -291,6 +298,15 @@ Responda com o *número* do item.
 *(Formato de cada linha em `{{product_lines}}`, uma por PRODUTO: `1️⃣ Heineken lata — a partir de R$ 5,90` quando o produto tem mais de um preço vendável, ou `2️⃣ Brahma lata — R$ 4,90` quando só há um (`(casco)` ao final se aplicável). Paginação usa `MenuSnapshot.lines()` com `Ver mais` / `Anteriores` em [ConversationMenu.kt:104-111](android-app/src/main/java/com/barberflow/app/conversation/ConversationMenu.kt#L104-L111).)*
 - **Sem emojis:** *(idêntico)*
 
+#### Nome do produto escrito (0.4.56)
+Em `MAIN_MENU`, `CATEGORY`, `PRODUCT`, `VARIANT` e `CART`, o que não é número de opção é procurado como nome ou tipo de produto (`ProductSearchTurn.kt`; regras em `busca-por-nome-0456.md`). A resposta é sempre uma lista numerada e nada entra no carrinho sem o número. Avisos no topo:
+- achou um: `Achei: *X*. É esse?`; com erro de escrita: `Você quis dizer *X*?`
+- nome certo, vários: `Temos mais de um. Qual você quer?`; só lembra: `Não entendi bem. É uma dessas opções?`; tipo ("cerveja"): a lista, sem aviso
+- em falta: `Estamos sem *X* agora.` e a mesma categoria; não achou: `Não achei esse produto por aqui.` e a tela em que ele estava (do menu, as categorias)
+- bebida alcoólica: `Esse produto é só para maiores de 18 anos.` ou `A gente não vende bebida alcoólica neste horário.`
+
+Buscas seguidas sem escolher número param em 9 (não achar conta 2), como proteção contra outro robô. Saudação continua sendo "não entendi".
+
 #### `cart_summary` (tela `CART` — fundida com "mais alguma coisa?")
 - **Com emojis:**
 ```text
@@ -305,7 +321,7 @@ Responda com o *número* do item.
 2️⃣ *Mudar quantidade* ({{last_item_short}})
 3️⃣ *Tirar último item*
 
-*Mais alguma coisa?* Escolha uma categoria:
+*Mais alguma coisa?* Escolha uma categoria ou escreva o nome do produto:
 {{category_lines_from_4}}
 
 Responda com o *número* da opção.
@@ -324,7 +340,7 @@ Responda com o *número* da opção.
 2️⃣ *Mudar quantidade* ({{last_item_short}})
 3️⃣ *Tirar último item*
 
-*Mais alguma coisa?* Escolha uma categoria:
+*Mais alguma coisa?* Escolha uma categoria ou escreva o nome do produto:
 {{category_lines_from_4}}
 
 Responda com o *número* da opção.
@@ -342,6 +358,7 @@ Escolha uma categoria para continuar:
 {{category_lines}}
 
 Responda com o *número* da categoria.
+Ou só escreva o nome do produto.
 0️⃣ Menu principal
 ```
 - **Sem emojis:** *(idêntico)*
@@ -498,6 +515,7 @@ Escolha uma categoria:
 {{category_lines}}
 
 Responda com o *número* da categoria.
+Ou só escreva o nome do produto.
 0️⃣ Menu principal
 ```
 
@@ -515,7 +533,7 @@ Alguns itens do seu último pedido não estão disponíveis agora, então tirei:
 2️⃣ *Mudar quantidade* ({{last_item_short}})
 3️⃣ *Tirar último item*
 
-*Mais alguma coisa?* Escolha uma categoria:
+*Mais alguma coisa?* Escolha uma categoria ou escreva o nome do produto:
 {{category_lines_from_4}}
 
 Responda com o *número* da opção.
@@ -933,7 +951,7 @@ Responda com o *número* do item.
 2️⃣ *Mudar quantidade* ({{last_item_short}})
 3️⃣ *Tirar último item*
 
-*Mais alguma coisa?* Escolha uma categoria:
+*Mais alguma coisa?* Escolha uma categoria ou escreva o nome do produto:
 {{category_lines_from_4}}
 
 Responda com o *número* da opção.
@@ -957,7 +975,7 @@ Enquanto você confirmava, outro cliente levou algumas. Agora só tem *{{availab
 *(O carrinho já vem ajustado para o que sobrou e o resumo traz o total novo, com `1️⃣ Confirmar pedido` / `2️⃣ Alterar itens`: o pedido gravado nunca difere do que o cliente viu. Se não sobrou nenhuma unidade, o item sai pelo caminho de item indisponível (`item_out_of_stock_confirm`).)*
 
 #### `open_orders_limit` (limite do número novo; aparece NO COMEÇO, no menu principal)
-Regra aprovada pelo dono em 18/12 ([decisao-socio-2026-12-18-limite-pedidos.md](docs/adega/decisao-socio-2026-12-18-limite-pedidos.md)): número novo (nenhum pedido entregue) tem no máximo **1 pedido em andamento**; cliente conhecido (já teve pelo menos 1 entregue) **não tem limite**; pedido aberto há **12 horas ou mais** deixa de contar. O texto sai quando o número novo escolhe `1` (Fazer pedido) ou `2` (Repetir último) no menu e já tem 1 em andamento: o cardápio NÃO é enviado e a conversa fica no `MAIN_MENU` (onde `3`, `4` e `0` valem). É o mesmo texto da rede de segurança da confirmação (`CONFIRMING`), que só dispara em corrida.
+Regra aprovada pelo dono em 18/12 ([decisao-socio-2026-12-18-limite-pedidos.md](docs/adega/decisao-socio-2026-12-18-limite-pedidos.md)): número novo (nenhum pedido entregue) tem no máximo **1 pedido em andamento**; cliente conhecido (já teve pelo menos 1 entregue) **não tem limite**; pedido aberto há **12 horas ou mais** deixa de contar. O texto sai quando o número novo escolhe `1` (Ver produtos) ou `2` (Repetir último) no menu e já tem 1 em andamento: o cardápio NÃO é enviado e a conversa fica no `MAIN_MENU` (onde `3`, `4` e `0` valem). É o mesmo texto da rede de segurança da confirmação (`CONFIRMING`), que só dispara em corrida.
 ```text
 Seu pedido *#{{order_number}}* ainda está em andamento.
 Como é seu primeiro pedido com a gente, o próximo fica liberado assim que este for entregue. Para acrescentar algo, fale com a loja:
@@ -1009,12 +1027,13 @@ Você já tem o pedido *#{{order_number}}* em andamento. Este será um *pedido s
 ```text
 Não achei nenhum pedido seu em andamento.
 
-1️⃣ *Fazer pedido*
+1️⃣ *Ver produtos*
 2️⃣ *Repetir último pedido*
 3️⃣ *Meu pedido* (status)
 4️⃣ *Falar com a loja*
 
 Responda com o *número* da opção.
+Ou só escreva o produto que você quer, que a gente verifica.
 ```
 
 #### `media_not_supported` (áudio, foto, vídeo, figurinha ou documento fora do caso Pix)
@@ -1141,6 +1160,7 @@ Loja usada nos exemplos: **Adega do Zé** · estilo com emojis (`PADRAO`) · ped
 > 5️⃣ Petiscos
 >
 > Responda com o *número* da categoria.
+Ou só escreva o nome do produto.
 > 0️⃣ Menu principal
 
 > **Cliente (21:11):**
@@ -1171,7 +1191,7 @@ Loja usada nos exemplos: **Adega do Zé** · estilo com emojis (`PADRAO`) · ped
 > 1️⃣ Gelada — R$ 64,90
 > 2️⃣ Natural — R$ 59,90
 >
-> 3️⃣ ⬅️ Voltar aos produtos
+> 3️⃣ ⬅️ Ver outros produtos
 >
 > Responda com o *número* da opção.
 > 0️⃣ Menu principal
@@ -1201,7 +1221,7 @@ Loja usada nos exemplos: **Adega do Zé** · estilo com emojis (`PADRAO`) · ped
 > 2️⃣ *Mudar quantidade* (Heineken)
 > 3️⃣ *Tirar último item*
 >
-> *Mais alguma coisa?* Escolha uma categoria:
+> *Mais alguma coisa?* Escolha uma categoria ou escreva o nome do produto:
 > 4️⃣ Cervejas
 > 5️⃣ Destilados e Combos
 > 6️⃣ Refrigerantes e Águas
@@ -1254,7 +1274,7 @@ Loja usada nos exemplos: **Adega do Zé** · estilo com emojis (`PADRAO`) · ped
 > 2️⃣ *Mudar quantidade* (Gelo filtrado)
 > 3️⃣ *Tirar último item*
 >
-> *Mais alguma coisa?* Escolha uma categoria:
+> *Mais alguma coisa?* Escolha uma categoria ou escreva o nome do produto:
 > 4️⃣ Cervejas
 > 5️⃣ Destilados e Combos
 > 6️⃣ Refrigerantes e Águas
@@ -1370,9 +1390,9 @@ Loja usada nos exemplos: **Adega do Zé** · estilo com emojis (`PADRAO`) · ped
 > **Robô — Envio #1 (`MAIN_MENU`, 22:05):**
 > *Oi, Mariana!* Que bom te ver por aqui. 🍻
 >
-> Como posso ajudar?
+> O que você deseja?
 >
-> 1️⃣ *Fazer pedido*
+> 1️⃣ *Ver produtos*
 > 2️⃣ *Repetir último pedido*
 > 3️⃣ *Meu pedido* (status)
 > 4️⃣ *Falar com a loja*
@@ -1471,7 +1491,7 @@ Loja usada nos exemplos: **Adega do Zé** · estilo com emojis (`PADRAO`) · ped
 >
 > Para montar seu pedido agora, responda com o *número* da opção abaixo:
 >
-> 1️⃣ *Fazer pedido*
+> 1️⃣ *Ver produtos*
 > 2️⃣ *Repetir último pedido*
 > 3️⃣ *Meu pedido* (status)
 > 4️⃣ *Falar com a loja*
@@ -1493,6 +1513,7 @@ Loja usada nos exemplos: **Adega do Zé** · estilo com emojis (`PADRAO`) · ped
 > 5️⃣ Petiscos
 >
 > Responda com o *número* da categoria.
+Ou só escreva o nome do produto.
 > 0️⃣ Menu principal
 
 > **Cliente (22:31):**
@@ -1538,7 +1559,7 @@ Loja usada nos exemplos: **Adega do Zé** · estilo com emojis (`PADRAO`) · ped
 > 2️⃣ *Mudar quantidade* (Skol Litrão)
 > 3️⃣ *Tirar último item*
 >
-> *Mais alguma coisa?* Escolha uma categoria:
+> *Mais alguma coisa?* Escolha uma categoria ou escreva o nome do produto:
 > 4️⃣ Cervejas
 > 5️⃣ Destilados e Combos
 > 6️⃣ Refrigerantes e Águas

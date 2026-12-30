@@ -213,6 +213,36 @@ class OrderReplyCountTest {
         }
     }
 
+    /** O mesmo pedido escrevendo o nome do produto: nunca custa mais respostas que pelo menu. */
+    @Test
+    fun `ordering by product name never takes more replies than the menu`() = runBlocking<Unit> {
+        val expected = mapOf(
+            (false to 1) to 12, (false to 3) to 18, (false to 6) to 27,
+            (true to 1) to 9, (true to 3) to 15, (true to 6) to 24,
+        )
+        for (known in listOf(false, true)) {
+            for (items in listOf(1, 3, 6)) {
+                val label = if (known) "conhecido" else "novo"
+                val run = runScript("nome-$label-$items", "c-nome-$label-$items", known, byNameScript(known, items))
+                val last = run.outcomes.last()
+                assertTrue("$label, $items itens: passo=${last.step}, resposta=${last.reply}", last.isConfirmation)
+                assertEquals(items, run.adega.order(requireNotNull(last.orderId))!!.items.size)
+                assertEquals("RESPOSTAS-POR-NOME cliente=$label itens=$items", expected.getValue(known to items), run.replies)
+            }
+        }
+    }
+
+    private fun byNameScript(knownCustomer: Boolean, itemCount: Int): List<OrderInput> = buildList {
+        add("Oi")
+        if (!knownCustomer) addAll(listOf("Ana Paula", "1"))
+        addAll(listOf("heineken", "1", "3", "1")) // são dois: Heineken e Long Neck
+        if (itemCount >= 3) addAll(listOf("gelo filtrado", "2", "1", "coca", "3", "1"))
+        if (itemCount >= 6) addAll(listOf("brama", "3", "1", "combo gin", "1", "1", "amendoim", "1", "1"))
+        add("1") // Fechar pedido
+        if (knownCustomer) add("1") else addAll(listOf("1", "Rua das Acácias, 450, casa 2"))
+        addAll(listOf("1", "1")) // Pix, confirmar
+    }.map(::text)
+
     private data class ScriptRun(
         val adega: InMemoryAdega,
         val replies: Int,
