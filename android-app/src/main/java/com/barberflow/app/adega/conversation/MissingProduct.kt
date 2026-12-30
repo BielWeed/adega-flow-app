@@ -55,7 +55,7 @@ private val VERSIONS = setOf(
 internal val KINDS_OF_PRODUCT = setOf(
     "suco", "vinho", "vodka", "vodca", "gin", "gim", "whisky", "whiskey", "uisque", "cachaca", "pinga", "cerveja", "breja", "chopp", "chope", "refrigerante",
     "refri", "energetico", "agua", "batata", "salgadinho", "cigarro", "gelo", "licor", "rum", "tequila", "conhaque", "espumante", "champanhe", "guarana",
-    "isotonico", "cha", "chocolate", "amendoim", "drink",
+    "isotonico", "cha", "chocolate", "amendoim",
 )
 
 private val SAME_KIND = listOf(setOf("cerveja", "breja", "chopp", "chope"), setOf("cachaca", "pinga"), setOf("guarana", "refrigerante", "refri"))
@@ -118,9 +118,10 @@ private fun extraFor(said: List<String>, name: List<String>, group: List<String>
     // "Coca zero" achou a Heineken Zero: a palavra de outro produto, antes, é o que foi pedido.
     val before = said.take(first).takeLastWhile { it !in NAME_ENDS }.filterNot(::sold)
     if (before.any { it in catalogWords || it in VERSIONS }) return Extra.NOT_SOLD
-    // "Cerveja antarctica" não é o Guaraná Antarctica: o cliente disse outro tipo de produto.
+    // "Cerveja antarctica" e "cerveja da antarctica" não são o Guaraná Antarctica: o cliente disse outro tipo de produto.
     val kinds = (main + group).filter(::isKind)
-    if (kinds.isNotEmpty() && before.any { word -> isKind(word) && kinds.none { sameKind(word, it) } }) return Extra.NOT_SOLD
+    val justBefore = said.take(first).dropLastWhile { it == "da" || it == "do" }.lastOrNull()
+    if (kinds.isNotEmpty() && justBefore != null && isKind(justBefore) && kinds.none { sameKind(justBefore, it) }) return Extra.NOT_SOLD
     // "Tubaína antarctica": no lugar da palavra que vem antes no nome, o cliente escreveu outra.
     val place = main.indexOfFirst { sameOrSlip(said[first], it) }
     val swapped = place > 0 && before.lastOrNull()?.let { it == said[first - 1] && it.length > 3 && it !in NOT_A_NAME && !isAsking(it) && !isAddress(it) && !isPastVerb(it) } == true

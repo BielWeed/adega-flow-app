@@ -201,7 +201,7 @@ class MissingProductTest {
 
     @Test
     fun didYouMeanIsOnlyForASlip() {
-        for (text in listOf("quanto custa a brahma", "vou querer brahma", "coca também", "coca 350ml pra hoje", "red label uisque barato", "queria um suco de laranja pro café")) {
+        for (text in listOf("quanto custa a brahma", "vou querer brahma", "coca também", "meu drink precisa de vodka smirnoff", "coca 350ml pra hoje", "red label uisque barato", "queria um suco de laranja pro café")) {
             val shown = formatter.format(reply(menu, text).reply!!)
             assertTrue("$text -> $shown", shown.startsWith("✅ Achei: "))
         }
@@ -261,7 +261,7 @@ class MissingProductTest {
 
     @Test
     fun theOtherBrandIsNeverFound() {
-        for (text in listOf("pepsi cola", "white label", "blue label", "green label", "johnnie walker blue label", "cerveja antarctica", "soda antarctica", "tônica antarctica", "tubaína antarctica")) {
+        for (text in listOf("pepsi cola", "white label", "blue label", "green label", "johnnie walker blue label", "cerveja antarctica", "soda antarctica", "cerveja da antarctica", "tônica antarctica", "tubaína antarctica")) {
             for ((name, state) in screens) for (shown in listOf(formatter.format(reply(state, text).reply!!), mixedReply(state, text))) {
                 assertFalse("$name: $text -> $shown", "Achei:" in shown || "quis dizer" in shown)
             }
