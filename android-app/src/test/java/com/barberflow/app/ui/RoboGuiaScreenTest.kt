@@ -222,6 +222,10 @@ class RoboGuiaScreenTest : ShellHarness() {
             tapAt += 600L
             guideWithBusiness.click("Desligar")
             guideWithBusiness.shows("Falta só ligar o robô.", "Ligar o robô agora")
+            // O segundo toque em "Desligar" não pode religar.
+            tapAt += 200L
+            guideWithBusiness.click("Ligar o robô agora")
+            guideWithBusiness.shows("Falta só ligar o robô.")
             assertTrue(settings.paused)
         } finally {
             rapidTapClock = SystemClock::uptimeMillis

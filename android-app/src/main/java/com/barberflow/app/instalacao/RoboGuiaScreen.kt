@@ -583,6 +583,8 @@ fun RoboGuiaScreen(
             habilitado = !backBlocked,
             onConfirmar = {
                 toqueDesligar.tap {
+                    // E o segundo toque em "Desligar" não religa no botão que aparece depois.
+                    toqueDesligar.screenChanged()
                     confirmandoDesligar = false
                     desligar()
                 }
@@ -937,7 +939,10 @@ fun RoboGuiaScreen(
                                 rotuloBotao = "Ligar o robô agora",
                                 botaoHabilitado = !actionState.ligandoRobo && !perguntandoAvisos,
                                 avisoAntesDoBotao = if (acaoAvisos == AlertsAction.ASK) AVISO_PERGUNTA_NOTIFICACAO else null,
-                                onClick = {
+                                onClick = ligarAgora@{
+                                    var liberado = false
+                                    toqueDesligar.afterScreenChange { liberado = true }
+                                    if (!liberado) return@ligarAgora
                                     if (actionState.ligandoRobo || perguntandoAvisos || (aguardandoAvisos && acaoAvisos == AlertsAction.ASK)) {
                                         // Segundo toque, ação em voo ou ON_RESUME antes de onAnswered: não dispara de novo nem gasta permissionRequests.
                                     } else if (acaoAvisos == AlertsAction.ASK) {
