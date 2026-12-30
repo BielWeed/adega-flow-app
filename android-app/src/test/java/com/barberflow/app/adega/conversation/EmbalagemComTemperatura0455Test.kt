@@ -228,8 +228,8 @@ class EmbalagemComTemperatura0455Test {
         assertTrue(text, text.contains("Pra trocar o item, mande *voltar*."))
 
         val back = send(quantity.next, "voltar", c)
-        assertEquals(OrderStep.PRODUCT, back.next.step)
-        assertEquals(OrderStep.CATEGORY, send(back.next, "voltar", c).next.step)
+        assertEquals("a lista de um item só não ajuda a trocar", OrderStep.CATEGORY, back.next.step)
+        assertNull(back.next.selectedProductId)
     }
 
     @Test
@@ -248,6 +248,9 @@ class EmbalagemComTemperatura0455Test {
         val quantity = send(inCart, "5", c)
         assertEquals(OrderStep.QUANTITY, quantity.next.step)
         assertEquals(cart, quantity.next.cart)
+        val back = send(quantity.next, "voltar", c)
+        assertEquals("trocar o item não perde o carrinho", OrderStep.CART, back.next.step)
+        assertEquals(cart, back.next.cart)
         assertEquals(listOf(beer.id, peanut.id), send(quantity.next, "1", c).next.cart.map { it.productId })
     }
 }

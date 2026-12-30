@@ -178,29 +178,33 @@ class MenuRebuildRaceTest : OwnerNoticeHarness() {
         for (i in 1..11) {
             val code = "%02d".format(Locale.ROOT, i)
             catalog.saveCategory(Category("cat-$code", "Categoria $code", sortOrder = i, active = true))
-            assertTrue(
-                catalog.saveProduct(
-                    Product(
-                        id = "p-cat-$code",
-                        categoryId = "cat-$code",
-                        name = "Item $code",
-                        temperatureApplies = false,
-                        sortOrder = 1,
+            // Dois produtos por categoria: com um só, a escolha da categoria pularia a lista de produtos.
+            for ((order, product) in listOf("p" to "Item", "p2" to "Outro").withIndex()) {
+                val (prefix, name) = product
+                assertTrue(
+                    catalog.saveProduct(
+                        Product(
+                            id = "$prefix-cat-$code",
+                            categoryId = "cat-$code",
+                            name = "$name $code",
+                            temperatureApplies = false,
+                            sortOrder = order,
+                        ),
                     ),
-                ),
-            )
-            assertTrue(
-                catalog.saveVariant(
-                    ProductVariant(
-                        id = "v-cat-$code",
-                        productId = "p-cat-$code",
-                        label = "un",
-                        naturalPriceCents = 3500L,
-                        coldPriceCents = null,
-                        sortOrder = 1,
+                )
+                assertTrue(
+                    catalog.saveVariant(
+                        ProductVariant(
+                            id = "v-$prefix-cat-$code",
+                            productId = "$prefix-cat-$code",
+                            label = "un",
+                            naturalPriceCents = 3500L,
+                            coldPriceCents = null,
+                            sortOrder = 1,
+                        ),
                     ),
-                ),
-            )
+                )
+            }
         }
     }
 

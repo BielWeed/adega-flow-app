@@ -1608,7 +1608,12 @@ class OrderStateMachine(
                 distinctVariants.size > 1 -> openVariants(state, ctx, selectedProductId, page = 0)
                 else -> {
                     val catId = state.categoryId ?: ctx.catalog.product(selectedProductId)?.categoryId.orEmpty()
-                    openProducts(state, ctx, categoryId = catId, page = 0)
+                    if (onlyProductInCategory(ctx, catId, includeAlcohol) != null) {
+                        // A lista desse produto foi pulada na ida: na volta ela também não ajuda a trocar o item.
+                        backFromProduct(state, ctx).asRebuiltMenu()
+                    } else {
+                        openProducts(state, ctx, categoryId = catId, page = 0)
+                    }
                 }
             }
         }
@@ -2170,7 +2175,7 @@ internal fun openProducts(
 
 /**
  * Categoria escolhida. Com um produto só à venda não há o que escolher: segue direto para ele (o nome e o preço aparecem na
- * tela seguinte, e "voltar" mostra a lista). A tela pulada é uma lista refeita: o número digitado adiantado para ela não
+ * tela seguinte, e "voltar" leva às categorias ou ao carrinho). A tela pulada é uma lista refeita: o número digitado adiantado para ela não
  * pode virar quantidade.
  */
 internal fun openCategoryChosen(
@@ -2179,16 +2184,18 @@ internal fun openCategoryChosen(
     categoryId: String,
 ): OrderDecision.Reply {
     val includeAlcohol = !state.minorThisSession && ctx.storeStatus.alcoholAllowed
-    val only = if (ctx.catalog.category(categoryId) == null) {
-        null
-    } else {
-        ctx.catalog.offersInCategory(categoryId, includeAlcohol = includeAlcohol).groupBy { it.product.id }.entries.singleOrNull()
-    }
+    val only = onlyProductInCategory(ctx, categoryId, includeAlcohol)
     return if (only == null) {
         openProducts(state, ctx, categoryId = categoryId, page = 0).fallbackToCategoriesAsRebuilt()
     } else {
-        advanceAfterProductChosen(state.copy(categoryId = categoryId), ctx, only.key, only.value).asRebuiltMenu()
+        advanceAfterProductChosen(state.copy(categoryId = categoryId), ctx, only.first().product.id, only).asRebuiltMenu()
     }
+}
+
+/** As ofertas do único produto à venda na categoria; `null` quando há mais de um, nenhum, ou a categoria sumiu. */
+private fun onlyProductInCategory(ctx: OrderTurnContext, categoryId: String, includeAlcohol: Boolean): List<MenuOffer>? {
+    if (ctx.catalog.category(categoryId) == null) return null
+    return ctx.catalog.offersInCategory(categoryId, includeAlcohol = includeAlcohol).groupBy { it.product.id }.values.singleOrNull()
 }
 
 internal fun advanceAfterProductChosen(

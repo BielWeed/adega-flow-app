@@ -1546,10 +1546,16 @@ class OrderStateMachineTest {
         val nineProducts = nineCategories.mapIndexed { idx, cat ->
             Product("prod-${idx + 1}", cat.id, "Item ${idx + 1}", temperatureApplies = false, sortOrder = 1)
         }
+        // Dois produtos por categoria: com um só, a escolha da categoria pularia a lista que este teste confere.
+        val secondProducts = nineCategories.mapIndexed { idx, cat ->
+            Product("outro-${idx + 1}", cat.id, "Outro ${idx + 1}", temperatureApplies = false, sortOrder = 2)
+        }
         val nineVariants = nineProducts.mapIndexed { idx, prod ->
             ProductVariant("var-${idx + 1}", prod.id, "un", naturalPriceCents = 1500L, coldPriceCents = null)
+        } + secondProducts.map { prod ->
+            ProductVariant("var-${prod.id}", prod.id, "un", naturalPriceCents = 1500L, coldPriceCents = null)
         }
-        val bigCatalog = CatalogSnapshot(nineCategories, nineProducts, nineVariants)
+        val bigCatalog = CatalogSnapshot(nineCategories, nineProducts + secondProducts, nineVariants)
         val ctx = AdegaTestFixture.context(catalog = bigCatalog)
 
         // Adiciona item da categoria 1 para abrir CART com 9 categorias

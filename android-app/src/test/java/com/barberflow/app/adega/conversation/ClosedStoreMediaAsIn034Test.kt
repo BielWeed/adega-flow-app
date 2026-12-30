@@ -221,7 +221,8 @@ class ClosedStoreMediaAsIn034Test {
                             } else {
                                 // Desde a 0.4.5 o campo `rebuiltOutboxId` da referência se chama `screenOutboxId`; o resto
                                 // do texto tem de ser igual.
-                                case.append(withOldPrivacyMark(label, withoutOrderLocationMark(label, withoutBottleReturnFlag(decision.toString()))).replace("screenOutboxId=", "rebuiltOutboxId="))
+                                val same = withoutLighterPhrases(withoutBottleReturnFlag(decision.toString()))
+                                case.append(withOldPrivacyMark(label, withoutOrderLocationMark(label, same)).replace("screenOutboxId=", "rebuiltOutboxId="))
                                     .append('\n')
                                 val reply = (decision as? OrderDecision.Reply)?.reply
                                 if (reply != null) {
