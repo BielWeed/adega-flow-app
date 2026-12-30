@@ -4,7 +4,7 @@ import java.text.Normalizer
 import java.util.Locale
 
 /*
- * Compara o que o cliente escreveu com os nomes do cardápio. Kotlin puro, sem nada do app: Adega, Rango, Barber e Salão
+ * Compara o que o cliente escreveu com os nomes do cardápio. Kotlin puro, sem nada do app (a única marca citada é a [SUB_ZERO]): Adega, Rango, Barber e Salão
  * usam cópias deste arquivo (só a linha do pacote muda). Não sabe de estoque, preço, idade nem horário.
  * Regras e casos: docs/adega/busca-por-nome-0456.md e NameSimilarityCases.kt.
  */
@@ -130,8 +130,14 @@ private fun repeatWithout(text: String, stops: Set<String>): List<String> {
     return out
 }
 
+/**
+ * Na Antarctica Sub Zero o "zero" é a marca, e ela tem álcool: quem pede "cerveja zero" não pode recebê-la. "Sub zeru", "sup zero" e só "sub"
+ * também são ela.
+ */
+private val SUB_ZERO = Regex("\\bsub[\\s._-]*0\\b|\\bs[ua][bp]i?[\\s._-]*[zsc]er+[ou]\\b|\\bsub\\b")
+
 private fun tokens(text: String): List<String> =
-    COMBINING_MARKS.replace(Normalizer.normalize(text, Normalizer.Form.NFD), "").lowercase(Locale.ROOT)
+    SUB_ZERO.replace(COMBINING_MARKS.replace(Normalizer.normalize(text, Normalizer.Form.NFD), "").lowercase(Locale.ROOT), "subzero")
         .split(NOT_WORD).filter { it.isNotEmpty() }
 
 private fun replacePhrase(list: List<String>, phrase: List<String>, replacement: String?): List<String> {

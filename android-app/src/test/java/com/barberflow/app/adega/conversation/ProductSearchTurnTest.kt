@@ -58,6 +58,36 @@ class ProductSearchTurnTest {
         assertSays(typo, "Você quis dizer *Brahma*?")
     }
 
+    /** O "zero" da Antarctica Sub Zero é a marca, e ela tem álcool. */
+    @Test
+    fun `sub zero is found by its name and never answers who asked for a zero beer`() {
+        for (stored in listOf("Antarctica Sub Zero", "Antarctica Sub-Zero", "Antarctica Subzero")) {
+            fun shop(vararg others: String) = fx.context(
+                catalog = CatalogSnapshot(
+                    fx.catalog.categories,
+                    (listOf(stored) + others).mapIndexed { i, name -> Product("b$i", fx.catalog.products.first { it.id == "p-brahma" }.categoryId, name, isAlcoholic = true, sortOrder = i) },
+                    (0..others.size).map { ProductVariant("bv$it", "b$it", "Lata 350 ml", 500L, null) },
+                ),
+            )
+            val alone = shop("Skol")
+            for (asked in listOf("sub zero", "subzero", "sub-zero", "sub.zero", "sub 0", "uma sub", "sub zeru", "sub zerro", "sup zero", "antarctica sub zero", "tem sub zero gelada?")) {
+                val said = text(reply(menu, asked, alone))
+                assertTrue("$stored: $asked -> $said", stored in said)
+                assertFalse("$stored: $asked -> $said", "Não achei" in said || "Skol" in said)
+            }
+            for (asked in listOf("cerveja zero", "zero", "cerveja zero álcool")) {
+                val said = text(reply(menu, asked, alone))
+                assertFalse("$stored: $asked -> $said", "Achei:" in said || "quis dizer" in said)
+            }
+            val withZero = shop("Skol", "Heineken Zero")
+            for (asked in listOf("cerveja zero", "zero", "heineken zero")) {
+                val said = text(reply(menu, asked, withZero))
+                assertTrue("$stored: $asked -> $said", "Heineken Zero" in said)
+                assertFalse("$stored: $asked -> $said", stored in said)
+            }
+        }
+    }
+
     @Test
     fun `temperature and packaging of the found product come in the same answer`() {
         val bigger = CatalogSnapshot(

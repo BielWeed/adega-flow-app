@@ -331,6 +331,7 @@ Pedido do dono: cada coisa com o emoji que a representa, em todas as mensagens. 
 - No carrinho, "fechar pedido", "finalizar", "concluir", "pode fechar", "só isso", "mais nada" (lista fechada em `CloseOrder.kt`, mensagem inteira) valem o `1`: seguem para endereço e pagamento. Também "não", "não, obrigado", "fechado" e "confirmar", que respondem a "Mais alguma coisa?". Com itens no carrinho e a lista de produtos aberta, "só isso" e "fechar pedido" voltam ao carrinho. No resumo não valem: quem confirma é o `1` ou um "sim" claro.
 - 0.4.62: "oi" e logo "tem skol?" em outro balão, com o menu ainda na fila: responde a Skol, na mesma linha da fila em que estava o menu (apagar o balão do pedido não deixa o cliente sem resposta). Só quando o texto diz um produto do cardápio e a fila é o menu puro; "oi" e "tudo bem?" continuam recebendo um menu só.
 - 0.4.62: "nada", "nada, obrigado" e "não quero nada" nunca viram nome nem endereço. Fechar escrevendo e "voltar", repetidos, chamam a loja.
+- 0.4.63: a "Antarctica Sub Zero" é achada pelo nome ("sub zero", "sub 0", "uma sub") e deixa de ser a resposta de "cerveja zero": ela tem álcool.
 
 #### `cart_summary` (tela `CART` — fundida com "mais alguma coisa?")
 - **Com emojis:**
