@@ -218,9 +218,12 @@ internal fun namesAProduct(text: String, ctx: OrderTurnContext): Boolean {
     return search.found.isNotEmpty() && search.match !is NameMatch.Maybe
 }
 
-/** Só quando a busca ficou em dúvida: quem casou inteiro não tem nada sobrando. */
-private fun extraIn(text: String, search: ProductSearch, ctx: OrderTurnContext): Extra =
-    if (search.match is NameMatch.Maybe) extraIn(text, search.sellable.map { it.first().product }, ctx) else Extra.NONE
+/** Só quando a busca ficou em dúvida: quem casou inteiro não tem nada sobrando. Todo "não achei exatamente isso" passa por aqui. */
+private fun extraIn(text: String, search: ProductSearch, ctx: OrderTurnContext): Extra {
+    if (search.match !is NameMatch.Maybe) return Extra.NONE
+    val extra = extraIn(text, search.sellable.map { it.first().product }, ctx)
+    return if (extra == Extra.NOT_SOLD && someProductServes(text, ctx)) Extra.UNKNOWN else extra
+}
 
 private fun searchScreen(
     state: OrderConversationState,
@@ -248,7 +251,7 @@ private fun searchScreen(
                 when (extra) {
                     Extra.NOT_SOLD -> SearchNotice.Similar(product.name)
                     Extra.UNKNOWN -> SearchNotice.Closest(product.name)
-                    Extra.NONE -> SearchNotice.Confirm(product.name, exact)
+                    Extra.NONE -> if (exact && !surelyIs(text, product, ctx)) SearchNotice.Closest(product.name) else SearchNotice.Confirm(product.name, exact)
                 },
             )
         }

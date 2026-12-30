@@ -7,20 +7,22 @@ internal enum class Extra {
     /** Nada, ou só conversa: "skol pro jogo de hoje". */
     NONE,
 
-    /** A marca certa e uma palavra colada nela que ninguém conhece. */
+    /** Sobrou palavra que ninguém conhece ("vodka absolut"): mostra o parecido sem afirmar nem negar. */
     UNKNOWN,
 
-    /** Marca, sabor ou versão que a loja não tem: "suco de uva", "vodka absolut", "brahma zero". */
+    /** Só com certeza: sabor, versão ou tipo conhecido que a loja não tem ("suco de uva", "brahma zero"). Só ele diz "não achei". */
     NOT_SOLD,
 }
 
 /** "Brahma 0.0", "0,0", "0%" e "0 álcool" são a Zero, no pedido e no cadastro. "5,0%" não é. */
-private val ZERO_ZERO = Regex("(?<!\\d[.,])\\b0\\s?([.,]\\s?0\\b\\s?%?|%|(?=\\s(de\\s)?([aá]lco|a[cç][uú]car)))", RegexOption.IGNORE_CASE)
+internal val ZERO_ZERO = Regex("(?<!\\d[.,])\\b0\\s?([.,\\s]\\s?0\\b\\s?%?|%|(?=\\s(de\\s)?([aáAÁ]lco|a[cçCÇ][uúUÚ]car)))|(?<=[A-Za-zÀ-ú]\\s)0\\s*$", RegexOption.IGNORE_CASE)
 private val WITH = Regex("\\bc/", RegexOption.IGNORE_CASE)
 private val WITHOUT = Regex("\\bs/", RegexOption.IGNORE_CASE)
 
 /** Quem fala disso quase sempre quer sem: "skol 0 álcool", "coca que não tenha açúcar". Nunca se afirma que o produto comum serve. */
-private val AVOIDED = listOf(setOf("alcool", "alcol", "alcoolica", "alcoolico"), setOf("acucar", "acucares", "diabetico", "diabetica", "diabeticos"))
+private val ALCOHOL = setOf("alcool", "alcol", "alcoolica", "alcoolico")
+private val SUGAR = setOf("acucar", "acucares", "diabetico", "diabetica", "diabeticos")
+private val AVOIDED = listOf(ALCOHOL, SUGAR)
 private val UNITS = setOf("ml", "l", "lt", "litro", "litros", "kg", "g", "gr")
 private val SIZE = Regex("\\b\\d+([.,]\\d+)?\\s?(ml|l|lt|litros?|kg|gr?)\\b", RegexOption.IGNORE_CASE)
 private val CLAUSE = Regex("[,.;:!?()\\n]+")
@@ -88,13 +90,42 @@ internal fun extraIn(text: String, products: List<Product>, ctx: OrderTurnContex
         val main = tokens(withoutSize(named)).filterNot { it in NOT_A_NAME }
         val group = tokens(ctx.catalog.category(product.categoryId)?.name.orEmpty())
         // "Fanta uva" com a Uva como opção da Fanta: a loja tem.
+        val written = ctx.catalog.variants.filter { it.productId == product.id && it.active }.map { it.label } + product.name + product.description
         val options = ctx.catalog.variants.filter { it.productId == product.id && it.active }.flatMap { tokens(ZERO_ZERO.replace(it.label, " zero ")) } + tokens(product.description)
-        val avoids = AVOIDED.any { avoided -> name.none(avoided::contains) && clauses.any { asksWithout(it, avoided) } && !saysWithout(name + options, avoided) }
+        val avoids = AVOIDED.any { avoided -> name.none(avoided::contains) && clauses.any { asksWithout(it, avoided) } && !guarantees(written, avoided) }
         if (avoids) return@minOfOrNull Extra.NOT_SOLD
         // "Coca zero" é a "Coca-Cola Sem Açúcar" e "itaipava zero" é a "Itaipava sem álcool": quem diz é o cadastro.
-        val zero = (name + options).let { all -> "sugarfree" in all || AVOIDED.any { saysWithout(all, it) } }
+        val zero = "sugarfree" in name + options || AVOIDED.any { guarantees(written, it) }
         clauses.flatMap { items(it, name) }.mapNotNull { extraFor(it, name, main, group, options.toSet() + if (zero) setOf("zero") else emptySet(), catalogWords) }.minOrNull() ?: Extra.NONE
     } ?: Extra.NONE
+}
+
+/**
+ * A trava do "não achei": algum produto do cardápio INTEIRO, e não só dos cinco parecidos, tem tudo o que o cliente pediu? Então não se nega.
+ * Palavra que não é de produto nenhum não conta: "cerveja zero pra gestante" é a cerveja zero.
+ */
+internal fun someProductServes(text: String, ctx: OrderTurnContext): Boolean {
+    val said = tokens(withZero(WITHOUT.replace(text, "sem ")))
+    val avoided = said.filterIndexed { i, _ -> said.getOrNull(i - 1) == "sem" }
+    val products = ctx.catalog.products.filter { it.active }
+    val labels = ctx.catalog.variants.filter { it.active }.groupBy({ it.productId }, { it.label })
+    fun wordsOf(product: Product): Set<String> {
+        val own = labels[product.id].orEmpty()
+        val texts = own.map(::withZero) + withZero(product.name) + ctx.catalog.category(product.categoryId)?.name.orEmpty()
+        // "Água sem gás" não tem gás.
+        return (texts.map(::tokens).flatMap { list -> list.filterIndexed { i, _ -> list.getOrNull(i - 1) != "sem" } } + zeroWords(product, own)).toSet()
+    }
+    val all = products.associateWith(::wordsOf)
+    val known = all.values.flatten().toSet() + VERSIONS + OTHER_BRANDS + KINDS_OF_PRODUCT
+    val asked = said.filter { word -> word !in avoided && word !in NOT_A_NAME && word !in NAME_ENDS && word.any(Char::isLetter) && known.any { sameOrSlip(word, it) } }
+    if (asked.isEmpty()) return false
+    // "Coco" existe: não é "coca" com erro de escrita.
+    fun has(words: Set<String>, word: String) = words.any { if (known.any { other -> same(word, other) }) isSame(word, it) else sameOrSlip(word, it) }
+    return all.any { (product, words) ->
+        asked.all { has(words, it) } &&
+            avoided.all { word -> (labels[product.id].orEmpty() + product.name).any { it -> tokens(it).zipWithNext().any { (a, b) -> a == "sem" && same(b, word) } } } &&
+            AVOIDED.none { avoided -> asksWithout(tokens(ZERO_ZERO.replace(text, " zero ")), avoided) && !guarantees(labels[product.id].orEmpty() + product.name, avoided) }
+    }
 }
 
 private fun asksWithout(said: List<String>, avoided: Set<String>): Boolean =
@@ -104,12 +135,50 @@ private fun asksWithout(said: List<String>, avoided: Set<String>): Boolean =
         word in avoided && before != "com" && !(before == "de" && said.getOrNull(i - 2)?.any(Char::isDigit) == true && "0" !in said) && before != "e" && !(before == "tem" && "nao" !in said)
     }
 
+/**
+ * A trava do "achei": o cliente disse algo do nome (ou das opções, ou o tipo de uma categoria de um assunto só), e nada do que ele disse
+ * contraria o produto. "Guaraná antarctica" não é a cerveja Antarctica Sub Zero, e "água" não é a Coca de "Refrigerantes e Águas".
+ */
+internal fun surelyIs(text: String, product: Product, ctx: OrderTurnContext): Boolean {
+    // "Opa" sozinho pode ser a Opa Bier.
+    val said = tokens(withZero(text)).let { all -> all.filterNot { it in NOT_A_NAME }.ifEmpty { all } }
+    val labels = ctx.catalog.variants.filter { it.productId == product.id && it.active }.map { it.label }
+    val name = tokens(withoutSize(withZero(product.name))).filterNot { it in NOT_A_NAME }
+    val group = tokens(ctx.catalog.category(product.categoryId)?.name.orEmpty()).filterNot { it in NOT_A_NAME }
+    val own = tokens(withZero(product.name)) + labels.flatMap { tokens(withZero(it)) } + zeroWords(product, labels) + (if (group.size == 1) group else emptyList())
+    val kinds = (name + if (group.size == 1) group else emptyList()).filter(::isKind)
+    val otherKind = kinds.isNotEmpty() && said.any { word -> isKind(word) && kinds.none { sameKind(word, it) } && own.none { isSame(word, it) } }
+    return !otherKind && said.any { word -> own.any { sameOrSlip(word, it) } }
+}
+
+/** O cadastro garante que não tem? "0,0%" fala do álcool, nunca do açúcar. */
+private fun guarantees(texts: List<String>, avoided: Set<String>): Boolean =
+    texts.any { saysWithout(tokens(if (avoided == ALCOHOL) ZERO_ZERO.replace(it, " zero ") else it), avoided) }
+
 private fun saysWithout(product: List<String>, avoided: Set<String>): Boolean =
     // "Zero açúcar" não diz nada do álcool.
     product.indices.any { i -> product[i] == "zero" && AVOIDED.none { it != avoided && product.getOrNull(i + 1) in it } } || product.zipWithNext().any { (a, b) -> a == "sem" && b in avoided }
 
 /** O tamanho no cadastro não é nome: "Carvão 3 kg" é o carvão. O número da "Cachaça 51 965 ml" fica. */
 private fun withoutSize(name: String): String = SIZE.replace(name, " ")
+
+/** "Zero álcool" e "zero açúcar" viram uma palavra na busca: "açúcar" sozinho não pode achar a Coca Zero Açúcar. */
+private val ZERO_ALCOHOL = Regex("\\bzero\\s+(de\\s+)?[aáAÁ]lcool\\b", RegexOption.IGNORE_CASE)
+private val ZERO_SUGAR = Regex("\\bzero\\s+(de\\s+)?a[cçCÇ][uúUÚ]car\\b", RegexOption.IGNORE_CASE)
+
+internal fun withZero(text: String): String =
+    ZERO_SUGAR.replace(ZERO_ALCOHOL.replace(ZERO_ZERO.replace(text, " zero "), "zeroalcool"), "zeroacucar")
+
+/**
+ * O que o cadastro garante com outras palavras: "Heineken 0,0%" e "Itaipava sem álcool" são zero, "Coca-Cola Sem Açúcar" também. Bebida com
+ * álcool que só diz "zero açúcar" não responde a "cerveja zero".
+ */
+internal fun zeroWords(product: Product, labels: List<String>): List<String> {
+    val texts = labels + product.name
+    val alcohol = guarantees(texts, ALCOHOL)
+    val sugar = guarantees(texts, SUGAR) || texts.any { "sugarfree" in tokens(it) }
+    return listOfNotNull("zero".takeIf { alcohol || (sugar && !product.isAlcoholic) }, "zeroalcool".takeIf { alcohol }, "zeroacucar".takeIf { sugar })
+}
 
 /** Cada item da frase; o número que faz parte do nome ("Cachaça 51") não separa. */
 private fun items(said: List<String>, name: List<String>): List<List<String>> {
@@ -148,9 +217,10 @@ private fun extraFor(said: List<String>, name: List<String>, main: List<String>,
     return when {
         others.any { it in VERSIONS || it in OTHER_BRANDS } -> Extra.NOT_SOLD
         // "Suco de uva" só achou a Fanta Uva: o sabor bate, o tipo e a marca não.
-        justBefore(said, said.indexOfFirst { it in VERSIONS })?.let(::isKind) == true && onlyTheFlavor(said, main) -> Extra.UNKNOWN
+        // "Antarctica 0 álcool" só achou a Itaipava sem álcool.
+        onlyTheFlavor(said, main) && (before.isNotEmpty() || justBefore(said, said.indexOfFirst { it in VERSIONS })?.let(::isKind) == true) -> Extra.UNKNOWN
         swapped && main[place - 1] !in after -> Extra.UNKNOWN
-        others.any { it !in catalogWords } -> if (whole || after.any { names(it) && !isKind(it) && group.none { topic -> same(it, topic) } }) Extra.UNKNOWN else Extra.NOT_SOLD
+        others.any { it !in catalogWords } -> Extra.UNKNOWN
         // "Skol brahma heineken": as outras palavras são outros produtos da loja.
         others.isNotEmpty() -> Extra.NONE
         // "Malzbier da brahma": a marca é a certa, o produto não.
@@ -166,7 +236,7 @@ private fun justBefore(said: List<String>, i: Int): String? = said.take(maxOf(i,
 /** Do nome, o cliente só escreveu o sabor ou a versão, e ficou faltando a marca. */
 private fun onlyTheFlavor(said: List<String>, name: List<String>): Boolean {
     val (written, unsaid) = name.filterNot { part -> part.any(Char::isDigit) }.partition { part -> said.any { sameOrSlip(it, part) } }
-    return written.isNotEmpty() && written.all { it in VERSIONS } && unsaid.any { it !in VERSIONS && !isKind(it) }
+    return written.isNotEmpty() && written.all { it in VERSIONS || AVOIDED.any { avoided -> it in avoided } } && unsaid.any { it !in VERSIONS && !isKind(it) }
 }
 
 /** O cliente escreveu a marca certa, com conversa em volta: "quanto custa a brahma" não é erro de escrita. */
@@ -177,9 +247,12 @@ internal fun wroteTheName(text: String, product: Product): Boolean {
     return brand.any(said::contains) && !onlyTheFlavor(said, brand) && brand.none { part -> part !in said && said.any { it !in NOT_A_NAME && it !in brand && sameOrSlip(it, part) } }
 }
 
+private fun isSame(word: String, target: String): Boolean =
+    same(word, target) || ADEGA_EQUIVALENTS.any { kinds -> kinds.any { same(word, it) } && kinds.any { same(target, it) } }
+
 /** "Cila" é "cola" e "bramha" é "brahma". Uma letra; duas só em palavra comprida. */
 private fun sameOrSlip(word: String, target: String): Boolean {
     val shorter = minOf(word.length, target.length)
     val limit = if (shorter >= 6) 2 else if (shorter >= 3) 1 else 0
-    return same(word, target) || ADEGA_EQUIVALENTS.any { word in it && target in it } || (limit > 0 && editDistance(word, target, limit) <= limit)
+    return isSame(word, target) || (limit > 0 && editDistance(word, target, limit) <= limit)
 }

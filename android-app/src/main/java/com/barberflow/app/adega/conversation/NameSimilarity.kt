@@ -4,17 +4,21 @@ import java.text.Normalizer
 import java.util.Locale
 
 /*
- * Compara o que o cliente escreveu com os nomes do cardápio. Kotlin puro, sem nada do app: Adega, Rango, Barber e Salão
+ * Compara o que o cliente escreveu com os nomes do cardápio. Kotlin puro, sem nada do app (a única marca citada é a [SUB_ZERO]): Adega, Rango, Barber e Salão
  * usam cópias deste arquivo (só a linha do pacote muda). Não sabe de estoque, preço, idade nem horário.
  * Regras e casos: docs/adega/busca-por-nome-0456.md e NameSimilarityCases.kt.
  */
 
-/** Um item: nome, tipo como a loja escreveu ("Cervejas", "Pastéis") e outros textos (descrição, opções). */
+/**
+ * Um item: nome, tipo como a loja escreveu ("Cervejas", "Pastéis"), outros textos (descrição, opções) e palavras que valem como parte do
+ * nome sem estarem escritas nele ("zero" para "sem álcool").
+ */
 data class NameEntry(
     val id: String,
     val name: String,
     val group: String,
     val extraTexts: List<String> = emptyList(),
+    val alsoNamed: List<String> = emptyList(),
 )
 
 /** Resultado da busca. As listas vêm na ordem para mostrar. */
@@ -131,7 +135,7 @@ private fun repeatWithout(text: String, stops: Set<String>): List<String> {
 }
 
 /** Na Antarctica Sub Zero o "zero" é a marca, e ela tem álcool: quem pede "cerveja zero" não pode recebê-la. */
-private val SUB_ZERO = Regex("\\bsub[\\s-]*zero\\b")
+private val SUB_ZERO = Regex("\\bsub[\\s-]*(zero|0)\\b")
 
 internal fun tokens(text: String): List<String> =
     SUB_ZERO.replace(COMBINING_MARKS.replace(Normalizer.normalize(text, Normalizer.Form.NFD), "").lowercase(Locale.ROOT), "subzero")
@@ -168,7 +172,7 @@ private class Item(val entry: NameEntry, synonyms: Synonyms) {
     private val nameTokens = tokens(entry.name)
     private val sideStart = nameTokens.indexOf("com").let { if (it <= 0) nameTokens.size else it }
     val whole = synonyms.apply(nameTokens.filterNot { it in CONNECTORS })
-    val main = positive(synonyms.apply(content(nameTokens.take(sideStart))))
+    val main = positive(synonyms.apply(content(nameTokens.take(sideStart)))) + entry.alsoNamed
     val side = positive(synonyms.apply(content(nameTokens.drop(sideStart))))
     private val groupTokens = tokens(entry.group)
     val topics = positive(synonyms.apply(content(groupTokens)))

@@ -32,10 +32,6 @@ class MissingProductTest {
         },
     )
 
-    private companion object {
-        val BRANDS = setOf("Coca-Cola", "Brahma", "Budweiser", "Fanta Laranja", "Monster Mango")
-    }
-
     private fun reply(state: OrderConversationState, text: String) = machine.handle(state, OrderInput(text), ctx) as OrderDecision.Reply
     private fun walk(vararg texts: String) = texts.fold(OrderConversationState(orderKey = "k")) { state, text -> reply(state, text).next }
 
@@ -48,7 +44,10 @@ class MissingProductTest {
     fun theScreensAreTheOnesTheTestNames() =
         assertEquals(listOf(OrderStep.MAIN_MENU, OrderStep.CATEGORY, OrderStep.PRODUCT, OrderStep.CART), screens.map { it.second.step })
 
-    /** Propriedade: nome da loja + palavra que ela não tem = "não achei" primeiro, e o primeiro oferecido divide o nome com o pedido. */
+    /**
+     * Propriedade: nome da loja + sabor ou versão que ela não tem = "não achei" primeiro. Com palavra que ninguém conhece ("vodka absolut"), mostra
+     * o parecido sem negar nem afirmar.
+     */
     @Test
     fun aNameTheStoreDoesNotHaveIsSaidBeforeAnythingAlike() {
         val alike = mapOf(
@@ -56,14 +55,15 @@ class MissingProductTest {
             "vodka" to "Vodka Smirnoff", "gin" to "Gin Tanqueray", "whisky" to "Whisky Red Label", "cachaça" to "Cachaça 51", "monster" to "Monster Mango",
             "batata" to "Batata Ruffles queijo", "coca cola" to "Coca-Cola", "brahma" to "Brahma", "budweiser" to "Budweiser", "gelo de" to "Gelo de coco",
         )
-        val missing = listOf("maracujá", "uva", "melancia", "absolut", "beefeater", "velho barreiro", "jack daniels", "pringles", "duplo malte", "cherry", "rosé", "kuat")
+        val versions = listOf("maracujá", "uva", "melancia", "duplo malte", "cherry", "rosé")
+        val missing = versions + listOf("absolut", "beefeater", "velho barreiro", "jack daniels", "pringles", "kuat")
         val asks = listOf("%s", "tem %s?", "boa noite, me vê %s", "vou querer %s", "quero 2 %s")
         for ((name, state) in screens) for ((known, product) in alike) for (other in missing) for (ask in asks) {
             val text = ask.format("$known $other")
             val shown = formatter.format(requireNotNull(reply(state, text).reply))
             val label = "$name: $text -> $shown"
-            // Marca certa e uma palavra que ninguém conhece ("brahma pringles"): diz só que é o mais próximo.
-            assertTrue(label, shown.startsWith("😕 Não achei") || (product in BRANDS && shown.startsWith("🤔 O mais próximo que temos é")))
+            assertEquals(label, other in versions, shown.startsWith("😕 Não achei"))
+            if (other !in versions) assertTrue(label, shown.startsWith("🤔 O mais próximo que temos é") || shown.startsWith("🤔 Não entendi bem. É uma dessas opções?"))
             assertFalse(label, "quis dizer" in shown || "Achei:" in shown)
             assertTrue(label, product in shown)
             assertFalse(label, known == "gelo de" && "Carvão — " in shown)
@@ -187,8 +187,11 @@ class MissingProductTest {
 
     @Test
     fun askedInOtherWordsForWhatIsNotSold() {
-        for (text in listOf("brahma 0.0", "corona 0,0", "malzbier brahma", "duplo malte brahma", "cerveja amstel", "cerveja itaipava", "cerveja artesanal")) {
+        for (text in listOf("brahma 0.0", "corona 0,0", "malzbier brahma", "duplo malte brahma", "cerveja artesanal")) {
             for ((name, state) in screens) assertTrue("$name: $text", formatter.format(reply(state, text).reply!!).startsWith("😕 Não achei exatamente"))
+        }
+        for (text in listOf("cerveja amstel", "cerveja itaipava")) for ((name, state) in screens) {
+            assertTrue("$name: $text", formatter.format(reply(state, text).reply!!).startsWith("🤔 Não entendi bem. É uma dessas opções?"))
         }
         for (text in listOf("absolut vodka", "beefeater gin")) assertTrue(text, "O mais próximo que temos" in formatter.format(reply(menu, text).reply!!))
         // Na tela da embalagem, outro sabor ou versão também é outro pedido; o mesmo nome repete a pergunta.
@@ -305,6 +308,28 @@ class MissingProductTest {
         }
     }
 
+    /** Loja com muitas cervejas: a zero vem depois das que cabem na lista e mesmo assim é ela a resposta. */
+    @Test
+    fun theZeroIsFoundAmongManyBeers() {
+        val common = listOf("Skol lata 350 ml", "Brahma lata 350 ml", "Budweiser", "Stella Artois", "Heineken long neck 330 ml", "Amstel", "Corona", "Antarctica Sub Zero lata 350 ml", "Skol Beats Zero Açúcar").map { it to "ce" }
+        val sodas = listOf("Coca-Cola lata 350 ml", "Coca-Cola 600 ml", "Coca-Cola 1 L", "Coca-Cola 1,5 L", "Coca-Cola 2 L", "Guaraná Antarctica 2 L", "Fanta Laranja 2 L", "Fanta Uva 2 L", "Sprite 2 L", "Água sem gás 500 ml").map { it to "re" }
+        fun check(products: List<Pair<String, String>>, texts: List<String>, wanted: String?) {
+            val shop = fixture.context(catalog = catalogOf(*products.toTypedArray()), customer = fixture.confirmedCustomer())
+            for ((name, state) in screens) for (text in texts) {
+                val said = OrderReplyFormatter(true, shop.catalog).format(requireNotNull((machine.handle(state, OrderInput(text), shop) as OrderDecision.Reply).reply))
+                assertEquals("$name $wanted: $text -> $said", wanted == null, "Não achei" in said)
+                if (wanted != null) assertTrue("$name $wanted: $text -> $said", wanted in said)
+                assertFalse("$name $wanted: $text -> $said", Regex("(Achei:|quis dizer|temos é) \\*(Antarctica Sub|Skol Beats)").containsMatchIn(said))
+            }
+        }
+        val beer = listOf("cerveja zero", "tem cerveja zero", "me vê uma cerveja zero", "cerveja zero gelada", "cerveja zero álcool", "cerveja 0,0", "cerveja 0 álcool", "CERVEJA ZERO ÁLCOOL", "estou dirigindo quero cerveja zero álcool", "cerveja zero pra hoje")
+        for (zero in listOf("Heineken 0,0% lata 350 ml", "Itaipava sem álcool", "Budweiser Zero")) check(common + (zero to "ce") + sodas, beer, zero)
+        check(common + sodas, beer, null)
+        val soda = listOf("refrigerante zero", "tem refri zero", "refrigerante zero açúcar", "coca zero", "coca zero açúcar", "coca zero pra hoje", "quanto custa coca zero")
+        for (zero in listOf("Coca-Cola Sem Açúcar 2 L", "Coca-Cola Zero", "Coca-Cola Zero Açúcar lata 350 ml")) check(common + sodas + (zero to "re"), soda, zero)
+        check(common.dropLast(1) + sodas, soda, null)
+    }
+
     /** A Sub Zero tem álcool: quem pede zero não pode recebê-la como resposta, com ou sem uma cerveja sem álcool à venda. */
     @Test
     fun subZeroIsNotAlcoholFree() {
@@ -363,6 +388,30 @@ class MissingProductTest {
             }
         }
         assertTrue("negados ${denied.size} de ${all.size}:\n" + denied.joinToString("\n"), denied.isEmpty())
+    }
+
+    @Test
+    fun foundIsOnlySaidWhenNothingContradictsIt() {
+        val shop = fixture.context(catalog = catalogOf("Antarctica Sub Zero lata 350 ml" to "ce", "Skol" to "ce", "Brahma" to "ce", "Coca-Cola 2 L" to "re", "Smirnoff" to "de", "Batata Ruffles" to "pe"), customer = fixture.confirmedCustomer())
+        fun shown(state: OrderConversationState, text: String) = OrderReplyFormatter(true, shop.catalog).format(requireNotNull((machine.handle(state, OrderInput(text), shop) as OrderDecision.Reply).reply))
+        for ((name, state) in screens) {
+            for (text in listOf("guaraná antarctica", "boa noite quero pedir guaraná antarctica", "refrigerante guaraná antarctica", "beleza água", "500 ml de água", "brahma 0", "skol 0")) {
+                assertFalse("$name: $text -> ${shown(state, text)}", "Achei:" in shown(state, text))
+            }
+            for (text in listOf("skol", "cerveja skol", "breja brahma", "vodka smirnoff", "salgadinho ruffles", "refri coca", "2 coca", "me vê uma brahma aí", "sub zero")) {
+                assertFalse("$name: $text -> ${shown(state, text)}", "Não achei" in shown(state, text))
+            }
+            for (text in listOf("skol", "cerveja skol", "vodka smirnoff", "refri coca", "2 coca", "sub zero")) assertTrue("$name: $text -> ${shown(state, text)}", "Achei:" in shown(state, text))
+        }
+    }
+
+    /** A trava olha o cardápio inteiro, não só os cinco parecidos, e não confunde "coco" com "coca" nem "com gás" com "sem gás". */
+    @Test
+    fun someProductServesLooksAtTheWholeMenu() {
+        val beers = listOf("Skol", "Brahma", "Budweiser", "Stella Artois", "Amstel", "Corona").map { it to "ce" }
+        val shop = fixture.context(catalog = catalogOf(*(beers + listOf("Heineken 0,0% lata" to "ce", "Água sem gás 500 ml" to "re", "Coca-Cola 2 L" to "re", "Red Bull" to "re")).toTypedArray()), customer = fixture.confirmedCustomer())
+        for (text in listOf("cerveja zero pra gestante", "cerveja 0,0", "cerveja zero álcool", "água s/ gás", "coca 2 litros", "heineken zero")) assertTrue(text, someProductServes(text, shop))
+        for (text in listOf("água de coco", "água com gás", "coca zero", "skol zero", "coca zero açúcar", "suco de uva", "cerveja zero açúcar", "opa")) assertFalse(text, someProductServes(text, shop))
     }
 
     @Test
