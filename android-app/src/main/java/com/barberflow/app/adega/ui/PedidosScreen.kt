@@ -898,7 +898,7 @@ internal fun buildActivationBanner(
 internal fun waitingClientsText(waiting: List<WaitingForStore>): String? = when (waiting.size) {
     0 -> null
     1 -> "${waiting.single().name} quer falar com você"
-    else -> "${waiting.size} clientes querem falar com você"
+    else -> "${waiting.size} conversas esperando você"
 }
 
 @Composable

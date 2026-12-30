@@ -473,7 +473,7 @@ internal fun ClientesTela(
         val id = editarClienteId
         if (editarAberto && id != null) remocaoAoVivo(db, id).distinctUntilChanged() else emptyFlow()
     }.collectAsState(initial = null)
-    // Nomes dos bairros só para o resumo do cadastro (endereço salvo) na folha de editar.
+    // Nomes dos bairros só para o endereço salvo, na ficha e na folha de editar.
     val bairros by remember(db) { distinctSafeDatabaseFlow({ db.store().neighborhoodsFlow() }) }.collectAsState(initial = emptyList())
     val nomesDosBairros = remember(bairros) { neighborhoodLabelsById(bairros) }
     LaunchedEffect(carregando, editarAberto, editarClienteId, clienteEmEdicao == null) {
@@ -805,7 +805,7 @@ internal fun ClientesTela(
 
     if (detalheChave != null && linhaDoDetalhe != null) {
         val linha = linhaDoDetalhe
-        val detalhe = remember(linha, data.clients, data.messagingBindings, data.conversations, nowEpochMs, roboAgora, conversasLidas) {
+        val detalhe = remember(linha, data.clients, data.messagingBindings, data.conversations, nowEpochMs, roboAgora, conversasLidas, nomesDosBairros) {
             montarDetalhe(
                 linha = linha,
                 clients = data.clients,

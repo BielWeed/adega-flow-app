@@ -18,7 +18,7 @@ import com.barberflow.app.instalacao.podeLigarRobo
 internal data class ResultadoRobo(val mensagem: String, val aviso: Boolean)
 
 /**
- * A chave geral do robô num lugar só (Instalação e Clientes escrevem pela mesma porta). É exatamente o que a Instalação
+ * A chave geral do robô num lugar só (Instalação, Clientes e o guia "Ligar o robô" desligam pela mesma porta). É exatamente o que a Instalação
  * fazia ao tocar na chave, com os mesmos textos: a mesma escrita em `paused` (que também zera as quedas e apaga o aviso de
  * parada), o vigia e o serviço em primeiro plano do APK. Nunca mexe no termo aceito (`operationalEnabled`) nem em
  * `bot_settings.paused`, e não para o serviço em primeiro plano: quem confere isso é o `KeepAlive.reconcile`.

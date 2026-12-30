@@ -9,6 +9,7 @@ import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
 import android.os.PowerManager
+import android.os.SystemClock
 import android.provider.Settings
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -204,15 +205,26 @@ class RoboGuiaScreenTest : ShellHarness() {
             guideWithBusiness.doesNotShow("Instalar WhatsApp Business")
 
             // Tudo pronto: dá para desligar daqui, com a mesma pergunta de Clientes.
+            var tapAt = 10_000L
+            rapidTapClock = { tapAt }
             guideWithBusiness.click("Desligar o robô")
             guideWithBusiness.shows("Desligar o robô para todos?")
+            // Toque duplo: o segundo não pode confirmar.
+            tapAt += 200L
+            guideWithBusiness.click("Desligar")
+            assertFalse(settings.paused)
+            guideWithBusiness.shows("Desligar o robô para todos?")
+            tapAt += 600L
             guideWithBusiness.click("Cancelar")
             assertFalse(settings.paused)
+            tapAt += 600L
             guideWithBusiness.click("Desligar o robô")
+            tapAt += 600L
             guideWithBusiness.click("Desligar")
             guideWithBusiness.shows("Falta só ligar o robô.", "Ligar o robô agora")
             assertTrue(settings.paused)
         } finally {
+            rapidTapClock = SystemClock::uptimeMillis
             ActivationRuntime.resetForTest()
             settings.setListenerConnected(false)
             keysDir?.deleteRecursively()

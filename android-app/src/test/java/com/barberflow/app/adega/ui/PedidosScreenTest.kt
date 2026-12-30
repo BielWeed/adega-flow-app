@@ -74,14 +74,14 @@ class PedidosScreenTest : ShellHarness() {
     fun `who asked for the store shows in orders and opens the waiting list`() {
         assertEquals(null, waitingClientsText(emptyList()))
         val one = WaitingForStore("c", null, "Ana Paula", null)
-        assertEquals("2 clientes querem falar com você", waitingClientsText(listOf(one, one)))
+        assertEquals("2 conversas esperando você", waitingClientsText(listOf(one, one)))
         runBlocking {
             db.dao().saveMessagingBinding(
                 MessagingBindingEntity(chatAna, "Ana Zap", "cli-ana", paused = false, lastSeenAt = twoMinutesBeforeNow, attentionReason = "HUMAN"),
             )
             db.dao().saveConversation(ConversationSessionEntity(chatAna, "cli-ana", "HANDOFF", twoMinutesBeforeNow, "k-ana"))
         }
-        val activity = launch()
+        val activity = launch(null)
         activity.shows("Ana Paula quer falar com você")
         activity.click("Ana Paula quer falar com você")
         activity.shows("Com você")

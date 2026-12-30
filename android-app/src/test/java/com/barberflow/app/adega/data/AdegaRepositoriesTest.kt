@@ -157,6 +157,19 @@ class AdegaRepositoriesTest {
     }
 
     @Test
+    fun `pausing the last pickup place in the form lets the switch bring the same one back`() = runBlocking {
+        val repo = RoomStoreRepository(db)
+        val balcao = Neighborhood("r1", "Retirar no balcão", deliveryFeeCents = 0L, active = false, isPickup = true, sortOrder = 5)
+        val deposito = Neighborhood("r2", "Retirar no depósito", deliveryFeeCents = 0L, isPickup = true, sortOrder = 9)
+        listOf(balcao, deposito).forEach { repo.saveNeighborhood(it) }
+
+        repo.saveNeighborhood(deposito.copy(active = false))
+        assertTrue(repo.neighborhoods().none { it.active })
+        repo.setPickup(true)
+        assertEquals(listOf("r2"), repo.neighborhoods().filter { it.active }.map { it.id })
+    }
+
+    @Test
     fun `confirmAge18 does not overwrite first timestamp`() = runBlocking {
         assertFalse(customerRepo.confirmAge18("inexistente", 1_000L))
         assertFalse(customerRepo.markLgpdNoticeShown("inexistente", 1_000L))

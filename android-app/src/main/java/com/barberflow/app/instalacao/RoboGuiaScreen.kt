@@ -86,6 +86,7 @@ import com.barberflow.app.messaging.rememberAskAlertsPermission
 import com.barberflow.app.messaging.setPausedByOwner
 import com.barberflow.app.messaging.UNSUPPORTED_ANDROID_ROBOT_MESSAGE
 import com.barberflow.app.messaging.isAndroidSupportedForRobot
+import com.barberflow.app.ui.RapidTapGuard
 import com.barberflow.app.ui.finishDespiteRotation
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -509,23 +510,53 @@ fun RoboGuiaScreen(
     // A mesma porta e a mesma confirmação da chave de Clientes. O token de ligar segura os dois botões durante a gravação.
     var confirmandoDesligar by rememberSaveable { mutableStateOf(false) }
     var erroDesligar by rememberSaveable { mutableStateOf<String?>(null) }
+    val toqueDesligar = remember { RapidTapGuard() }
+    // Ao girar, o estado é relido e pode passar por outro antes de voltar: só fecha a pergunta se o robô parou de responder já nesta tela.
+    var viuRespondendo by remember { mutableStateOf(false) }
+    LaunchedEffect(progresso.estadoFinal) {
+        if (progresso.estadoFinal == EstadoFinalRoboGuia.RESPONDENDO) {
+            viuRespondendo = true
+        } else if (viuRespondendo) {
+            confirmandoDesligar = false
+            erroDesligar = null
+        }
+    }
+    LaunchedEffect(actionState.resultadoDesligar, visitId) {
+        val entrega = actionState.resultadoDesligar ?: return@LaunchedEffect
+        actionState.resultadoDesligar = null
+        if (entrega.visitId == visitId) pausado = entrega.value
+    }
+    LaunchedEffect(actionState.erroDesligar, visitId) {
+        val entrega = actionState.erroDesligar ?: return@LaunchedEffect
+        actionState.erroDesligar = null
+        if (entrega.visitId == visitId) erroDesligar = entrega.value
+    }
     val desligar: () -> Unit = desligar@{
         if (actionState.ligandoRobo) return@desligar
         val token = actionState.nextLigarToken()
         actionState.ligandoRobo = true
+        actionState.resultadoDesligar = null
+        actionState.erroDesligar = null
         erroDesligar = null
         val job = scope.launch {
             try {
-                pausado = finishDespiteRotation {
-                    withContext(Dispatchers.IO) {
-                        desligarRobo(appContext)
-                        settings.paused
+                // Pelo actionState: se o celular girar durante a gravação, a tela nova ainda recebe o resultado ou o erro.
+                finishDespiteRotation {
+                    try {
+                        val agora = withContext(Dispatchers.IO) {
+                            desligarRobo(appContext)
+                            settings.paused
+                        }
+                        actionState.resultadoDesligar = RoboGuiaVisitDelivery(visitId, agora)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        actionState.erroDesligar =
+                            RoboGuiaVisitDelivery(visitId, "Não foi possível desligar agora. Tente de novo.")
                     }
                 }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                erroDesligar = "Não foi possível desligar agora. Tente de novo."
+            } finally {
+                actionState.releaseLigar(token)
             }
         }
         job.invokeOnCompletion { actionState.releaseLigar(token) }
@@ -551,10 +582,15 @@ fun RoboGuiaScreen(
         ConfirmarDesligarDialogo(
             habilitado = !backBlocked,
             onConfirmar = {
-                confirmandoDesligar = false
-                desligar()
+                toqueDesligar.tap {
+                    confirmandoDesligar = false
+                    desligar()
+                }
             },
-            onCancelar = { confirmandoDesligar = false },
+            onCancelar = {
+                toqueDesligar.screenChanged()
+                confirmandoDesligar = false
+            },
             mensagem = ClientesTextos.DESLIGAR_MENSAGEM_NO_GUIA,
         )
     }
@@ -654,7 +690,15 @@ fun RoboGuiaScreen(
                             title = "Pronto! O robô está respondendo seus clientes.",
                         )
                         OutlinedButton(
-                            onClick = { if (!backBlocked) confirmandoDesligar = true },
+                            onClick = {
+                                if (!backBlocked) {
+                                    toqueDesligar.tap {
+                                        // Evita que o segundo toque confirme "Desligar" no diálogo que acabou de abrir.
+                                        toqueDesligar.screenChanged()
+                                        confirmandoDesligar = true
+                                    }
+                                }
+                            },
                             enabled = !backBlocked,
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -982,6 +1026,8 @@ internal class RoboGuiaActionState {
     var erroTermo: RoboGuiaVisitDelivery<Pair<String, Int?>>? by mutableStateOf(null)
     var resultadoLigar: RoboGuiaVisitDelivery<LigarRoboResultado>? by mutableStateOf(null)
     var erroLigar: RoboGuiaVisitDelivery<String>? by mutableStateOf(null)
+    var resultadoDesligar: RoboGuiaVisitDelivery<Boolean>? by mutableStateOf(null)
+    var erroDesligar: RoboGuiaVisitDelivery<String>? by mutableStateOf(null)
 
     private val lock = Any()
     private var termoToken: Long = 0L
