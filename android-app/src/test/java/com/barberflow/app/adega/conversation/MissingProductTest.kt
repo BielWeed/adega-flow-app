@@ -223,12 +223,49 @@ class MissingProductTest {
     @Test
     fun aKindOfProductWithTalkAroundIsNotMissing() {
         for ((name, state) in screens) for (kind in listOf("gelo", "carvão", "água", "cerveja", "vodka", "vinho", "gin")) {
-            for (way in listOf("%s véi", "%s bb", "%s dnv", "meu %s acabou", "meu %s acabou todo", "%s por favor", "tem %s aí", "muito boa noite %s")) {
+            for (way in listOf("%s véi", "%s bb", "%s dnv", "%s trincandooo", "%s a de sempre", "meu %s acabou", "meu %s acabou todo", "%s por favor", "tem %s aí", "muito boa noite %s")) {
                 val shown = formatter.format(requireNotNull(reply(state, way.format(kind)).reply))
                 assertFalse("$name: ${way.format(kind)} -> $shown", "Não achei" in shown || "Que bom que gostou" in shown || "não entendi.*" in shown)
             }
         }
         assertTrue("O mais próximo que temos é *Carvão*" in formatter.format(reply(menu, "carvão vegetal").reply!!))
+    }
+
+    /** Loja em que só alguns nomes trazem o tipo: "Cerveja Amstel" ao lado de "Skol". */
+    private val mixed = fixture.context(
+        catalog = catalogOf(
+            "Skol" to "ce", "Brahma" to "ce", "Cerveja Amstel" to "ce", "Itaipava sem álcool" to "ce", "Vodka Smirnoff" to "de", "Whisky Red Label" to "de",
+            "Coca-Cola" to "re", "Guaraná Antarctica" to "re", "Energético Red Bull" to "re", "Gelo de coco" to "ge", "Carvão" to "ge", "Açúcar União" to "pe",
+        ),
+        customer = fixture.confirmedCustomer(),
+    )
+    private val mixedFormatter = OrderReplyFormatter(true, mixed.catalog)
+    private fun mixedReply(state: OrderConversationState, text: String) =
+        mixedFormatter.format(requireNotNull((machine.handle(state, OrderInput(text), mixed) as OrderDecision.Reply).reply))
+
+    @Test
+    fun aKindShowsEveryProductOfItEvenWhenOnlyOneSaysTheKindInItsName() {
+        for (way in listOf(
+            "quero %s pro churrasco", "quanto ta a %s", "me vê uma %s patrão", "umas %s pra hoje", "%s mais barata", "muito boa noite %s", "%s troco pra 50", "%s pago no pix",
+            "%s rapidinho", "%s não demora", "%s chegando aqui em 20 min", "adoro %s",
+        )) {
+            val shown = mixedReply(menu, way.format("cerveja"))
+            for (beer in listOf("Skol", "Brahma", "Cerveja Amstel")) assertTrue("$way -> $shown", beer in shown)
+            assertFalse("$way -> $shown", "Não achei" in shown || "quis dizer" in shown)
+        }
+        for (text in listOf("cerveja sem álcool parceiro", "cerveja sem álcool pra minha mulher", "cerveja itaipava sem álcool pra hoje", "tem açúcar irmão", "smirnoff e açúcar")) {
+            assertFalse("$text -> ${mixedReply(menu, text)}", "Não achei" in mixedReply(menu, text))
+        }
+        assertFalse("Não achei" in mixedReply(menu, "energético red bull pra hoje"))
+    }
+
+    @Test
+    fun theOtherBrandIsNeverFound() {
+        for (text in listOf("pepsi cola", "white label", "blue label", "green label", "johnnie walker blue label", "cerveja antarctica", "soda antarctica", "tônica antarctica", "tubaína antarctica")) {
+            for ((name, state) in screens) for (shown in listOf(formatter.format(reply(state, text).reply!!), mixedReply(state, text))) {
+                assertFalse("$name: $text -> $shown", "Achei:" in shown || "quis dizer" in shown)
+            }
+        }
     }
 
     @Test

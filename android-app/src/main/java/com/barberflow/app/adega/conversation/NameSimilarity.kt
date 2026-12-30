@@ -329,7 +329,10 @@ private class Search(private val items: List<Item>, words: List<String>, detailW
         return NameMatch.Maybe(alike.take(MAX_MAYBE).map { it.item.entry.id })
     }
 
-    private fun namedWords(hit: Hit): Set<Int> = required.indices.filter { maxOf(hit.mainLevels[it], hit.sideLevels[it]) >= Level.CLOSE }.toSet()
+    /** Palavras do pedido que são deste item: do nome ou da categoria de um assunto só ("Skol" é cerveja; "Gelo e Carvão" não diz qual). */
+    private fun namedWords(hit: Hit): Set<Int> = required.indices.filter { i ->
+        maxOf(hit.mainLevels[i], hit.sideLevels[i]) >= Level.CLOSE || (hit.item.topics.size == 1 && hit.item.topics.any { same(required[i], it) })
+    }.toSet()
 
     /** Palavra escrita certa em outro produto não é erro de escrita deste: "coco" (Gelo de coco) não é "coca". */
     private fun lacks(hit: Hit): Boolean = required.withIndex().any { (i, word) ->

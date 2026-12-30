@@ -229,6 +229,8 @@ private val SENTENCE_END = Regex("[,.;:!()\\n]+")
 
 private val PLAIN_DETAILS = (ADEGA_DETAIL_WORDS + setOf("com", "sem", "dos", "das", "para")).map(::plain).toSet()
 
+private val KIND_WORDS = KINDS_OF_PRODUCT.flatMap { listOf(it, it + "s") }.map(::plain).toSet()
+
 /** Verbo no passado não é marca: "meu gelo acabou". */
 internal fun isPastVerb(word: String): Boolean = plain(word).let { it in HAPPENED || (PAST.matches(it) && it != "itaipava") }
 
@@ -284,7 +286,9 @@ private fun onlyProduct(said: List<String>, products: Set<String>): Int? {
 
 /** Elogio do próprio produto. "Que bom skol então" e "adorei o atendimento brahma" têm um produto solto: é pedido. */
 private fun isPraise(said: List<String>, products: Set<String>): Boolean {
-    val product = onlyProduct(said, products) ?: return false
+    // "Adoro cerveja" também fala de produto, mesmo sem nome.
+    val known = if (said.any(products::contains)) products else products + KIND_WORDS
+    val product = onlyProduct(said, known) ?: return false
     val before = said.getOrNull(product - 1)
     if (BEST in said && BEST !in products && BEST_OF.any(said::has)) return product < 0 || product == said.indexOf(BEST) + 1 || before in THE
     val great = GREAT.filter { it.none(products::contains) && said.has(it) }

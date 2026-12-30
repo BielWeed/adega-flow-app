@@ -27,7 +27,8 @@ private val CLAUSE = Regex("[,.;:!?()\\n]+")
 private val NAME_ENDS = setOf(
     "e", "ou", "pra", "pro", "pras", "pros", "para", "p", "que", "q", "porque", "pq", "se", "por", "em", "no", "na", "nos", "nas", "ate", "antes", "depois",
     "ta", "tao", "esta", "estao", "ja", "hoje", "agora", "amanha", "aqui", "ai", "la", "por", "quanto", "qual", "eh", "entao", "ainda", "urgente", "logo",
-    "nesse", "nessa", "neste", "nesta", "desse", "dessa", "daqui", "comigo", "mesmo", "tem", "vai", "sai", "voces", "vcs", "voce", "vc", "entrega", "entregam", "custa", "faz", "vem", "meu", "minha",
+    "nesse", "nessa", "neste", "nesta", "desse", "dessa", "daqui", "comigo", "mesmo", "tem", "vai", "sai", "voces", "vcs", "voce", "vc", "entrega", "entregam", "troco", "pago", "pagar", "pagamento", "pix", "cartao", "dinheiro", "debito", "credito", "endereco", "nao", "demora",
+    "chegando", "rapidinho", "rapido", "rapidao", "urgente", "favor", "custa", "faz", "vem", "meu", "minha",
 )
 
 /** No meio do nome, mas não são nome: "skol bem gelada", "vodka mais barata". */
@@ -36,26 +37,32 @@ private val NOT_A_NAME = setOf(
     "geladinho", "geladinhas", "geladinhos", "geladissima", "barato", "barata", "baratos", "baratas", "baratinha", "baratinho", "promocao", "grande",
     "grandes", "pequeno", "pequena", "pequenas", "pequenos", "normal", "comum", "boa", "bom", "moco", "moca", "amigo", "amiga", "chefe", "mano", "vcs",
     "sem", "outra", "outro", "duzia", "duas", "dois", "tres", "quatro", "cinco", "seis", "sete", "oito", "nove", "dez", "onze", "doze", "vinte", "meia",
-    "obrigado", "obrigada", "obg", "valeu", "vlw", "blz", "beleza", "ok", "oi", "ola", "opa", "dia", "tarde", "noite", "viu", "ne", "sim", "nao",
+    "obrigado", "obrigada", "obg", "valeu", "vlw", "blz", "beleza", "ok", "oi", "ola", "opa", "dia", "tarde", "noite", "viu", "ne", "sim",
     "preco", "valor", "foto", "litrao", "resto", "bebida", "lacrada", "lacrado", "media", "medio", "solto", "solta", "maco", "maior", "menor", "nova",
-    "novo", "gostoso", "gostosa", "crocante", "fresquinho", "fazendo", "favor", "fresquinha", "muito", "demais", "tambem", "tbm", "tb", "rapido", "rapidao", "pfvr", "please", "parca", "geladao", "estupidamente", "barril",
+    "novo", "gostoso", "gostosa", "crocante", "sempre", "instagram", "insta", "zap", "fresquinho", "fazendo", "favor", "fresquinha", "muito", "demais", "tambem", "tbm", "tb", "rapido", "rapidao", "pfvr", "please", "parca", "geladao", "estupidamente", "barril",
 ) + (ADEGA_IGNORED_WORDS + ADEGA_DETAIL_WORDS).flatMap(::tokens)
 
 /** Sabor, cor e versão: colados no nome inteiro de um produto, pedem outro ("brahma duplo malte", "coca-cola cherry"). */
 private val VERSIONS = setOf(
     "gas", "malzbier", "chopp", "chope", "zero", "light", "diet", "duplo", "dupla", "malte", "puro", "cherry", "gt", "ice", "lager", "ipa", "pilsen", "weiss", "trigo", "escura", "preta",
-    "black", "gold", "ultra", "premium", "artesanal", "integral", "branco", "branca", "tinto", "rose", "seco", "suave", "doce", "frisante", "mentolado",
+    "black", "white", "blue", "green", "pepsi", "soda", "tonica", "gold", "ultra", "premium", "artesanal", "integral", "branco", "branca", "tinto", "rose", "seco", "suave", "doce", "frisante", "mentolado",
     "menta", "mentol", "uva", "maracuja", "melancia", "morango", "abacaxi", "pessego", "tropical", "manga", "limao", "laranja", "coco", "acai", "gengibre",
     "kiwi", "cereja", "melao", "goiaba", "caju", "acerola", "maca", "framboesa", "tangerina", "baunilha", "caramelo", "mel", "canela", "frutas",
     "cebola", "queijo", "bacon", "pimenta",
 )
 
 /** Dizem o que é, não qual: sozinhas deixam a marca em aberto ("vodka absolut"). "Stella parceiro" já disse a marca. */
-private val KINDS_OF_PRODUCT = setOf(
+internal val KINDS_OF_PRODUCT = setOf(
     "suco", "vinho", "vodka", "vodca", "gin", "gim", "whisky", "whiskey", "uisque", "cachaca", "pinga", "cerveja", "breja", "chopp", "chope", "refrigerante",
     "refri", "energetico", "agua", "batata", "salgadinho", "cigarro", "gelo", "licor", "rum", "tequila", "conhaque", "espumante", "champanhe", "guarana",
     "isotonico", "cha", "chocolate", "amendoim", "drink",
 )
+
+private val SAME_KIND = listOf(setOf("cerveja", "breja", "chopp", "chope"), setOf("cachaca", "pinga"), setOf("guarana", "refrigerante", "refri"))
+
+private fun isKind(word: String): Boolean = KINDS_OF_PRODUCT.any { same(word, it) }
+private fun sameKind(a: String, b: String): Boolean =
+    same(a, b) || (SAME_KIND + ADEGA_EQUIVALENTS).any { kinds -> kinds.any { same(a, it) } && kinds.any { same(b, it) } }
 
 /** Começam outro item: "2 skol 3 brahma", "coca + gelo", "heineken com gelo". */
 private val NEXT_ITEM = setOf("mais", "com", "e") + setOf("um", "uma", "uns", "umas", "dois", "duas", "tres", "quatro", "cinco", "seis", "sete", "oito", "nove", "dez", "doze")
@@ -72,14 +79,18 @@ internal fun extraIn(text: String, products: List<Product>, ctx: OrderTurnContex
         val group = tokens(ctx.catalog.category(product.categoryId)?.name.orEmpty())
         // "Fanta uva" com a Uva como opção da Fanta: a loja tem.
         val options = ctx.catalog.variants.filter { it.productId == product.id && it.active }.flatMap { tokens(it.label) } + tokens(product.description)
-        val avoids = AVOIDED.any { avoided -> clauses.any { asksWithout(it, avoided) } && !saysWithout(name + options, avoided) }
+        val avoids = AVOIDED.any { avoided -> name.none(avoided::contains) && clauses.any { asksWithout(it, avoided) } && !saysWithout(name + options, avoided) }
         if (avoids) return@minOfOrNull Extra.NOT_SOLD
         clauses.flatMap { items(it, name) }.mapNotNull { extraFor(it, name, group, options.toSet(), catalogWords) }.minOrNull() ?: Extra.NONE
     } ?: Extra.NONE
 }
 
 private fun asksWithout(said: List<String>, avoided: Set<String>): Boolean =
-    said.withIndex().any { (i, word) -> word in avoided && said.getOrNull(i - 1) != "com" }
+    said.withIndex().any { (i, word) ->
+        val before = said.getOrNull(i - 1)
+        // "Skol tem álcool?" pergunta; "smirnoff e açúcar" é outro item.
+        word in avoided && before != "com" && !(before == "de" && said.getOrNull(i - 2)?.any(Char::isDigit) == true && "0" !in said) && before != "e" && !(before == "tem" && "nao" !in said)
+    }
 
 private fun saysWithout(product: List<String>, avoided: Set<String>): Boolean =
     "zero" in product || product.zipWithNext().any { (a, b) -> a == "sem" && b in avoided }
@@ -100,26 +111,33 @@ private fun extraFor(said: List<String>, name: List<String>, group: List<String>
     // "Água com gás" não é a "Água sem gás", a não ser que haja a opção.
     if ("gas" !in options && said.zipWithNext().any { (a, b) -> a == "com" && name.zipWithNext().any { (c, d) -> c == "sem" && d == b } }) return Extra.NOT_SOLD
     val main = name.filterNot { it in NOT_A_NAME }
-    fun names(word: String) = word !in NOT_A_NAME && (main + group).any { sameOrSlip(word, it) && (word == it || word !in catalogWords) }
+    fun names(word: String) = word !in NOT_A_NAME && (main + group).any { sameOrSlip(word, it) && (same(word, it) || word !in catalogWords) }
     fun sold(word: String) = names(word) || options.any { sameOrSlip(word, it) }
     val first = said.indexOfFirst(::names)
     if (first < 0) return null
     // "Coca zero" achou a Heineken Zero: a palavra de outro produto, antes, é o que foi pedido.
     val before = said.take(first).takeLastWhile { it !in NAME_ENDS }.filterNot(::sold)
     if (before.any { it in catalogWords || it in VERSIONS }) return Extra.NOT_SOLD
+    // "Cerveja antarctica" não é o Guaraná Antarctica: o cliente disse outro tipo de produto.
+    val kinds = (main + group).filter(::isKind)
+    if (kinds.isNotEmpty() && before.any { word -> isKind(word) && kinds.none { sameKind(word, it) } }) return Extra.NOT_SOLD
+    // "Tubaína antarctica": no lugar da palavra que vem antes no nome, o cliente escreveu outra.
+    val place = main.indexOfFirst { sameOrSlip(said[first], it) }
+    val swapped = place > 0 && before.lastOrNull()?.let { it == said[first - 1] && it.length > 3 && it !in NOT_A_NAME && !isAsking(it) && !isAddress(it) && !isPastVerb(it) } == true
     val after = said.drop(first).takeWhile { it !in NAME_ENDS && !isPastVerb(it) }
     val whole = main.isNotEmpty() && main.all { part -> after.any { sameOrSlip(it, part) } }
     // Gíria curta ("véi", "bb") não é marca.
-    val others = after.filterNot { sold(it) || (it.length <= 3 && it !in VERSIONS) || it in NOT_A_NAME || it.any(Char::isDigit) || it.startsWith("gelad") || isAddress(it) }
+    val others = after.filterNot { sold(it) || (it.length <= 3 && it !in VERSIONS) || it in NOT_A_NAME || it.any(Char::isDigit) || it.startsWith("gelad") || it.startsWith("trincand") || (it == "gas" && "agua" !in main) || isAddress(it) }
     return when {
         others.any { it in VERSIONS } -> Extra.NOT_SOLD
-        others.any { it !in catalogWords } -> if (whole || after.any { names(it) && it !in KINDS_OF_PRODUCT && it !in group }) Extra.UNKNOWN else Extra.NOT_SOLD
+        swapped && main[place - 1] !in after -> Extra.UNKNOWN
+        others.any { it !in catalogWords } -> if (whole || after.any { names(it) && !isKind(it) && group.none { topic -> same(it, topic) } }) Extra.UNKNOWN else Extra.NOT_SOLD
         // "Skol brahma heineken": as outras palavras são outros produtos da loja.
         others.isNotEmpty() -> Extra.NONE
         // "Malzbier da brahma": a marca é a certa, o produto não.
         first >= 2 && said[first - 1] in setOf("da", "do") && said[first - 2].let { it !in NOT_A_NAME && it !in NAME_ENDS } -> Extra.UNKNOWN
         // "Absolut vodka": a mensagem começa pelo nome que ninguém conhece. "Prefiro stella" já disse a marca.
-        !whole && before.size == first && first > 0 && said[first] in KINDS_OF_PRODUCT && before.none { it in NOT_A_NAME || isAsking(it) || isAddress(it) || it.any(Char::isDigit) } -> Extra.UNKNOWN
+        !whole && before.size == first && first > 0 && isKind(said[first]) && before.none { it in NOT_A_NAME || isAsking(it) || isAddress(it) || it.any(Char::isDigit) } -> Extra.UNKNOWN
         else -> Extra.NONE
     }
 }
