@@ -71,12 +71,30 @@ E: "sol" nunca traz Skol como `Clear`; "coco" traz Gelo de coco e nunca Coca-Col
 ## Dois arquivos
 Rango, Barber e Salão vão copiar a comparação (pedido do dono, 29/12).
 - `NameSimilarity.kt`: Kotlin puro, sem Android, sem Room, sem tipo da Adega. Só a linha do pacote muda ao copiar.
-  - `data class NameEntry(id, name, group)`: `group` é o tipo como a loja escreveu ("Cervejas", "Pastéis").
-  - `findByName(text, entries, ignoredWords, detailWords): NameMatch`. `ignoredWords`: apoio ("quero", "uma"). `detailWords`: embalagem ou tamanho, ignorada se não fizer parte do nome que casou.
-  - `NameMatch`: `Clear(id)`, `Several(ids)`, `Maybe(ids)`, `Type(ids, group)`, `None`. Ids em ordem. A seção "Tipo de produto" vale aqui, com `group` no lugar da categoria.
+  - `data class NameEntry(id, name, group, extraTexts = emptyList())`: `group` é o tipo como a loja escreveu ("Cervejas", "Pastéis"); `extraTexts` são descrição, opções e o que mais o app quiser.
+  - `findByName(text, entries, ignoredWords, detailWords, equivalents: List<Set<String>> = emptyList()): NameMatch`. `equivalents`: grupos de palavras ou expressões que o próprio app declara iguais. `ignoredWords`: apoio ("quero", "uma"). `detailWords`: embalagem ou tamanho, ignorada se não fizer parte do nome que casou.
+  - `NameMatch`: `Clear(id)`, `Several(ids)`, `Maybe(ids)`, `Type(ids, group)`, `Related(ids)`, `None`. Ids em ordem. A seção "Tipo de produto" vale aqui, com `group` no lugar da categoria.
   - Não sabe o que está em falta nem quanto custa. Mesmo nome em grupos diferentes é `Several` (quem mostra escreve o grupo ao lado).
 - `NameSimilarityCases.kt` (pasta de testes): só a tabela (texto, lista, esperado). `NameSimilarityTest.kt` roda a tabela.
-- `ProductNameSearch.kt`: adaptador da Adega (monta as entradas, palavras de bebida e embalagens da loja).
+- `ProductNameSearch.kt`: adaptador da Adega (monta as entradas, palavras de bebida e embalagens da loja; não declara equivalente para "sem álcool").
+
+### Relacionados (regra do dono, 29/12: não precisa ser o nome exato)
+- `Related`: a palavra não decide pelo nome nem pelo tipo, mas está em `extraTexts`, é da mesma família de uma palavra do item ou é equivalente declarada. Quem mostra lista direto, sem "você quis dizer?".
+- Mesma família = palavra inteira que só muda gênero ou número (vegetariano, vegetariana, vegetarianos), com 5+ letras antes da terminação. Plurais em ão (pão/pães, limão/limões) contam. Pedaço solto não casa: "carne" não acha "encarnado", "uva" não acha "chuva".
+- Erro de escrita só vale para nome e tipo, nunca para `extraTexts`.
+- Com várias palavras, o item precisa ter todas. Se nenhum tiver todas, cai em `Maybe` com os que têm a primeira, nunca em certeza.
+- **"Sem X" é uma expressão só.** Só casa com item em que a loja escreveu "sem X" (ou equivalente declarado pelo app). Sem nenhum assim: `None`, mesmo com outras palavras acertando ("cerveja sem álcool" nunca cai na lista de todas as cervejas; "sem glúten" nunca é deduzido). "sem" nunca é palavra de apoio, e "sem X" não aceita erro de escrita em aproximação com outra palavra.
+- Ordem quando mais de uma regra serve: nome exato, tipo, relacionado, dúvida.
+
+| Escrito | Itens | Esperado |
+|---|---|---|
+| vegetariano · vegetariana · vegetarianos | Pizza vegetariana; Lasanha (descrição "massa vegetariana"); Pizza calabresa | os dois primeiros |
+| zero | Coca-Cola Zero; Heineken Zero; Coca-Cola | os dois com zero |
+| sem álcool · sem alcool · cerveja sem álcool | Heineken; Itaipava sem álcool (Cervejas) | `Clear` ou lista só com Itaipava |
+| sem álcool | Heineken; Heineken Zero | `None` (não deduz que zero é sem álcool) |
+| sem glúten · sem gluten | Pão de queijo; Bolo | `None` |
+| vinho seco | Vinho tinto seco; Vinho tinto suave; Gin seco | `Clear` Vinho tinto seco |
+| energético · energeticos | Monster (Energéticos); Combo Gin + Energético (Combos) | os dois |
 
 Casos de comida na mesma tabela: Pão de queijo, Suco de laranja, Suco de uva, Coca-Cola, X-bacon, X-salada, Bife acebolado com arroz e feijão, Carne (Pastéis), Carne (Esfirras).
 - pao · pão: `Clear` Pão de queijo. suco · sucos: os dois sucos. coca: `Clear`.
