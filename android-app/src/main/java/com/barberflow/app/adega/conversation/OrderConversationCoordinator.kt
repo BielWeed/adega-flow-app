@@ -365,6 +365,12 @@ class OrderConversationCoordinator(
         val answersReview = lastReceived != null && lastReceived.state == "SENT" &&
             lastReceived.id == stored?.state?.reviewOutboxId &&
             lastReceived.nextAttemptAt > 0L && turn.sentAt >= lastReceived.nextAttemptAt
+        // Depois do resumo o cliente mandou outra coisa ("tira uma cerveja") e a resposta dela não saiu, ou só saiu depois de
+        // ele escrever esta: nem o "ok" nem o 1 fecham o pedido sem a mudança. O resumo volta, e o próximo confirma.
+        val latest = dao.outboxForConversation(turn.conversationId, OUTBOX_HISTORY_LIMIT).firstOrNull()
+        val unansweredSinceReview = stored?.state?.step == OrderStep.REVIEW && latest != null &&
+            latest.id != stored.state.reviewOutboxId && latest.id.startsWith(REPLY_ID_PREFIX) &&
+            (!latest.mayHaveArrived() || (latest.state == "SENT" && turn.sentAt < latest.nextAttemptAt))
         // Aviso "loja fechada" só silencia a conversa se a mensagem dele SAIU; senão o próximo turno repete o aviso.
         val closedNoticeDelivered = stored != null &&
             stored.state.closedNoticeOutboxId.let { id ->
@@ -393,11 +399,11 @@ class OrderConversationCoordinator(
             now = turn.now,
             withEmojis = withEmojis,
             timeoutMinutes = timeoutMinutes,
-            reviewUndelivered = reviewUndelivered,
+            reviewUndelivered = reviewUndelivered || unansweredSinceReview,
             closedNoticeDelivered = closedNoticeDelivered,
             screenUndelivered = screen != Screen.REACHED,
             privacyNoticeUndelivered = privacyNoticeUndelivered,
-            answersReview = answersReview,
+            answersReview = answersReview && !unansweredSinceReview,
         )
 
         val reply = outcome.reply?.takeIf { it.isNotBlank() }

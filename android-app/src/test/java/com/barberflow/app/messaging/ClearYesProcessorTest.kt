@@ -101,6 +101,77 @@ class ClearYesProcessorTest : OwnerNoticeHarness() {
         assertEquals(3, orders())
     }
 
+    private fun msg(body: String, at: Long) =
+        event("y${++seq}", body, at, mediaKind = if (body == audio) MediaKind.AUDIO else MediaKind.TEXT)
+
+    private val audio = "Mensagem de voz"
+    private val confirmations = listOf("ok", "1", "👍")
+
+    /** Cada confirmação num banco novo, com o resumo na tela há um minuto. */
+    private fun eachConfirmation(block: suspend (String) -> Unit) = runBlocking<Unit> {
+        for (yes in confirmations) {
+            db.close()
+            teardownOwnerNotices()
+            setupOwnerNotices()
+            t = 0L
+            say("Oi")
+            toReview()
+            t += 60_000L
+            block(yes)
+        }
+    }
+
+    private suspend fun nextOkConfirms(label: String) {
+        assertEquals(label, "REVIEW", step())
+        assertEquals("$label fechou sem a mudança", 0, orders())
+        say("ok")
+        if (orders() == 0) say("ok")
+        assertEquals(label, 1, orders())
+    }
+
+    @Test
+    fun `a change and the ok in the same burst never place the order`() {
+        for (burst in listOf(
+            listOf("tira uma cerveja", "YES"), listOf("troca o endereço", "YES"), listOf(audio, "YES"),
+            listOf("tira uma cerveja", "troca o endereço", "YES"), listOf("tira uma cerveja", "YES", "troca o endereço"),
+        )) {
+            eachConfirmation { yes ->
+                val events = burst.mapIndexed { i, body -> msg(if (body == "YES") yes else body, t + i * 1_000L) }
+                processor(now = { t + 4_000L }).process(batch(chat, *events.toTypedArray()))
+                nextOkConfirms("$burst $yes")
+            }
+        }
+    }
+
+    @Test
+    fun `an ok after a change whose reply never went out shows the summary again`() = eachConfirmation { yes ->
+        val change = msg("tira uma cerveja", t)
+        processor(now = { t + 1_000L }, adapter = FakeMessagingAdapter(fail = true)).process(batch(chat, change))
+        assertEquals("FAILED", db.dao().outboxMessage("reply:${change.eventKey}")?.state)
+        t += 10_000L
+        processor(now = { t + 1_000L }).process(batch(chat, change, msg(yes, t)))
+        assertTrue(last(), "Confira seu pedido" in last())
+        nextOkConfirms(yes)
+    }
+
+    @Test
+    fun `an ok typed before the reply to the change arrives shows the summary again`() = eachConfirmation { yes ->
+        val change = msg("tira uma cerveja", t)
+        processor(now = { t + 3_000L }).process(batch(chat, change))
+        processor(now = { t + 5_000L }).process(batch(chat, change, msg(yes, t + 1_000L)))
+        assertTrue(last(), "Confira seu pedido" in last())
+        nextOkConfirms(yes)
+    }
+
+    @Test
+    fun `the number after reading the reply still places the order`() = runBlocking<Unit> {
+        say("Oi")
+        toReview()
+        say("tira uma cerveja")
+        say("1")
+        assertEquals(1, orders())
+    }
+
     @Test
     fun `ok typed before the summary went out does not place the order`() = runBlocking<Unit> {
         say("Oi")
