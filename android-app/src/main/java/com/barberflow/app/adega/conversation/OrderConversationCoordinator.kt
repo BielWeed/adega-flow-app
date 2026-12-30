@@ -278,7 +278,8 @@ class OrderConversationCoordinator(
         // "Oi" e logo "tem skol?": o pedido passa na frente do menu que ainda não saiu. Só quando o texto diz um produto do cardápio e
         // a fila é o menu puro; o resto da rajada ("tudo bem?") continua recebendo um menu só.
         val requestOverMenu = pendingPrompt != null && stored != null && turn.mediaKind == MediaKind.TEXT && screen != Screen.LOST &&
-            stored.state.step == OrderStep.MAIN_MENU && isPlainMenu(pendingPrompt.body) && runner.storeOpen(turn.now) &&
+            stored.state.step == OrderStep.MAIN_MENU && pendingPrompt.deduplicationKey == pendingPrompt.id &&
+            isPlainMenu(pendingPrompt.body) && runner.storeOpen(turn.now) &&
             runner.requestsAProduct(turn.clientId, turn.body, turn.now)
         if (requestOverMenu) screen = Screen.REACHED
 
@@ -437,6 +438,8 @@ class OrderConversationCoordinator(
                     "$CONFIRMATION_DEDUP_PREFIX${turn.eventId}$CONFIRMATION_ORDER_MARKER${outcome.orderId}"
                 else -> "$CONFIRMATION_DEDUP_PREFIX${turn.eventId}"
             }
+            // O pedido sai na linha do menu: se o cliente apagar o balão do pedido antes do envio, o "oi" continua com resposta.
+            if (requestOverMenu && deduplicationKey == id && dao.replaceQueuedReply(pendingPrompt!!.id, text) == 1) return@let pendingPrompt.id
             check(
                 dao.enqueue(
                     OutboxEntity(
@@ -496,9 +499,7 @@ class OrderConversationCoordinator(
             // cancelada acima) e traz o que o cliente precisa para responder: aí é ela que leva a tela, como a anterior.
             stored != null && screenIdentity(stored.state) == screenIdentity(outcome.state) -> {
                 val before = stored.state.screenOutboxId
-                val replaced = if (requestOverMenu) typedAheadScreens else {
-                    listOf(typedAheadScreens, heldScreens).firstOrNull { before != null && before in it }
-                }
+                val replaced = listOf(typedAheadScreens, heldScreens).firstOrNull { before != null && before in it }
                 // Mesmo sem levar a tela, ela conta como deste lote: o número que ela sugere pode vir na mesma rajada.
                 if (outboxId != null) replaced?.add(outboxId)
                 val carries = replaced != null && outboxId != null && outcome.showsWhatToAnswer

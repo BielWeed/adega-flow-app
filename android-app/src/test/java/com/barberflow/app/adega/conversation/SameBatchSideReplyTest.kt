@@ -180,7 +180,9 @@ class SameBatchSideReplyTest {
         val answer = turn(chat, request, on = if (sameBatch) one else batch())
         val label = "$greeting / $request / mesmo lote: $sameBatch"
         assertNotNull("$label: o pedido se perdeu", answer.reply)
-        assertEquals("$label: o menu não sai mais", "CANCELLED", db.dao().outboxMessage(menu)?.state)
+        assertEquals("$label: sai no lugar do menu", menu, answer.outboxId)
+        assertEquals(label, answer.reply, db.dao().outboxMessage(menu)?.body)
+        assertEquals("$label: uma mensagem só", listOf(menu), db.dao().pendingOutboxForConversation(chat.id).map { it.id })
         assertTrue(label, state(chat).step == OrderStep.PRODUCT || state(chat).step == OrderStep.VARIANT)
         assertTrue(answer.reply.orEmpty(), answer.reply.orEmpty().contains("Heineken"))
         return answer
