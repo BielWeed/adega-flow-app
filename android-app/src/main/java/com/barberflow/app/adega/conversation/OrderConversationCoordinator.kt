@@ -486,7 +486,11 @@ class OrderConversationCoordinator(
             // Lista refeita ou tela reapresentada: só vale depois de SAIR, nem como digitação adiantada. Sem outbox, id
             // que nunca sai: segura até reenviar.
             outcome.menuRebuilt -> {
-                outboxId?.let { heldScreens += it }
+                outboxId?.let {
+                    // A linha pode ser a do menu, que valia como digitação adiantada (ver requestOverMenu): a lista nova não vale.
+                    // mutante
+                    heldScreens += it
+                }
                 closedTrackedState.copy(screenOutboxId = outboxId ?: SCREEN_UNSENT)
             }
             // Mídia ou localização sobre um carrinho que não chegou: a resposta traz só as opções, sem os itens, mesmo

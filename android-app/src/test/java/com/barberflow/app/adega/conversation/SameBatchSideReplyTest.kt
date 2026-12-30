@@ -218,6 +218,28 @@ class SameBatchSideReplyTest {
     }
 
     @Test
+    fun `greeting, product and a number at once - the number never chooses from a list not yet seen`() = runBlocking<Unit> {
+        for (numbers in listOf(listOf("2"), listOf("2", "1"))) for (sameBatch in listOf(true, false)) {
+            val chat = newChat()
+            val one = batch()
+            val menu = turn(chat, "Oi", on = one).outboxId
+            val list = turn(chat, "me vê heineken", on = if (sameBatch) one else batch()).reply
+            val asked = state(chat)
+            for (number in numbers) assertNull(turn(chat, number, on = if (sameBatch) one else batch()).reply)
+            val label = "$numbers / mesmo lote: $sameBatch"
+            assertEquals(label, asked.step, state(chat).step)
+            assertNull(label, state(chat).selectedVariantId)
+            assertTrue(label, state(chat).cart.isEmpty())
+            val row = db.dao().outboxMessage(requireNotNull(menu))
+            assertEquals(label, "PENDING" to list, row?.state to row?.body)
+            // Depois que a lista sai, o número escolhe.
+            finish(menu, "SENT")
+            say(chat, "2")
+            assertTrue(label, state(chat).step != asked.step)
+        }
+    }
+
+    @Test
     fun `what does not name a product keeps the queued menu, once`() = runBlocking<Unit> {
         for (second in listOf("tudo bem?", "boa noite", "xyzabc", "obrigado", "vou querer sim")) for (sameBatch in listOf(true, false)) {
             val chat = newChat()

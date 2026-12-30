@@ -268,7 +268,14 @@ class SmallTalkTest {
     fun searchingInVainNeverBlocksTheFirstClosing() {
         val cart = steps.getValue("carrinho").first
         for (weight in 0..8) for (text in listOf("não", "só isso", "fechar pedido")) {
-            assertEquals("$weight / $text", OrderStep.NEIGHBORHOOD, reply(cart.copy(softErrorCount = weight), text).next.step)
+            val closed = reply(cart.copy(softErrorCount = weight), text).next
+            assertEquals("$weight / $text", OrderStep.NEIGHBORHOOD, closed.step)
+            assertEquals("$weight / $text / obrigado", OrderStep.NEIGHBORHOOD, reply(closed, "obrigado").next.step)
+            // De qualquer peso, fechar e voltar sem parar acaba na loja.
+            var state = closed
+            var answers = 0
+            while (state.step != OrderStep.HANDOFF && answers < 40) state = reply(state, if (answers++ % 2 == 0) "voltar" else text).next
+            assertTrue("$weight / $text: $answers", answers <= 12)
         }
     }
 
