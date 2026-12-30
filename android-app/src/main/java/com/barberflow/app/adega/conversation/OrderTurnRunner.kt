@@ -117,6 +117,12 @@ class OrderTurnRunner(
     suspend fun storeOpen(now: Long): Boolean =
         storeStatus.status(store.settings(), store.hours(), now, store.timeZone()).open
 
+    /** [OrderStateMachine.requestsAProduct] com o cardápio de agora. */
+    internal suspend fun requestsAProduct(clientId: String, text: String, now: Long): Boolean = machine.requestsAProduct(
+        text,
+        buildContext(clientId, OrderStep.MAIN_MENU, now, withEmojis = false, timedOut = false, reviewUndelivered = false),
+    )
+
     suspend fun run(
         conversationId: String,
         clientId: String,

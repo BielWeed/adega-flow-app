@@ -172,6 +172,46 @@ class SameBatchSideReplyTest {
         }
     }
 
+    // ---------- "oi" e logo o pedido, em dois balões ----------
+
+    private suspend fun greetingThenRequest(chat: Chat, greeting: String, request: String, sameBatch: Boolean): InboundTurnResult {
+        val one = batch()
+        val menu = requireNotNull(turn(chat, greeting, on = one).outboxId)
+        val answer = turn(chat, request, on = if (sameBatch) one else batch())
+        val label = "$greeting / $request / mesmo lote: $sameBatch"
+        assertNotNull("$label: o pedido se perdeu", answer.reply)
+        assertEquals("$label: o menu não sai mais", "CANCELLED", db.dao().outboxMessage(menu)?.state)
+        assertTrue(label, state(chat).step == OrderStep.PRODUCT || state(chat).step == OrderStep.VARIANT)
+        assertTrue(answer.reply.orEmpty(), answer.reply.orEmpty().contains("Heineken"))
+        return answer
+    }
+
+    @Test
+    fun `greeting and product in two balloons of the same batch - the product answers`() = runBlocking<Unit> {
+        for (request in listOf("tem heineken?", "heineken", "opa, me vê uma heineken")) {
+            greetingThenRequest(newChat(), "Oi", request, sameBatch = true)
+        }
+    }
+
+    @Test
+    fun `greeting and product in two batches with the menu still queued - the product answers`() = runBlocking<Unit> {
+        for (greeting in listOf("Oi", "opa")) greetingThenRequest(newChat(), greeting, "tem heineken?", sameBatch = false)
+    }
+
+    @Test
+    fun `what does not name a product keeps the queued menu, once`() = runBlocking<Unit> {
+        for (second in listOf("tudo bem?", "boa noite", "xyzabc", "obrigado", "vou querer sim")) for (sameBatch in listOf(true, false)) {
+            val chat = newChat()
+            val one = batch()
+            val menu = turn(chat, "Oi", on = one).outboxId
+            val rest = turn(chat, second, on = if (sameBatch) one else batch())
+            assertNull("$second / $sameBatch", rest.reply)
+            assertEquals("$second / $sameBatch", menu, rest.outboxId)
+            assertEquals("PENDING", db.dao().outboxMessage(requireNotNull(menu))?.state)
+            assertEquals(OrderStep.MAIN_MENU, state(chat).step)
+        }
+    }
+
     // ---------- a resposta lateral mostra o que o cliente precisa ----------
 
     @Test

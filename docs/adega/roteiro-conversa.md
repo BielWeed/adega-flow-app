@@ -327,8 +327,10 @@ Pedido do dono: cada coisa com o emoji que a representa, em todas as mensagens. 
 - Pedido cancelado e a pergunta de apagar os dados abrem sem emoji.
 
 #### Finalizar o pedido (0.4.61)
-- Cada opção do fechamento leva um emoji que diz o que ela faz, depois do número; o número continua. ✅ só em seguir em frente (finalizar, confirmar, continuar com Pix), ❌ só em cancelar. Com "Usar emojis" desligado, ficam só os números.
-- No carrinho, "fechar pedido", "finalizar", "concluir", "pode fechar", "só isso", "mais nada" (lista fechada em `CloseOrder.kt`, mensagem inteira) valem o `1`: seguem para endereço e pagamento. Também "não", "não, obrigado", "fechado" e "confirmar", que respondem a "Mais alguma coisa?". Com itens no carrinho e a lista de produtos aberta, "só isso" e "fechar pedido" voltam ao carrinho. No resumo não valem: quem confirma é o `1` ou um "sim" claro.
+- Cada opção do fechamento leva um emoji que diz o que ela faz, depois do número; o número continua. ✅ só em seguir em frente (finalizar, confirmar, continuar com Pix), ❌ só em cancelar. Com "Mensagens com emojis" desligado, ficam só os números.
+- No carrinho, "fechar pedido", "finalizar", "concluir", "pode fechar", "só isso", "mais nada" (lista fechada em `CloseOrder.kt`, mensagem inteira) valem o `1`: seguem para endereço e pagamento. Também "não", "não, obrigado", "fechado" e "confirmar", que respondem a "Mais alguma coisa?". Com itens no carrinho e a lista de produtos aberta, "só isso" e "fechar pedido" voltam ao carrinho.
+- 0.4.62: "oi" e logo "tem skol?" em outro balão, com o menu ainda na fila: responde a Skol, e o menu não sai. Só quando o texto diz um produto do cardápio e a fila é o menu puro; "oi" e "tudo bem?" continuam recebendo um menu só.
+- 0.4.62: "nada", "nada, obrigado" e "não quero nada" nunca viram nome nem endereço. Fechar escrevendo e "voltar", repetidos, chamam a loja. No resumo não valem: quem confirma é o `1` ou um "sim" claro.
 
 #### `cart_summary` (tela `CART` — fundida com "mais alguma coisa?")
 - **Com emojis:**

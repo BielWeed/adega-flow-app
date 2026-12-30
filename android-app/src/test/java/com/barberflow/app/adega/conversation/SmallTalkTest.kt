@@ -186,7 +186,7 @@ class SmallTalkTest {
 
     @Test
     fun closingWordsOutsideTheCartAreNeverNameNorAddress() {
-        for (name in listOf("nome", "endereço")) for (text in listOf("só isso", "fechar pedido", "não, obrigado")) {
+        for (name in listOf("nome", "endereço")) for (text in listOf("só isso", "fechar pedido", "não, obrigado", "nada", "Nada, obrigado", "não quero nada")) {
             val (state, context) = steps.getValue(name)
             val decision = reply(state, text, context)
             assertTrue("$name: $text", decision.reply is OrderReply.WithSmallTalk)
@@ -220,6 +220,47 @@ class SmallTalkTest {
             }
             assertTrue("$name, mínimo ${context.settings.minOrderCents}: $first / $second", answers <= 12)
         }
+    }
+
+    /** Só o menu puro cede a vez ao pedido: aviso de conversa recomeçada, pedido em andamento, status e mídia saem sempre. */
+    @Test
+    fun onlyThePlainMenuGivesItsPlaceInTheQueue() {
+        val menu = OrderReply.MainMenu("Ana")
+        for (emojis in listOf(true, false)) {
+            val formatter = OrderReplyFormatter(emojis, ctx.catalog)
+            for (plain in listOf(menu, OrderReply.WithSmallTalk(SmallTalkKind.GREETING, menu), OrderReply.WithSmallTalk(SmallTalkKind.THANKS, menu))) {
+                assertTrue("$plain", isPlainMenu(formatter.format(plain)))
+            }
+            val others = listOf(OrderReply.MainMenu("Ana", expired = true), OrderReply.WithOpenOrderNotice(3, menu), OrderReply.OrderStatusNone, OrderReply.LgpdConfirm)
+            for (other in others) assertFalse("$other", isPlainMenu(formatter.format(other)))
+        }
+    }
+
+    @Test
+    fun onlyAProductOfTheMenuGoesAheadOfTheQueuedMenu() {
+        for (text in listOf("brahma", "tem brahma?", "opa, tem brahma?", "me vê duas brahma", "vou querer brahma")) assertTrue(text, machine.requestsAProduct(text, ctx))
+        val others = SmallTalkCases.GREETINGS + SmallTalkCases.THANKS + SmallTalkCases.GOODBYES + SmallTalkCases.PRESENCE +
+            listOf("1", "2", "sim", "ok", "não", "nada", "xyzabc", "quanto tempo demora?", "é pra entregar", "")
+        assertEquals(emptyList<String>(), others.filter { machine.requestsAProduct(it, ctx) })
+    }
+
+    @Test
+    fun closingAndGoingBackAlwaysReachesTheStoreButANumberStartsOver() {
+        val cart = steps.getValue("carrinho").first
+        for (text in listOf("não", "só isso", "fechar pedido", "valeu, só isso")) {
+            var state = cart
+            var answers = 0
+            while (state.step != OrderStep.HANDOFF && answers < 40) {
+                state = reply(state, if (answers % 2 == 0) text else "voltar").next
+                answers++
+            }
+            assertTrue("$text / voltar", answers <= 12)
+        }
+        // Quem fecha, volta uma vez e escolhe pelo número segue sem peso nenhum.
+        val closed = reply(cart, "só isso").next
+        assertEquals(OrderStep.NEIGHBORHOOD, closed.step)
+        assertEquals(OrderStep.CART, reply(closed, "voltar").next.step)
+        assertEquals(0, reply(closed, "1").next.softErrorCount)
     }
 
     @Test

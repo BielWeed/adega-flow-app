@@ -175,11 +175,24 @@ internal fun withoutGreeting(input: OrderInput, talk: SmallTalk): OrderInput =
 
 /** Primeira mensagem que já diz o produto ("opa, tem skol?"): abre ele direto. `null` = segue o menu de sempre. */
 internal fun searchFromFirstMessage(menu: OrderConversationState, input: OrderInput, ctx: OrderTurnContext): OrderDecision.Reply? {
-    if (menu.step != OrderStep.MAIN_MENU || parseMenuNumber(input.text) != null) return null
-    val search = ProductSearch(withoutSmallTalk(recognizedProductQuery(input.text), ctx), ctx, includeAlcohol = true)
-    // Na dúvida, o menu: a primeira mensagem pode não ser para o robô.
-    if (search.found.isEmpty() || search.match is NameMatch.Maybe) return null
+    if (menu.step != OrderStep.MAIN_MENU || !namesAProduct(input.text, ctx)) return null
     return searchByName(menu, input, ctx)
+}
+
+/** Como [namesAProduct], e também "vou querer brahma": só lembra o produto, mas a palavra do nome dele está escrita inteira. */
+internal fun mentionsAProduct(text: String, ctx: OrderTurnContext): Boolean {
+    if (namesAProduct(text, ctx)) return true
+    if (parseMenuNumber(text) != null) return false
+    val query = withoutSmallTalk(recognizedProductQuery(text), ctx)
+    val names = ProductSearch(query, ctx, includeAlcohol = true).found.flatMap { recognizedProductQuery(it.name).split(' ') }.toSet()
+    return query.split(' ').any { it.length >= 4 && it in names && it !in ADEGA_DETAIL_WORDS && it !in SMALL_TALK && it !in CATALOG_WORDS }
+}
+
+/** O texto diz, sem dúvida, algo que existe no cardápio. Na dúvida, `false`: a mensagem pode não ser para o robô. */
+internal fun namesAProduct(text: String, ctx: OrderTurnContext): Boolean {
+    if (parseMenuNumber(text) != null) return false
+    val search = ProductSearch(withoutSmallTalk(recognizedProductQuery(text), ctx), ctx, includeAlcohol = true)
+    return search.found.isNotEmpty() && search.match !is NameMatch.Maybe
 }
 
 private fun searchScreen(

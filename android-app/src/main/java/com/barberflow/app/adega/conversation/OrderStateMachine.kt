@@ -52,7 +52,15 @@ class OrderStateMachine(
     ): OrderDecision {
         val decision = decide(state, input, ctx)
         if (decision !is OrderDecision.Reply) return decision
-        return withPrivacyNotice(withClosedNotice(state, decision, ctx), ctx)
+        return withPrivacyNotice(withClosedNotice(state, keepsWeightGoingBack(state, input, decision), ctx), ctx)
+    }
+
+    /** "Voltar" do bairro ou do casco para o carrinho não apaga o peso de quem fechou escrevendo: "só isso", "voltar", "só isso"... para. */
+    private fun keepsWeightGoingBack(state: OrderConversationState, input: OrderInput, decision: OrderDecision.Reply): OrderDecision.Reply {
+        val back = input.mediaKind == MediaKind.TEXT && isBackCommand(normalizeCommand(input.text))
+        val toCart = decision.next.step == OrderStep.CART && state.step != OrderStep.CART && state.step !in STEPS_BESIDE_THE_CART
+        if (!back || !toCart || state.softErrorCount <= decision.next.softErrorCount) return decision
+        return decision.copy(next = decision.next.copy(softErrorCount = state.softErrorCount))
     }
 
     private fun withClosedNotice(
@@ -302,6 +310,10 @@ class OrderStateMachine(
             state
         }
 
+    /** Tirado o cumprimento, a mensagem pede um produto do cardápio? */
+    internal fun requestsAProduct(text: String, ctx: OrderTurnContext): Boolean =
+        mentionsAProduct(withoutGreeting(OrderInput(text), splitSmallTalk(text, registeredNames(ctx))).text, ctx)
+
     /** O que está no cadastro ganha do cumprimento: produto, opção ("Tinto Suave") e categoria. */
     private fun registeredNames(ctx: OrderTurnContext): List<String> =
         ctx.catalog.products.filter { it.active }.map { it.name } + ctx.catalog.variants.map { it.label } + ctx.catalog.categories.map { it.name }
@@ -322,8 +334,8 @@ class OrderStateMachine(
     }
 
     /**
-     * Fechou escrevendo, mas a tela seguinte ainda é o carrinho (falta para o mínimo, por exemplo): não zera os contadores e pesa como
-     * conversa curta, senão outro robô que repete a frase nunca para. Só o número zera.
+     * Fechou escrevendo: não zera os contadores e pesa como conversa curta, mesmo quando avança (o "voltar" traria o carrinho de novo,
+     * ver [keepsWeightGoingBack]), senão outro robô que repete a frase nunca para. Só o número zera.
      */
     private fun closedByText(
         state: OrderConversationState,
@@ -331,10 +343,11 @@ class OrderStateMachine(
         close: () -> OrderDecision.Reply,
     ): OrderDecision.Reply {
         val closed = close()
-        if (closed.next.step != OrderStep.CART) return closed
+        if (closed.next.step == OrderStep.HANDOFF) return closed
         val weight = state.softErrorCount + 2
         if (weight > MAX_SEARCH_WEIGHT) return loopBreaker(state, ctx)
-        return closed.copy(next = closed.next.copy(invalidCount = state.invalidCount, softErrorCount = weight))
+        val invalid = if (closed.next.step == OrderStep.CART) state.invalidCount else closed.next.invalidCount
+        return closed.copy(next = closed.next.copy(invalidCount = invalid, softErrorCount = weight))
     }
 
     private fun handleStatus(state: OrderConversationState, ctx: OrderTurnContext): OrderDecision.Reply {
