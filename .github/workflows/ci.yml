@@ -29,7 +29,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1]
+        # 4 desde 29/12/2026: em 2, o runner de 16 GB chegou a 128 MB livres e caiu duas vezes (0.4.54).
+        shard: [0, 1, 2, 3]
     env:
       TEST_GRUPO: comum
       TEST_SHARD: ${{ matrix.shard }}
