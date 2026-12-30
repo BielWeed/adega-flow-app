@@ -55,12 +55,15 @@ class OrderStateMachine(
         return withPrivacyNotice(withClosedNotice(state, keepsWeightGoingBack(state, input, decision), ctx), ctx)
     }
 
-    /** "Voltar" do bairro ou do casco para o carrinho não apaga o peso de quem fechou escrevendo: "só isso", "voltar", "só isso"... para. */
+    /**
+     * "Voltar" do bairro ou do casco para o carrinho devolve o peso que [closedByText] guardou pela metade, sempre um pouco maior:
+     * "só isso", "voltar", "só isso"... para.
+     */
     private fun keepsWeightGoingBack(state: OrderConversationState, input: OrderInput, decision: OrderDecision.Reply): OrderDecision.Reply {
         val back = input.mediaKind == MediaKind.TEXT && isBackCommand(normalizeCommand(input.text))
         val toCart = decision.next.step == OrderStep.CART && state.step != OrderStep.CART && state.step !in STEPS_BESIDE_THE_CART
         if (!back || !toCart || state.softErrorCount <= decision.next.softErrorCount) return decision
-        return decision.copy(next = decision.next.copy(softErrorCount = state.softErrorCount + 1))
+        return decision.copy(next = decision.next.copy(softErrorCount = state.softErrorCount * 2))
     }
 
     private fun withClosedNotice(
@@ -353,9 +356,10 @@ class OrderStateMachine(
         if (closed.next.step == OrderStep.HANDOFF) return closed
         val weight = state.softErrorCount + 2
         if (closed.next.step != OrderStep.CART) {
-            // Avançou: quem procurou o que a loja não tem e agora fecha não vai para o atendente; só quem já fechou e voltou várias vezes.
+            // Avançou: quem procurou o que a loja não tem e agora fecha não vai para o atendente, nem por um "obrigado" no bairro (o peso
+            // segue pela metade); só quem já fechou e voltou várias vezes.
             if (state.softErrorCount > MAX_SEARCH_WEIGHT) return loopBreaker(state, ctx)
-            return closed.copy(next = closed.next.copy(softErrorCount = weight.coerceAtMost(MAX_SEARCH_WEIGHT)))
+            return closed.copy(next = closed.next.copy(softErrorCount = state.softErrorCount / 2 + 1))
         }
         if (weight > MAX_SEARCH_WEIGHT) return loopBreaker(state, ctx)
         return closed.copy(next = closed.next.copy(invalidCount = state.invalidCount, softErrorCount = weight))
