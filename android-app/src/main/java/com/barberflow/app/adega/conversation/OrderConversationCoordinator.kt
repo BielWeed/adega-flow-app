@@ -488,7 +488,7 @@ class OrderConversationCoordinator(
             outcome.menuRebuilt -> {
                 outboxId?.let {
                     // A linha pode ser a do menu, que valia como digitação adiantada (ver requestOverMenu): a lista nova não vale.
-                    // mutante
+                    typedAheadScreens -= it
                     heldScreens += it
                 }
                 closedTrackedState.copy(screenOutboxId = outboxId ?: SCREEN_UNSENT)
