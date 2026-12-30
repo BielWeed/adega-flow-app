@@ -70,8 +70,20 @@ E: "sol" nunca traz Skol como `Clear`; "coco" traz Gelo de coco e nunca Coca-Col
 
 ## Dois arquivos
 Rango, Barber e Salão vão copiar a comparação (pedido do dono, 29/12).
-- `NameSimilarity.kt` + `NameSimilarityTest.kt`: só texto e nomes. Acento, plural, erro de escrita, nota de semelhança e o corte entre certeza, dúvida e nada. Recebe as palavras de apoio de quem chama. Não importa nada do app além do pacote; não conhece produto, categoria, embalagem, estoque, preço, carrinho nem bebida.
-- `ProductNameSearch.kt`: o que é da Adega (tipo pela categoria, embalagens, palavras de apoio de bebida), usando o primeiro.
+- `NameSimilarity.kt`: Kotlin puro, sem Android, sem Room, sem tipo da Adega. Só a linha do pacote muda ao copiar.
+  - `data class NameEntry(id, name, group)`: `group` é o tipo como a loja escreveu ("Cervejas", "Pastéis").
+  - `findByName(text, entries, ignoredWords, detailWords): NameMatch`. `ignoredWords`: apoio ("quero", "uma"). `detailWords`: embalagem ou tamanho, ignorada se não fizer parte do nome que casou.
+  - `NameMatch`: `Clear(id)`, `Several(ids)`, `Maybe(ids)`, `Type(ids, group)`, `None`. Ids em ordem. A seção "Tipo de produto" vale aqui, com `group` no lugar da categoria.
+  - Não sabe o que está em falta nem quanto custa. Mesmo nome em grupos diferentes é `Several` (quem mostra escreve o grupo ao lado).
+- `NameSimilarityCases.kt` (pasta de testes): só a tabela (texto, lista, esperado). `NameSimilarityTest.kt` roda a tabela.
+- `ProductNameSearch.kt`: adaptador da Adega (monta as entradas, palavras de bebida e embalagens da loja).
+
+Casos de comida na mesma tabela: Pão de queijo, Suco de laranja, Suco de uva, Coca-Cola, X-bacon, X-salada, Bife acebolado com arroz e feijão, Carne (Pastéis), Carne (Esfirras).
+- pao · pão: `Clear` Pão de queijo. suco · sucos: os dois sucos. coca: `Clear`.
+- x-bacon · x bacon · xbacon · xis bacon: X-bacon (o "xis" pode ser `Maybe`), nunca X-salada como `Clear`.
+- bife · bife acebolado · bife acebolado com arroz: `Clear` do bife. "arroz" e "feijão" não são `Clear` de um prato que só os acompanha: `Maybe`.
+- carne: `Several` com as duas. pastel · pasteis · pastéis: `Type` Pastéis. esfiha · esfirra: `Type` ou `Maybe` de Esfirras.
+- mão · são · chão não casam com pão; "soco" e "cota" nunca são `Clear`.
 
 ## Medir
 Respostas até fechar, por nome e por menu, com 1, 3 e 6 itens, cliente novo e conhecido, no mesmo roteiro de `OrderReplyCountTest`.
