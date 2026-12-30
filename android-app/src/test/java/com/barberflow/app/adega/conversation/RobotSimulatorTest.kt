@@ -75,7 +75,7 @@ class RobotSimulatorTest {
         assertFalse(last.fromClient)
         assertTrue(
             "Última bolha deveria confirmar o Pedido #1 para Lucas; veio: ${last.text}",
-            last.text.startsWith("✅ *Pedido #1 recebido, Lucas!*"),
+            last.text.startsWith("🎉 *Pedido #1 recebido, Lucas!*"),
         )
     }
 

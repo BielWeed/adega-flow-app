@@ -324,8 +324,8 @@ class RealPhoneR6Test : OwnerNoticeHarness() {
         clientSays("k2", "1", 1)
         clientSays("k3", "1", 2)
         assertEquals(OrderStep.PRODUCT, RoomOrderSessionStore(db).load(chat)?.state?.step)
-        assertTrue(sent().last(), sent().last().contains("1️⃣ Heineken — a partir de R$ 59,90"))
-        assertTrue(sent().last(), sent().last().contains("2️⃣ Brahma"))
+        assertTrue(sent().last(), sent().last().contains("1️⃣ 🍺 Heineken — a partir de R$ 59,90"))
+        assertTrue(sent().last(), sent().last().contains("2️⃣ 🍺 Brahma"))
 
         // A Heineken some da lista: a Brahma passa a ser o 1, e o 1 da tela velha não pode escolhê-la.
         assertTrue(RoomCatalogRepository(db).setProductInStock("p-heineken", false))
@@ -374,7 +374,7 @@ class RealPhoneR6Test : OwnerNoticeHarness() {
         assertEquals(SendResult.Sent, proc(adapter = adapter).process(second))
         assertEquals("SENT", db.dao().outboxMessage("reply:k6")?.state)
         assertEquals(before + 1, sent().size)
-        assertTrue(sent().last(), sent().last().contains("1️⃣ Brahma"))
+        assertTrue(sent().last(), sent().last().contains("1️⃣ 🍺 Brahma"))
         assertFalse(sent().last(), sent().last().contains("Heineken —"))
 
         // Reprocessar de novo não duplica o envio.

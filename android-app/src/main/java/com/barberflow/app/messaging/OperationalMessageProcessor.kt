@@ -13,11 +13,13 @@ import com.barberflow.app.contatos.lerFonteContatos
 import com.barberflow.app.contatos.precisaLerAgendaParaReconhecer
 import com.barberflow.app.contatos.takeCodePointsSafe
 import com.barberflow.app.contatos.truncateLabelPreservingKey
+import com.barberflow.app.conversation.ConversationStyles
 import com.barberflow.app.conversation.HumanWaiting
 import com.barberflow.app.conversation.OutboxDispatcher
 import com.barberflow.app.conversas.safeConversationName
 import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.ClientEntity
+import com.barberflow.app.data.ConversationPreferencesEntity
 import com.barberflow.app.data.DataMaintenanceLock
 import com.barberflow.app.data.InboundEventEntity
 import com.barberflow.app.data.OutboxEntity
@@ -1861,7 +1863,9 @@ class OperationalMessageProcessor(
                     reminderPending = false
                     val id = "reply:${event.eventKey}"
                     val key = HumanWaiting.waitKey(ctx.batch.identityHash, ctx.currentTime, event.eventKey)
-                    if (dao.enqueue(OutboxEntity(id, ctx.batch.identityHash, HumanWaiting.REMINDER, key)) != -1L) {
+                    val style = (dao.conversationPreferences() ?: ConversationPreferencesEntity()).stylePresetId
+                    val text = HumanWaiting.reminder(ConversationStyles.usesDecorativeEmojis(style))
+                    if (dao.enqueue(OutboxEntity(id, ctx.batch.identityHash, text, key)) != -1L) {
                         humanNoticeId = id
                     }
                 }

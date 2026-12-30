@@ -44,15 +44,15 @@ class OpenOrderLimitMinorAndStatusTest {
         machine.handle(state, OrderInput(text), ctx) as OrderDecision.Reply
 
     private fun blockedText(number: Int) =
-        "Seu pedido *#$number* ainda está em andamento.\n" +
+        "📦 Seu pedido *#$number* ainda está em andamento.\n" +
             "Como é seu primeiro pedido com a gente, o próximo fica liberado assim que este for entregue. " +
             "Para acrescentar algo, fale com a loja:\n\n" +
-            "3️⃣ Ver meu pedido\n" +
-            "4️⃣ Falar com a loja\n" +
-            "0️⃣ Menu principal"
+            "3️⃣ 📦 Ver meu pedido\n" +
+            "4️⃣ 💬 Falar com a loja\n" +
+            "0️⃣ 🏠 Menu principal"
 
     private fun noticeLine(number: Int) =
-        "Você já tem o pedido *#$number* em andamento. Este será um *pedido separado*, com entrega própria."
+        "📦 Você já tem o pedido *#$number* em andamento. Este será um *pedido separado*, com entrega própria."
 
     // ---------- menor de idade ----------
 
@@ -65,7 +65,7 @@ class OpenOrderLimitMinorAndStatusTest {
         assertTrue(r.next.menu.isEmpty())
         assertEquals(0, r.next.page)
         assertEquals(blockedText(12), withEmojis.format(r.reply!!))
-        assertEquals(blockedText(12), plain.format(r.reply!!))
+        assertEquals(withoutPictures(blockedText(12)), plain.format(r.reply!!))
         assertFalse(withEmojis.format(r.reply!!).contains("Escolha uma categoria"))
     }
 
@@ -106,7 +106,7 @@ class OpenOrderLimitMinorAndStatusTest {
         assertEquals(OrderStep.CATEGORY, r.next.step)
         assertEquals(baseline.next, r.next)
         assertEquals(noticeLine(12) + "\n\n" + withEmojis.format(baseline.reply!!), withEmojis.format(r.reply!!))
-        assertEquals(noticeLine(12) + "\n\n" + plain.format(baseline.reply!!), plain.format(r.reply!!))
+        assertEquals(withoutPictures(noticeLine(12)) + "\n\n" + plain.format(baseline.reply!!), plain.format(r.reply!!))
     }
 
     @Test

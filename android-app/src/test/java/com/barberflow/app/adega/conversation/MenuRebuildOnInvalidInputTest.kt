@@ -59,15 +59,15 @@ class MenuRebuildOnInvalidInputTest {
         val now = AdegaTestFixture.context(catalog = withoutHeineken())
         val retry = step(products.next, "???", now)
         val shown = options(retry)
-        assertFalse(shown, shown.contains("1️⃣ Heineken"))
-        assertTrue(shown, shown.contains("1️⃣ Brahma"))
-        assertTrue(shown, shown.contains("2️⃣ Skol Litrão"))
+        assertFalse(shown, shown.contains("1️⃣ 🍺 Heineken"))
+        assertTrue(shown, shown.contains("1️⃣ 🍺 Brahma"))
+        assertTrue(shown, shown.contains("2️⃣ 🍺 Skol Litrão"))
         assertEquals("prod:p-brahma", retry.next.menu[0])
         assertEquals("prod:p-skol-litrao", retry.next.menu[1])
         assertTrue(retry.unrecognizedInput)
         assertEquals(1, retry.next.invalidCount)
 
-        // O cliente leu "2️⃣ Skol Litrão" na lista nova: o 2 tem de ser Skol Litrão, não a Brahma que estava na posição 2 da lista velha.
+        // O cliente leu "2️⃣ 🍺 Skol Litrão" na lista nova: o 2 tem de ser Skol Litrão, não a Brahma que estava na posição 2 da lista velha.
         val qty = step(retry.next, "2", now)
         assertEquals(OrderStep.QUANTITY, qty.next.step)
         assertEquals("p-skol-litrao", qty.next.selectedProductId)
@@ -143,7 +143,7 @@ class MenuRebuildOnInvalidInputTest {
         assertFalse(retry.next.menu.contains("cat:cat-cervejas"))
         val shown = options(retry)
         assertFalse(shown, shown.contains("Cervejas"))
-        assertTrue(shown, shown.contains("1️⃣ Destilados e Combos"))
+        assertTrue(shown, shown.contains("1️⃣ 🥃 Destilados e Combos"))
         val picked = step(retry.next, "1", AdegaTestFixture.context(catalog = noBeer))
         assertEquals("um produto só: vai direto para ele", OrderStep.QUANTITY, picked.next.step)
         assertEquals("cat-destilados", picked.next.categoryId)
@@ -216,7 +216,7 @@ class MenuRebuildOnInvalidInputTest {
         val retry = step(list.next, "abc", now)
         val shown = options(retry)
         assertFalse(shown, shown.contains("Centro"))
-        assertTrue(shown, shown.contains("1️⃣ Vila Nova"))
+        assertTrue(shown, shown.contains("1️⃣ 📍 Vila Nova"))
         assertEquals(listOf("nb:nb-vila-nova", "nb:nb-jardim-america", "nb:nb-sao-jose"), retry.next.menu)
 
         val picked = step(retry.next, "1", now)
@@ -257,7 +257,7 @@ class MenuRebuildOnInvalidInputTest {
         val retry = step(payment.next, "abc", now)
         val shown = options(retry)
         assertFalse(shown, shown.contains("Pix"))
-        assertTrue(shown, shown.contains("1️⃣ *Cartão"))
+        assertTrue(shown, shown.contains("1️⃣ 💳 *Cartão"))
         assertEquals(listOf("pay:CARD", "pay:CASH", "pay:CASH_CHANGE"), retry.next.menu)
 
         val picked = step(retry.next, "1", now)
@@ -284,7 +284,7 @@ class MenuRebuildOnInvalidInputTest {
         val retry = step(payment.next, "abc", withPix)
         val shown = options(retry)
         assertFalse(shown, shown.contains("Pix"))
-        assertTrue(shown, shown.contains("1️⃣ *Cartão"))
+        assertTrue(shown, shown.contains("1️⃣ 💳 *Cartão"))
         assertEquals("a lista guardada segue a que o cliente tem", payment.next.menu, retry.next.menu)
 
         val picked = step(retry.next, "1", withPix)
@@ -300,7 +300,7 @@ class MenuRebuildOnInvalidInputTest {
         val media = machine.handle(payment.next, OrderInput("", MediaKind.AUDIO), withCard) as OrderDecision.Reply
         val shown = (media.reply as OrderReply.MediaNotSupported).currentOptions
         assertFalse(shown, shown.contains("Cartão"))
-        assertTrue(shown, shown.contains("2️⃣ *Dinheiro* (sem troco)"))
+        assertTrue(shown, shown.contains("2️⃣ 💵 *Dinheiro* (sem troco)"))
 
         val retry = step(payment.next, "abc", withCard)
         val picked = step(retry.next, "2", withCard)
@@ -349,8 +349,8 @@ class MenuRebuildOnInvalidInputTest {
         val now = AdegaTestFixture.context(catalog = withoutHeineken())
         val media = machine.handle(products.next, OrderInput("", MediaKind.AUDIO), now) as OrderDecision.Reply
         val shown = (media.reply as OrderReply.MediaNotSupported).currentOptions
-        assertFalse(shown, shown.contains("1️⃣ Heineken"))
-        assertTrue(shown, shown.contains("1️⃣ Brahma"))
+        assertFalse(shown, shown.contains("1️⃣ 🍺 Heineken"))
+        assertTrue(shown, shown.contains("1️⃣ 🍺 Brahma"))
         assertEquals("prod:p-brahma", media.next.menu[0])
         assertNotEquals(products.next.menu, media.next.menu)
     }

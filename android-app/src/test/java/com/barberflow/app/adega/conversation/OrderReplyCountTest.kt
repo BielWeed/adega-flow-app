@@ -108,7 +108,7 @@ class OrderReplyCountTest {
             text("3"), // Pack c/ 6 gelada
             text("1"),
             // Fechamento inicial com endereço curto (#10a) e troco abaixo do total (#10b)
-            text("1"), // Fechar pedido -> pergunta casco
+            text("1"), // Finalizar pedido -> pergunta casco
             text("1"), // Sim, vou trocar os cascos
             text("1"), // Centro
             text("Rua"), // endereço curto demais
@@ -123,7 +123,7 @@ class OrderReplyCountTest {
             text("2"), // Saco 5 kg (sem temperatura -> quantidade)
             text("2"),
             // Fecha de novo no bairro da festa (Vila Nova) e depois troca dinheiro por Pix (#11)
-            text("1"), // Fechar pedido -> pergunta casco novamente
+            text("1"), // Finalizar pedido -> pergunta casco novamente
             text("1"), // Sim, vou trocar os cascos
             text("2"), // Vila Nova (R$ 7,00)
             text("Rua dos Ipês, 88, salão de festas"),
@@ -238,7 +238,7 @@ class OrderReplyCountTest {
         addAll(listOf("heineken", "1", "3", "1")) // são dois: Heineken e Long Neck
         if (itemCount >= 3) addAll(listOf("gelo filtrado", "2", "1", "coca", "3", "1"))
         if (itemCount >= 6) addAll(listOf("brama", "3", "1", "combo gin", "1", "1", "amendoim", "1", "1"))
-        add("1") // Fechar pedido
+        add("1") // Finalizar pedido
         if (knownCustomer) add("1") else addAll(listOf("1", "Rua das Acácias, 450, casa 2"))
         addAll(listOf("1", "1")) // Pix, confirmar
     }.map(::text)
@@ -298,7 +298,7 @@ class OrderReplyCountTest {
         }
 
         // Fechamento (Pix)
-        add(text("1")) // Fechar pedido
+        add(text("1")) // Finalizar pedido
         if (knownCustomer) {
             add(text("1")) // Mesmo endereço salvo
         } else {

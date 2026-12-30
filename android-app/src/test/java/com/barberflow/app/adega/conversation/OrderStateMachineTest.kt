@@ -1130,10 +1130,10 @@ class OrderStateMachineTest {
             assertEquals(OrderStep.MAIN_MENU, backToMenu.next.step)
             assertEquals(OrderReply.MainMenu("Rafael", expired = false), backToMenu.reply)
             val menuText = formatter.format(backToMenu.reply!!)
-            assertTrue(menuText.contains("1️⃣ *Ver produtos*"))
-            assertTrue(menuText.contains("2️⃣ *Repetir último pedido*"))
-            assertTrue(menuText.contains("3️⃣ *Meu pedido* (status)"))
-            assertTrue(menuText.contains("4️⃣ *Falar com a loja*"))
+            assertTrue(menuText.contains("1️⃣ 📖 *Ver produtos*"))
+            assertTrue(menuText.contains("2️⃣ 🔄 *Repetir último pedido*"))
+            assertTrue(menuText.contains("3️⃣ 📦 *Meu pedido* (status)"))
+            assertTrue(menuText.contains("4️⃣ 💬 *Falar com a loja*"))
         }
     }
 
@@ -1263,13 +1263,13 @@ class OrderStateMachineTest {
         // #3 1 → CATEGORY (primeiro contato: "Tudo certo, *Lucas*!")
         val r3 = step("1") as OrderDecision.Reply
         assertEquals(OrderStep.CATEGORY, state.step)
-        assertTrue(formatter.format(r3.reply!!).startsWith("Tudo certo, *Lucas*! 🍻"))
+        assertTrue(formatter.format(r3.reply!!).startsWith("😊 Tudo certo, *Lucas*!"))
 
         // #4 1 (Cervejas) → PRODUCT (1 linha por produto)
         val r4 = step("1") as OrderDecision.Reply
         assertEquals(OrderStep.PRODUCT, state.step)
-        assertTrue(formatter.format(r4.reply!!).startsWith("*Cervejas*"))
-        assertTrue(formatter.format(r4.reply!!).contains("1️⃣ Heineken — a partir de R$ 59,90"))
+        assertTrue(formatter.format(r4.reply!!).startsWith("🍺 *Cervejas*"))
+        assertTrue(formatter.format(r4.reply!!).contains("1️⃣ 🍺 Heineken — a partir de R$ 59,90"))
 
         // #5 1 (Heineken) → TEMPERATURE (1 embalagem, 2 temperaturas)
         val r5Temp = step("1") as OrderDecision.Reply
@@ -1284,12 +1284,12 @@ class OrderStateMachineTest {
         // #7 1 (1 unidade) → CART
         val r5 = step("1") as OrderDecision.Reply
         assertEquals(OrderStep.CART, state.step)
-        assertTrue(formatter.format(r5.reply!!).contains("🛒 *Anotado: 1x Heineken 350 ml (fardo c/ 12) · gelada*"))
+        assertTrue(formatter.format(r5.reply!!).contains("✅ *Anotado: 1x Heineken 350 ml (fardo c/ 12) · gelada*"))
 
         // #8 7 (Gelo e Carvão) → PRODUCT
         val r6 = step("7") as OrderDecision.Reply
         assertEquals(OrderStep.PRODUCT, state.step)
-        assertTrue(formatter.format(r6.reply!!).startsWith("*Gelo e Carvão*"))
+        assertTrue(formatter.format(r6.reply!!).startsWith("🧊 *Gelo e Carvão*"))
 
         // #9 1 (Gelo filtrado — 1 embalagem, sem temperatura) → QUANTITY
         val r7Qty = step("1") as OrderDecision.Reply
@@ -1302,10 +1302,10 @@ class OrderStateMachineTest {
         assertEquals(8690L, state.subtotalCents)
         assertTrue(formatter.format(r7.reply!!).contains("*Subtotal:* R$ 86,90"))
 
-        // #8 1 (Fechar pedido) → NEIGHBORHOOD (sem casco, sem endereço salvo)
+        // #8 1 (Finalizar pedido) → NEIGHBORHOOD (sem casco, sem endereço salvo)
         val r8 = step("1") as OrderDecision.Reply
         assertEquals(OrderStep.NEIGHBORHOOD, state.step)
-        assertTrue(formatter.format(r8.reply!!).contains("1️⃣ Centro — taxa R$ 5,00"))
+        assertTrue(formatter.format(r8.reply!!).contains("1️⃣ 📍 Centro — taxa R$ 5,00"))
 
         // #9 1 (Centro) → ADDRESS_TEXT
         val r9 = step("1") as OrderDecision.Reply
@@ -1343,7 +1343,7 @@ class OrderStateMachineTest {
         assertTrue(r13.isConfirmation)
         assertEquals(reviewKey, r13.orderId)
         val confirmedText = formatter.format(r13.reply!!)
-        assertTrue(confirmedText.startsWith("✅ *Pedido #14 recebido, Lucas!*"))
+        assertTrue(confirmedText.startsWith("🎉 *Pedido #14 recebido, Lucas!*"))
         assertTrue(confirmedText.contains("*Total:* R$ 91,90 (Dinheiro)"))
         assertTrue(confirmedText.contains("*Troco para:* R$ 100,00 (levar R$ 8,10)"))
     }
@@ -1412,7 +1412,7 @@ class OrderStateMachineTest {
         val r2 = machine.handle(state, OrderInput("2"), ctx) as OrderDecision.Reply
         state = r2.next
         assertEquals(OrderStep.REPEAT_ADDRESS, state.step)
-        assertTrue(formatter.format(r2.reply!!).contains("• 1x Combo Gin + Energético 2 L + Gelo de Coco — R$ 89,90"))
+        assertTrue(formatter.format(r2.reply!!).contains("🛍️ 1x Combo Gin + Energético 2 L + Gelo de Coco — R$ 89,90"))
 
         val r3 = machine.handle(state, OrderInput("1"), ctx) as OrderDecision.Reply
         state = r3.next
@@ -1431,7 +1431,7 @@ class OrderStateMachineTest {
         val r5 = machine.afterOrder(place.state, place.draft, CreateOrderResult.Created(created), ctx)
         assertEquals(OrderStep.COMPLETE, r5.next.step)
         val text = formatter.format(r5.reply!!)
-        assertTrue(text.startsWith("✅ *Pedido #15 recebido, Mariana!*"))
+        assertTrue(text.startsWith("🎉 *Pedido #15 recebido, Mariana!*"))
         assertTrue(text.contains("💸 *Chave Pix:* (Adega do Zé Ltda)\n```12.345.678/0001-90```"))
     }
 
@@ -1484,7 +1484,7 @@ class OrderStateMachineTest {
         val r6 = machine.handle(state, OrderInput("3"), ctx) as OrderDecision.Reply
         state = r6.next
         assertEquals(OrderStep.CART, state.step)
-        assertTrue(formatter.format(r6.reply!!).contains("🛒 *Quantidade atualizada: 3x Skol Litrão 1 L · gelada*"))
+        assertTrue(formatter.format(r6.reply!!).contains("✅ *Quantidade atualizada: 3x Skol Litrão 1 L · gelada*"))
         assertEquals(3270L, state.subtotalCents)
 
         // #7 1 (Fechar) → RETURNABLE_BOTTLE
@@ -1535,7 +1535,7 @@ class OrderStateMachineTest {
         val r13 = machine.afterOrder(place.state, place.draft, CreateOrderResult.Created(created), ctx)
         assertEquals(OrderStep.COMPLETE, r13.next.step)
         val text = formatter.format(r13.reply!!)
-        assertTrue(text.startsWith("✅ *Pedido #16 recebido, Rafael!*"))
+        assertTrue(text.startsWith("🎉 *Pedido #16 recebido, Rafael!*"))
         assertTrue(text.contains("*Total:* R$ 38,70 (Cartão na maquininha)"))
         assertTrue(text.contains("*Casco:* trocar 3 cascos na entrega"))
     }
@@ -1567,7 +1567,7 @@ class OrderStateMachineTest {
         assertFalse(page0Reply.hasPrevious)
         val page0Text = formatter.format(page0Reply)
         assertFalse(page0Text.contains("*11.*"))
-        assertTrue(page0Text.contains("🔟 Ver mais"))
+        assertTrue(page0Text.contains("🔟 ▶️ Ver mais"))
 
         // Avança para página 2 pelo número 10
         val page1 = machine.handle(opened.next, OrderInput("10"), ctx) as OrderDecision.Reply
@@ -1578,7 +1578,7 @@ class OrderStateMachineTest {
         assertTrue(page1Reply.hasPrevious)
         val page1Text = formatter.format(page1Reply)
         assertFalse(page1Text.contains("*11.*"))
-        assertTrue(page1Text.contains("7️⃣ Anteriores"))
+        assertTrue(page1Text.contains("7️⃣ ◀️ Anteriores"))
 
         // 8ª categoria está na opção 5️⃣ e 9ª categoria na opção 6️⃣
         val pick8 = machine.handle(page1.next, OrderInput("5"), ctx) as OrderDecision.Reply
@@ -1702,7 +1702,7 @@ class OrderStateMachineTest {
         assertEquals(OrderStep.MAIN_MENU, nextTurn.next.step)
         assertEquals(1, nextTurn.next.invalidCount)
         val repeated = nextTurn.reply as OrderReply.InvalidInput
-        assertTrue(repeated.currentOptions.contains("4️⃣ *Falar com a loja*"))
+        assertTrue(repeated.currentOptions.contains("4️⃣ 💬 *Falar com a loja*"))
         val viaFour = machine.handle(decision.next, OrderInput("4"), ctxEmpty) as OrderDecision.Reply
         assertEquals(OrderStep.HANDOFF, viaFour.next.step)
 
@@ -1766,7 +1766,7 @@ class OrderStateMachineTest {
         val paymentInvalid = machine.handle(inPayment, OrderInput("xyz"), ctxMissing) as OrderDecision.Reply
         val paymentReply = paymentInvalid.reply as OrderReply.InvalidInput
         assertFalse(paymentReply.currentOptions.contains("R$ 86,90"))
-        assertTrue(paymentReply.currentOptions.contains("1️⃣ *Pix*"))
+        assertTrue(paymentReply.currentOptions.contains("1️⃣ 📱 *Pix*"))
     }
 
     @Test

@@ -77,15 +77,15 @@ class OpenOrderLimitConversationTest {
         machine.handle(state, OrderInput(text), ctx) as OrderDecision.Reply
 
     private fun blockedText(number: Int) =
-        "Seu pedido *#$number* ainda está em andamento.\n" +
+        "📦 Seu pedido *#$number* ainda está em andamento.\n" +
             "Como é seu primeiro pedido com a gente, o próximo fica liberado assim que este for entregue. " +
             "Para acrescentar algo, fale com a loja:\n\n" +
-            "3️⃣ Ver meu pedido\n" +
-            "4️⃣ Falar com a loja\n" +
-            "0️⃣ Menu principal"
+            "3️⃣ 📦 Ver meu pedido\n" +
+            "4️⃣ 💬 Falar com a loja\n" +
+            "0️⃣ 🏠 Menu principal"
 
     private fun noticeLine(number: Int) =
-        "Você já tem o pedido *#$number* em andamento. Este será um *pedido separado*, com entrega própria."
+        "📦 Você já tem o pedido *#$number* em andamento. Este será um *pedido separado*, com entrega própria."
 
     // ---------- número novo: barrado NO MENU ----------
 
@@ -96,7 +96,7 @@ class OpenOrderLimitConversationTest {
 
         assertEquals(OrderStep.MAIN_MENU, r.next.step)
         assertEquals(blockedText(12), withEmojis.format(r.reply!!))
-        assertEquals(blockedText(12), plain.format(r.reply!!))
+        assertEquals(withoutPictures(blockedText(12)), plain.format(r.reply!!))
         val text = withEmojis.format(r.reply!!)
         assertFalse("o cardápio não pode sair", text.contains("Escolha uma categoria"))
         assertTrue(r.next.menu.isEmpty())
@@ -110,7 +110,7 @@ class OpenOrderLimitConversationTest {
 
         assertEquals(OrderStep.MAIN_MENU, r.next.step)
         assertEquals(blockedText(12), withEmojis.format(r.reply!!))
-        assertEquals(blockedText(12), plain.format(r.reply!!))
+        assertEquals(withoutPictures(blockedText(12)), plain.format(r.reply!!))
         assertTrue("o carrinho do repetir não pode abrir", r.next.cart.isEmpty())
     }
 
@@ -183,7 +183,7 @@ class OpenOrderLimitConversationTest {
         assertEquals(OrderStep.CATEGORY, r.next.step)
         assertEquals(noticeLine(12) + "\n\n" + baseline, withEmojis.format(r.reply!!))
         val plainBaseline = plain.format(reply("1", knownCustomer()).reply!!)
-        assertEquals(noticeLine(12) + "\n\n" + plainBaseline, plain.format(r.reply!!))
+        assertEquals(withoutPictures(noticeLine(12)) + "\n\n" + plainBaseline, plain.format(r.reply!!))
         assertEquals("o resto do estado é o mesmo do fluxo sem aviso", reply("1", knownCustomer()).next, r.next)
     }
 
@@ -242,7 +242,7 @@ class OpenOrderLimitConversationTest {
         )
         assertEquals(OrderStep.MAIN_MENU, rejected.next.step)
         assertEquals(blockedText(12), withEmojis.format(rejected.reply!!))
-        assertEquals(blockedText(12), plain.format(rejected.reply!!))
+        assertEquals(withoutPictures(blockedText(12)), plain.format(rejected.reply!!))
         assertNotEquals(OrderStep.CART, rejected.next.step)
     }
 

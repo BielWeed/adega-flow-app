@@ -549,7 +549,7 @@ class StoreRequestAlertsTest : OwnerNoticeHarness() {
         for (i in 1..HumanWaiting.MAX_REMINDERS_PER_WAIT) {
             val at = clock + i * (HumanWaiting.REMINDER_INTERVAL_MS + 60_000L)
             assertEquals(SendResult.Sent, processor(now = { at }).process(batch(chat, event("human-rem-$i", "oi", at))))
-            assertEquals(HumanWaiting.REMINDER, fake.sent.last().second)
+            assertEquals(HumanWaiting.reminder(true), fake.sent.last().second)
         }
         val sentBefore = fake.sent.size
         val afterHour = clock + PAUSE_AUTO_RESUME_MS + 5 * 60_000L

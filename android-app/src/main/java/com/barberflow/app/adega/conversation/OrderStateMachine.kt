@@ -75,6 +75,10 @@ class OrderStateMachine(
      */
     private fun withPrivacyNotice(decision: OrderDecision.Reply, ctx: OrderTurnContext): OrderDecision.Reply {
         val reply = decision.reply
+        if (reply is OrderReply.WithSmallTalk) {
+            val inner = withPrivacyNotice(decision.copy(reply = reply.inner), ctx)
+            return inner.copy(reply = inner.reply?.let { reply.copy(inner = it) })
+        }
         val unseen = ctx.customer.lgpdNoticeShownAt == null || ctx.privacyNoticeUndelivered
         return when {
             !unseen -> decision
@@ -204,8 +208,7 @@ class OrderStateMachine(
             val menu = handleTimeout(state, ctx)
             // Pedido abandonado: o aviso de que ele recomeçou do zero vem antes de qualquer produto.
             if (state.cart.isNotEmpty()) return menu
-            val names = ctx.catalog.products.filter { it.active }.map { it.name }
-            return searchFromFirstMessage(menu.next, withoutGreeting(input, splitSmallTalk(input.text, names)), ctx) ?: menu
+            return searchFromFirstMessage(menu.next, withoutGreeting(input, splitSmallTalk(input.text, registeredNames(ctx))), ctx) ?: menu
         }
 
         // A tela do passo atual não chegou: nada do que o cliente mandou escolhe, grava ou conta erro. Comandos, mídia e tempo
@@ -215,12 +218,11 @@ class OrderStateMachine(
         }
 
         // Só cumprimento, "obrigado" ou "tchau": nunca é produto, nome, endereço nem confirmação. Responde curto e mostra a tela.
-        val searches = state.step in SEARCH_STEPS
-        val talk = splitSmallTalk(input.text, if (searches) ctx.catalog.products.filter { it.active }.map { it.name } else emptyList())
-        if (talk.kind != null && talk.rest.isEmpty() && state.step.answersAScreen() &&
-            (ctx.storeStatus.open || state.step.runsWithStoreClosed())
-        ) {
-            return handleSmallTalk(state, talk.kind, ctx)
+        val names = if (state.step in SEARCH_STEPS) registeredNames(ctx) else emptyList()
+        val talk = splitSmallTalk(input.text, names)
+        val only = smallTalkOnly(input.text, names, yesCounts = state.step in STEPS_WITHOUT_YES)
+        if (only != null && state.step.answersAScreen() && (ctx.storeStatus.open || state.step.runsWithStoreClosed())) {
+            return handleSmallTalk(state, only, ctx)
         }
 
         // Confirmação LGPD precisa funcionar mesmo com a loja fechada.
@@ -294,6 +296,10 @@ class OrderStateMachine(
         } else {
             state
         }
+
+    /** O que está no cadastro ganha do cumprimento: produto, opção ("Tinto Suave") e categoria. */
+    private fun registeredNames(ctx: OrderTurnContext): List<String> =
+        ctx.catalog.products.filter { it.active }.map { it.name } + ctx.catalog.variants.map { it.label } + ctx.catalog.categories.map { it.name }
 
     /**
      * Mesma tela de agora, sem escolher, gravar nem contar erro. Pesa como busca sem número: outro robô que só cumprimenta
@@ -499,7 +505,7 @@ class OrderStateMachine(
             return OrderDecision.Reply(
                 next = refreshed,
                 reply = OrderReply.MediaNotSupported(
-                    OrderReplyFormatter(ctx.withEmojis).options(requireNotNull(stale.reply)),
+                    OrderReplyFormatter(ctx.withEmojis, ctx.catalog).options(requireNotNull(stale.reply)),
                     mainMenu = refreshed.step == OrderStep.MAIN_MENU,
                     zeroThenFourReachesStore = menuResetOpensMainMenu(refreshed, ctx),
                 ),
@@ -632,7 +638,7 @@ class OrderStateMachine(
                         OrderDecision.Reply(
                             next = stale.next,
                             reply = OrderReply.LocationNoted(
-                                OrderReplyFormatter(ctx.withEmojis).options(requireNotNull(stale.reply)),
+                                OrderReplyFormatter(ctx.withEmojis, ctx.catalog).options(requireNotNull(stale.reply)),
                                 markedOrder,
                             ),
                             effects = effects,
@@ -1476,7 +1482,7 @@ class OrderStateMachine(
         if (textCommand == "anteriores" && "prev" in state.menu) {
             return openCart(state, state.cart, ctx, feedback = "", page = (state.page - 1).coerceAtLeast(0)).asPageChangeFrom(state)
         }
-        val choice = parseMenuNumber(input.text) ?: return nameOrInvalid(state, input, ctx)
+        val choice = if (isCloseOrder(input.text)) 1 else parseMenuNumber(input.text) ?: return nameOrInvalid(state, input, ctx)
         return when {
             choice == 1 -> {
                 if (state.cart.isEmpty()) {
@@ -2742,7 +2748,7 @@ private fun reprintCurrentList(state: OrderConversationState, ctx: OrderTurnCont
         val refreshed = rebuilt.next.copy(invalidCount = state.invalidCount, mediaCount = 0, softErrorCount = 0)
         return OrderDecision.Reply(
             next = refreshed,
-            reply = OrderReply.InvalidInput(OrderReplyFormatter(ctx.withEmojis).options(rebuiltReply)),
+            reply = OrderReply.InvalidInput(OrderReplyFormatter(ctx.withEmojis, ctx.catalog).options(rebuiltReply)),
             unrecognizedInput = true,
         ).asRebuiltMenu()
     }
@@ -2812,6 +2818,11 @@ internal fun OrderReply.showsWhatToAnswer(step: OrderStep): Boolean = when (this
     is OrderReply.LgpdConfirm,
     is OrderReply.LgpdDeleted, is OrderReply.LgpdKept, is OrderReply.HandoffHuman, is OrderReply.LoopBreakerHandoff -> true
 }
+
+/** Aqui não há nada para confirmar: "beleza" e "ok, obrigado" são conversa, nunca nome nem endereço. */
+private val STEPS_WITHOUT_YES = setOf(
+    OrderStep.ASK_NAME, OrderStep.MAIN_MENU, OrderStep.CATEGORY, OrderStep.CART, OrderStep.ADDRESS_TEXT, OrderStep.ADDRESS_LOCATION_COMPLEMENT,
+)
 
 /** Passos em que o texto do cliente pode ser um nome de produto (ou uma opção dele). */
 private val SEARCH_STEPS = setOf(
@@ -3025,7 +3036,7 @@ private fun listIsStale(
 }
 
 internal fun currentPromptOptions(state: OrderConversationState, ctx: OrderTurnContext): String =
-    OrderReplyFormatter(ctx.withEmojis).options(promptForStep(state, ctx))
+    OrderReplyFormatter(ctx.withEmojis, ctx.catalog).options(promptForStep(state, ctx))
 
 internal fun promptForStep(state: OrderConversationState, ctx: OrderTurnContext): OrderReply = when (state.step) {
     OrderStep.START -> when {

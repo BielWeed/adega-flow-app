@@ -1417,7 +1417,7 @@ class LocalDataTransferTest {
                 ),
             ),
         )
-        assertEquals(listOf(chatPediu to HumanWaiting.REMINDER), postFake.sent)
+        assertEquals(listOf(chatPediu to HumanWaiting.reminder(true)), postFake.sent)
         assertTrue("não pode avisar a dona de novo para pedido já em andamento", postNotices.none { it is OwnerNotice.StoreRequested })
         assertEquals(tAsk, dao.conversation(chatPediu)?.updatedAt)
         assertEquals(tAsk, dao.messagingBinding(chatPediu)?.attentionAt)
@@ -1484,7 +1484,7 @@ class LocalDataTransferTest {
             ),
         )
         assertEquals(2, postFake.sent.size)
-        assertNotEquals(HumanWaiting.REMINDER, postFake.sent.last().second)
+        assertNotEquals(HumanWaiting.reminder(true), postFake.sent.last().second)
         assertEquals(OrderStep.MAIN_MENU.name, dao.conversation(chatPediu)?.step)
         assertNull(dao.messagingBinding(chatPediu)?.attentionReason)
         assertTrue(postNotices.any { it is OwnerNotice.LeftWaiting && it.conversationId == chatPediu })
@@ -1827,7 +1827,7 @@ class LocalDataTransferTest {
             processor.process(OperationalBatch(chatVencida, OperationalIdentitySource.SHORTCUT, "Renato Dias", listOf(OperationalEvent("venc-oi", "oi", tMsg, own = false)))),
         )
         assertEquals(OrderStep.MAIN_MENU.name, dao.conversation(chatVencida)?.step)
-        assertNotEquals(HumanWaiting.REMINDER, fake.sent.single().second)
+        assertNotEquals(HumanWaiting.reminder(true), fake.sent.single().second)
 
         assertNull(
             processor.process(OperationalBatch(chatBloqueado, OperationalIdentitySource.SHORTCUT, "Rodrigo Alves", listOf(OperationalEvent("bloq-0", "0", tMsg, own = false)))),

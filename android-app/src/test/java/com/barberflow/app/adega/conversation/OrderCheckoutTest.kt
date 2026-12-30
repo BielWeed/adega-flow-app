@@ -599,7 +599,7 @@ class OrderCheckoutTest {
         // O texto oferece 3 (ver pedido), 4 (loja) e 0 (menu): na conversa que cai aqui, os três valem.
         assertTrue(
             OrderReplyFormatter(withEmojis = true).format(tooMany.reply!!)
-                .endsWith("3️⃣ Ver meu pedido\n4️⃣ Falar com a loja\n0️⃣ Menu principal"),
+                .endsWith("3️⃣ 📦 Ver meu pedido\n4️⃣ 💬 Falar com a loja\n0️⃣ 🏠 Menu principal"),
         )
         val openCtx = AdegaTestFixture.context(openOrders = listOf(AdegaTestFixture.sampleOrder()))
         val tracked = machine.handle(tooMany.next, OrderInput("3"), openCtx) as OrderDecision.Reply

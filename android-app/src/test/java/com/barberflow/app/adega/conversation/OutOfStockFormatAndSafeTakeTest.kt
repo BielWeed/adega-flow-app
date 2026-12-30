@@ -63,10 +63,10 @@ class OutOfStockFormatAndSafeTakeTest {
             assertTrue(header.contains(" e mais "))
             assertTrue(text.contains("*Seu carrinho atualizado:*"))
             assertTrue(text.contains("*Subtotal:*"))
-            assertTrue(text.contains("1️⃣ *Fechar pedido*"))
-            assertTrue(text.contains("2️⃣ *Mudar quantidade*"))
-            assertTrue(text.contains("3️⃣ *Tirar último item*"))
-            assertTrue(text.contains("0️⃣ Menu principal"))
+            assertTrue(text.contains("1️⃣ ✅ *Finalizar pedido*"))
+            assertTrue(text.contains("2️⃣ ✏️ *Mudar quantidade*"))
+            assertTrue(text.contains("3️⃣ 🗑️ *Tirar último item*"))
+            assertTrue(text.contains("0️⃣ 🏠 Menu principal"))
         }
     }
 
@@ -115,7 +115,7 @@ class OutOfStockFormatAndSafeTakeTest {
             assertTrue(header.contains(" e mais "))
             assertTrue(text.contains("Escolha uma categoria para continuar:"))
             assertTrue(text.contains("1️⃣ Categoria Longa 1"))
-            assertTrue(text.contains("0️⃣ Menu principal"))
+            assertTrue(text.contains("0️⃣ 🏠 Menu principal"))
         }
 
         // Item único longo com emoji exatamente atravessando a borda de MAX_MENU_LINE_LENGTH (78..79).
@@ -143,7 +143,7 @@ class OutOfStockFormatAndSafeTakeTest {
         assertNoUnpairedSurrogates(productText)
         assertFalse(productText.substringBefore("\n\n").contains('\n'))
         assertTrue(productText.contains("1️⃣ Oferta 1"))
-        assertTrue(productText.contains("0️⃣ Menu principal"))
+        assertTrue(productText.contains("0️⃣ 🏠 Menu principal"))
 
         val productFallback = plain.format(OrderReply.ChooseProduct("Cervejas", offers, outOfStockItem = "***"))
         assertTrue(productFallback.startsWith("Um item acabou agorinha. Olha o que ainda tem:"))
@@ -155,7 +155,7 @@ class OutOfStockFormatAndSafeTakeTest {
         assertNoUnpairedSurrogates(variantText)
         assertFalse(variantText.substringBefore("\n\n").contains('\n'))
         assertTrue(variantText.contains("1️⃣ Oferta 1"))
-        assertTrue(variantText.contains("0️⃣ Menu principal"))
+        assertTrue(variantText.contains("0️⃣ 🏠 Menu principal"))
 
         val variantFallback = plain.format(
             OrderReply.ChooseVariant(productName = "Heineken", variants = offers, outOfStockItem = "~~~"),

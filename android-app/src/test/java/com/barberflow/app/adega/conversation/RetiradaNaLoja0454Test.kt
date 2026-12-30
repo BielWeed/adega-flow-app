@@ -161,7 +161,7 @@ class RetiradaNaLoja0454Test {
         // Quando o robô repete as opções (aqui, depois de uma localização), a 4 continua com o mesmo nome.
         val noted = machine.handle(review.next, OrderInput("", MediaKind.LOCATION), ctx) as OrderDecision.Reply
         val repeated = formatter.format(noted.reply!!)
-        assertTrue(repeated, repeated.contains("4️⃣ *Trocar para entrega*"))
+        assertTrue(repeated, withoutPictures(repeated).contains("4️⃣ *Trocar para entrega*"))
         assertFalse(text, text.contains("*Endereço:*") || text.contains("*Previsão") || text.contains("*Entrega ("))
         assertTrue(text, text.contains("conferido na retirada"))
 

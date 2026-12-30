@@ -741,7 +741,7 @@ class ScreenNotDeliveredTest {
         val result = turn(chat, "2")
         val reply = result.reply.orEmpty()
         assertFalse(reply, reply.contains("Brahma"))
-        assertTrue(reply, reply.contains("2️⃣ Skol Litrão"))
+        assertTrue(reply, reply.contains("2️⃣ 🍺 Skol Litrão"))
         assertNull(state(chat).selectedProductId)
         finish(requireNotNull(result.outboxId), "SENT")
         say(chat, "2")

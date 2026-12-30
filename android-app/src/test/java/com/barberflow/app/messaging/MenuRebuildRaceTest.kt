@@ -75,9 +75,9 @@ class MenuRebuildRaceTest : OwnerNoticeHarness() {
         clientSays("p3", "1")
         assertEquals(OrderStep.PRODUCT, state().step)
         // Pedido em etapas: uma linha por produto (Heineken, Brahma, Skol Litrão, Heineken Long Neck).
-        assertTrue(sent().last(), sent().last().contains("1️⃣ Heineken — a partir de R$ 59,90"))
-        assertTrue(sent().last(), sent().last().contains("2️⃣ Brahma"))
-        assertTrue(sent().last(), sent().last().contains("3️⃣ Skol Litrão"))
+        assertTrue(sent().last(), sent().last().contains("1️⃣ 🍺 Heineken — a partir de R$ 59,90"))
+        assertTrue(sent().last(), sent().last().contains("2️⃣ 🍺 Brahma"))
+        assertTrue(sent().last(), sent().last().contains("3️⃣ 🍺 Skol Litrão"))
     }
 
     /** Da lista de produtos até o CART, escolhendo o 1º produto, a 1ª temperatura e 1 unidade (Heineken gelada, 1x). */
@@ -105,8 +105,8 @@ class MenuRebuildRaceTest : OwnerNoticeHarness() {
         assertEquals("uma resposta só", before + 1, sent().size)
         val shown = sent().last()
         assertFalse(shown, shown.contains("Heineken —"))
-        assertTrue(shown, shown.contains("1️⃣ Brahma"))
-        assertTrue(shown, shown.contains("2️⃣ Skol Litrão"))
+        assertTrue(shown, shown.contains("1️⃣ 🍺 Brahma"))
+        assertTrue(shown, shown.contains("2️⃣ 🍺 Skol Litrão"))
         assertNull("a fila não guarda nada", db.dao().pendingOutboxForConversation(chat).firstOrNull())
 
         clientSays("d3", "2")
@@ -155,7 +155,7 @@ class MenuRebuildRaceTest : OwnerNoticeHarness() {
         fromProductListToCart("bq")
         clientSays("b1", "1")
         assertEquals(OrderStep.NEIGHBORHOOD, state().step)
-        assertTrue(sent().last(), sent().last().contains("1️⃣ Centro"))
+        assertTrue(sent().last(), sent().last().contains("1️⃣ 📍 Centro"))
         val before = sent().size
         val centro = SampleCatalog.adegaDoZe().neighborhoods.first { it.id == "nb-centro" }
         RoomStoreRepository(db).saveNeighborhood(centro.copy(active = false))
@@ -166,7 +166,7 @@ class MenuRebuildRaceTest : OwnerNoticeHarness() {
         assertEquals(OrderStep.NEIGHBORHOOD, state().step)
         assertEquals("uma resposta só", before + 1, sent().size)
         assertFalse(sent().last(), sent().last().contains("Centro"))
-        assertTrue(sent().last(), sent().last().contains("1️⃣ Vila Nova"))
+        assertTrue(sent().last(), sent().last().contains("1️⃣ 📍 Vila Nova"))
 
         clientSays("b5", "2")
         assertEquals("o 2 da lista nova é Jardim América", "nb-jardim-america", state().neighborhoodId)
@@ -213,8 +213,8 @@ class MenuRebuildRaceTest : OwnerNoticeHarness() {
         seedElevenCategories()
         clientSays("cp1", "oi")
         clientSays("cp2", "1")
-        assertTrue(sent().last(), sent().last().contains("1️⃣ Categoria 01"))
-        assertTrue(sent().last(), sent().last().contains("🔟 Ver mais"))
+        assertTrue(sent().last(), sent().last().contains("1️⃣ 🛍️ Categoria 01"))
+        assertTrue(sent().last(), sent().last().contains("🔟 ▶️ Ver mais"))
         assertFalse(sent().last(), sent().last().contains("Categoria 10"))
 
         val before = sent().size
@@ -239,8 +239,8 @@ class MenuRebuildRaceTest : OwnerNoticeHarness() {
         assertNull("o 1 do burst não selecionou cat-10", state().categoryId)
         assertEquals("SENT", db.dao().outboxMessage("reply:cp3")?.state)
         assertEquals(before + 1, sent().size)
-        assertTrue(sent().last(), sent().last().contains("1️⃣ Categoria 10"))
-        assertTrue(sent().last(), sent().last().contains("3️⃣ Anteriores"))
+        assertTrue(sent().last(), sent().last().contains("1️⃣ 🛍️ Categoria 10"))
+        assertTrue(sent().last(), sent().last().contains("3️⃣ ◀️ Anteriores"))
 
         clientSays("cp5", "1")
         val afterSent = state()
@@ -254,8 +254,8 @@ class MenuRebuildRaceTest : OwnerNoticeHarness() {
         clientSays("cb1", "oi")
         clientSays("cb2", "1")
         clientSays("cb3", "10")
-        assertTrue(sent().last(), sent().last().contains("1️⃣ Categoria 10"))
-        assertTrue(sent().last(), sent().last().contains("3️⃣ Anteriores"))
+        assertTrue(sent().last(), sent().last().contains("1️⃣ 🛍️ Categoria 10"))
+        assertTrue(sent().last(), sent().last().contains("3️⃣ ◀️ Anteriores"))
 
         val before = sent().size
         clientBursts("cb4", "3", "cb5", "1")
@@ -263,7 +263,7 @@ class MenuRebuildRaceTest : OwnerNoticeHarness() {
         assertEquals(0, state().page)
         assertNull("o 1 do burst não escolhe cat-01 antes de a página 1 sair", state().categoryId)
         assertEquals(before + 1, sent().size)
-        assertTrue(sent().last(), sent().last().contains("1️⃣ Categoria 01"))
+        assertTrue(sent().last(), sent().last().contains("1️⃣ 🛍️ Categoria 01"))
         assertEquals("SENT", db.dao().outboxMessage("reply:cb4")?.state)
 
         clientSays("cb6", "1")
@@ -307,8 +307,8 @@ class MenuRebuildRaceTest : OwnerNoticeHarness() {
         clientSays("pp2", "1")
         clientSays("pp3", "1")
         assertEquals(OrderStep.PRODUCT, state().step)
-        assertTrue(sent().last(), sent().last().contains("1️⃣ Produto 01"))
-        assertTrue(sent().last(), sent().last().contains("🔟 Ver mais"))
+        assertTrue(sent().last(), sent().last().contains("1️⃣ 🍺 Produto 01"))
+        assertTrue(sent().last(), sent().last().contains("🔟 ▶️ Ver mais"))
 
         val beforeMore = sent().size
         clientBursts("pp4", "10", "pp5", "1")
@@ -317,8 +317,8 @@ class MenuRebuildRaceTest : OwnerNoticeHarness() {
         assertTrue("o 1 do burst não escolhe prod-10", state().cart.isEmpty())
         assertNull("nem deixa prod-10 pendente de quantidade", state().selectedProductId)
         assertEquals(beforeMore + 1, sent().size)
-        assertTrue(sent().last(), sent().last().contains("1️⃣ Produto 10"))
-        assertTrue(sent().last(), sent().last().contains("3️⃣ Anteriores"))
+        assertTrue(sent().last(), sent().last().contains("1️⃣ 🍺 Produto 10"))
+        assertTrue(sent().last(), sent().last().contains("3️⃣ ◀️ Anteriores"))
 
         val beforePrev = sent().size
         clientBursts("pp6", "3", "pp7", "1")
@@ -327,7 +327,7 @@ class MenuRebuildRaceTest : OwnerNoticeHarness() {
         assertTrue("o 1 do burst não escolhe prod-01", state().cart.isEmpty())
         assertNull("nem deixa prod-01 pendente de quantidade", state().selectedProductId)
         assertEquals(beforePrev + 1, sent().size)
-        assertTrue(sent().last(), sent().last().contains("1️⃣ Produto 01"))
+        assertTrue(sent().last(), sent().last().contains("1️⃣ 🍺 Produto 01"))
 
         clientSays("pp8", "10")
         clientSays("pp9", "1")
@@ -361,8 +361,8 @@ class MenuRebuildRaceTest : OwnerNoticeHarness() {
         fromProductListToCart("nq")
         clientSays("np1", "1")
         assertEquals(OrderStep.NEIGHBORHOOD, state().step)
-        assertTrue(sent().last(), sent().last().contains("1️⃣ Bairro 01"))
-        assertTrue(sent().last(), sent().last().contains("🔟 Ver mais"))
+        assertTrue(sent().last(), sent().last().contains("1️⃣ 📍 Bairro 01"))
+        assertTrue(sent().last(), sent().last().contains("🔟 ▶️ Ver mais"))
 
         val beforeMore = sent().size
         clientBursts("np3", "10", "np4", "1")
@@ -370,8 +370,8 @@ class MenuRebuildRaceTest : OwnerNoticeHarness() {
         assertEquals(1, state().page)
         assertNull("o 1 do burst não escolhe nb-10", state().neighborhoodId)
         assertEquals(beforeMore + 1, sent().size)
-        assertTrue(sent().last(), sent().last().contains("1️⃣ Bairro 10"))
-        assertTrue(sent().last(), sent().last().contains("3️⃣ Anteriores"))
+        assertTrue(sent().last(), sent().last().contains("1️⃣ 📍 Bairro 10"))
+        assertTrue(sent().last(), sent().last().contains("3️⃣ ◀️ Anteriores"))
 
         val beforePrev = sent().size
         clientBursts("np5", "3", "np6", "1")
@@ -379,7 +379,7 @@ class MenuRebuildRaceTest : OwnerNoticeHarness() {
         assertEquals(0, state().page)
         assertNull("o 1 do burst não escolhe nb-01", state().neighborhoodId)
         assertEquals(beforePrev + 1, sent().size)
-        assertTrue(sent().last(), sent().last().contains("1️⃣ Bairro 01"))
+        assertTrue(sent().last(), sent().last().contains("1️⃣ 📍 Bairro 01"))
 
         clientSays("np7", "10")
         clientSays("np8", "1")
@@ -398,8 +398,8 @@ class MenuRebuildRaceTest : OwnerNoticeHarness() {
         assertEquals(OrderStep.QUANTITY, state().step)
         clientSays("cc4b", "1")
         assertEquals(OrderStep.CART, state().step)
-        assertTrue(sent().last(), sent().last().contains("4️⃣ Categoria 01"))
-        assertTrue(sent().last(), sent().last().contains("🔟 Ver mais"))
+        assertTrue(sent().last(), sent().last().contains("4️⃣ 🛍️ Categoria 01"))
+        assertTrue(sent().last(), sent().last().contains("🔟 ▶️ Ver mais"))
 
         val beforeMore = sent().size
         clientBursts("cc5", "10", "cc6", "4")
@@ -407,8 +407,8 @@ class MenuRebuildRaceTest : OwnerNoticeHarness() {
         assertEquals(1, state().page)
         assertNull("o 4 do burst não abre cat-07 antes de a página 2 sair", state().categoryId)
         assertEquals(beforeMore + 1, sent().size)
-        assertTrue(sent().last(), sent().last().contains("4️⃣ Categoria 07"))
-        assertTrue(sent().last(), sent().last().contains("9️⃣ Anteriores"))
+        assertTrue(sent().last(), sent().last().contains("4️⃣ 🛍️ Categoria 07"))
+        assertTrue(sent().last(), sent().last().contains("9️⃣ ◀️ Anteriores"))
 
         val beforePrev = sent().size
         clientBursts("cc7", "9", "cc8", "4")
@@ -416,7 +416,7 @@ class MenuRebuildRaceTest : OwnerNoticeHarness() {
         assertEquals(0, state().page)
         assertNull("o 4 do burst não abre cat-01 antes de a página 1 sair", state().categoryId)
         assertEquals(beforePrev + 1, sent().size)
-        assertTrue(sent().last(), sent().last().contains("4️⃣ Categoria 01"))
+        assertTrue(sent().last(), sent().last().contains("4️⃣ 🛍️ Categoria 01"))
 
         val beforeTextMore = sent().size
         clientBursts("cc9", "ver mais", "cc10", "4")
@@ -424,7 +424,7 @@ class MenuRebuildRaceTest : OwnerNoticeHarness() {
         assertEquals(1, state().page)
         assertNull("o 4 do burst após texto 'ver mais' não abre cat-07", state().categoryId)
         assertEquals(beforeTextMore + 1, sent().size)
-        assertTrue(sent().last(), sent().last().contains("4️⃣ Categoria 07"))
+        assertTrue(sent().last(), sent().last().contains("4️⃣ 🛍️ Categoria 07"))
 
         clientSays("cc11", "4")
         val picked = state()
@@ -460,7 +460,7 @@ class MenuRebuildRaceTest : OwnerNoticeHarness() {
         assertEquals(1, state().page)
         assertNull("o 1 não escolhe cat-10, que o cliente nunca viu", state().categoryId)
         assertEquals("a lista é reenviada em vez de o número ficar mudo", before + 1, sent().size)
-        assertTrue(sent().last(), sent().last().contains("1️⃣ Categoria 10"))
+        assertTrue(sent().last(), sent().last().contains("1️⃣ 🛍️ Categoria 10"))
 
         clientSays("pn5", "1")
         assertEquals("depois de ver a lista, o 1 escolhe", OrderStep.PRODUCT, state().step)
@@ -502,7 +502,7 @@ class MenuRebuildRaceTest : OwnerNoticeHarness() {
         assertEquals(OrderStep.CATEGORY, state().step)
         assertEquals(0, state().page)
         assertEquals("voltar não deixa número preso: a tela do passo saiu", "SENT", db.dao().outboxMessage(requireNotNull(state().screenOutboxId))?.state)
-        assertTrue(sent().last(), sent().last().contains("1️⃣ Categoria 01"))
+        assertTrue(sent().last(), sent().last().contains("1️⃣ 🛍️ Categoria 01"))
 
         clientSays("vb5", "1")
         assertEquals(OrderStep.PRODUCT, state().step)
@@ -681,7 +681,7 @@ class MenuRebuildRaceTest : OwnerNoticeHarness() {
 
         clientSays("ol4", "0")
         assertEquals(OrderStep.MAIN_MENU, state().step)
-        assertTrue(sent().last(), sent().last().contains("1️⃣ *Ver produtos*"))
+        assertTrue(sent().last(), sent().last().contains("1️⃣ 📖 *Ver produtos*"))
     }
 
     @Test
@@ -787,7 +787,7 @@ class MenuRebuildRaceTest : OwnerNoticeHarness() {
         assertEquals(1, state().cart.size)
         assertEquals("SENT", db.dao().outboxMessage("reply:ai-2")?.state)
         assertEquals(before + 1, sent().size)
-        assertTrue(sent().last(), sent().last().contains("3️⃣ *Tirar último item*"))
+        assertTrue(sent().last(), sent().last().contains("3️⃣ 🗑️ *Tirar último item*"))
 
         clientSays("ai-4", "2")
         assertEquals(OrderStep.QUANTITY, state().step)
@@ -834,8 +834,8 @@ class MenuRebuildRaceTest : OwnerNoticeHarness() {
         assertNull("após envio do menu de pagamento, paymentMethod segue nulo", state().paymentMethod)
         assertEquals("SENT", db.dao().outboxMessage("reply:ap-3")?.state)
         assertEquals(before + 1, sent().size)
-        assertTrue(sent().last(), sent().last().contains("1️⃣ *Pix*"))
-        assertTrue(sent().last(), sent().last().contains("2️⃣ *Cartão"))
+        assertTrue(sent().last(), sent().last().contains("1️⃣ 📱 *Pix*"))
+        assertTrue(sent().last(), sent().last().contains("2️⃣ 💳 *Cartão"))
 
         clientSays("ap-4", "2")
         assertEquals(OrderStep.REVIEW, state().step)
@@ -883,8 +883,8 @@ class MenuRebuildRaceTest : OwnerNoticeHarness() {
         assertNull("após envio da lista reaberta, neighborhoodId segue nulo", state().neighborhoodId)
         assertEquals("SENT", db.dao().outboxMessage("reply:aa-4")?.state)
         assertEquals(before + 1, sent().size)
-        assertTrue(sent().last(), sent().last().contains("1️⃣ Centro"))
-        assertTrue(sent().last(), sent().last().contains("2️⃣ Vila Nova"))
+        assertTrue(sent().last(), sent().last().contains("1️⃣ 📍 Centro"))
+        assertTrue(sent().last(), sent().last().contains("2️⃣ 📍 Vila Nova"))
 
         clientSays("aa-4b", "2")
         assertEquals(OrderStep.ADDRESS_TEXT, state().step)
@@ -929,7 +929,7 @@ class MenuRebuildRaceTest : OwnerNoticeHarness() {
         assertEquals(OrderStep.NEIGHBORHOOD, state().step)
         assertNull("nenhum bairro é escolhido sozinho", state().neighborhoodId)
         assertEquals("uma resposta só", before + 1, sent().size)
-        assertTrue(sent().last(), sent().last().contains("1️⃣ Vila Nova"))
+        assertTrue(sent().last(), sent().last().contains("1️⃣ 📍 Vila Nova"))
 
         clientSays("npb3", "1")
         assertEquals("depois de ver a lista, o 1 é Vila Nova", "nb-vila-nova", state().neighborhoodId)
@@ -969,7 +969,7 @@ class MenuRebuildRaceTest : OwnerNoticeHarness() {
         // "1" = Gelada, "1" = uma unidade: o carrinho já tem a única que existe.
         clientBursts("eu6", "1", "eu7", "1")
 
-        assertEquals("o 1 da quantidade não vira Fechar pedido", OrderStep.CART, state().step)
+        assertEquals("o 1 da quantidade não vira Finalizar pedido", OrderStep.CART, state().step)
         assertEquals("uma resposta só", before + 1, sent().size)
         assertTrue(sent().last(), sent().last().contains("todas as unidades disponíveis"))
 

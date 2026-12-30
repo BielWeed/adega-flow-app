@@ -19,8 +19,10 @@ import com.barberflow.app.data.mayHaveArrived
  * sessão nem o `attentionAt` do vínculo: eles são o relógio do "Pediu há X" da tela Clientes.
  */
 object HumanWaiting {
-    /** O aviso do pedido de uma pessoa leva o nome da loja e o emoji do estilo escolhido; só o lembrete é texto fixo. */
+    /** O aviso do pedido de uma pessoa leva o nome da loja; o lembrete é texto fixo. Os dois seguem o estilo escolhido: [reminder]. */
     const val REMINDER = "A loja já foi avisada e vai te responder em breve. Para voltar ao atendimento automático, mande 0."
+
+    fun reminder(withEmojis: Boolean): String = if (withEmojis) "🕒 $REMINDER" else REMINDER
 
     const val REMINDER_INTERVAL_MS = 10 * 60_000L
 

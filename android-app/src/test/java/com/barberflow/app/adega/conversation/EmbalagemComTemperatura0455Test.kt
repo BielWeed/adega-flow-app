@@ -103,7 +103,7 @@ class EmbalagemComTemperatura0455Test {
         assertTrue(answer.menuRebuilt)
         val text = formatter.format(answer.reply!!)
         assertTrue(text, text.contains("acabou agorinha"))
-        assertTrue(text, text.contains("3️⃣ Fardo · gelada — R$ 64,90"))
+        assertTrue(text, text.contains("3️⃣ ❄️ Fardo · gelada — R$ 64,90"))
         assertFalse(text, text.contains("Fardo · natural —"))
     }
 
@@ -114,7 +114,7 @@ class EmbalagemComTemperatura0455Test {
         val same = send(list.next, "abc", c)
         assertEquals(list.next.menu, same.next.menu)
         assertFalse(same.menuRebuilt)
-        assertTrue(formatter.format(same.reply!!).contains("3️⃣ Fardo · gelada — R$ 64,90"))
+        assertTrue(formatter.format(same.reply!!).contains("3️⃣ ❄️ Fardo · gelada — R$ 64,90"))
 
         val rebuilt = send(list.next, "abc", ctx(lata, fardo.copy(naturalInStock = false)))
         assertTrue(rebuilt.menuRebuilt)
@@ -163,8 +163,8 @@ class EmbalagemComTemperatura0455Test {
     fun `one temperature per package still tells the customer which one it is`() {
         val list = variantList(ctx(lata.copy(naturalInStock = false), fardo.copy(naturalPriceCents = null)))
         val text = formatter.format(list.reply!!)
-        assertTrue(text, text.contains("1️⃣ Lata · gelada — R$ 6,50"))
-        assertTrue(text, text.contains("2️⃣ Fardo · gelada — R$ 64,90"))
+        assertTrue(text, text.contains("1️⃣ ❄️ Lata · gelada — R$ 6,50"))
+        assertTrue(text, text.contains("2️⃣ ❄️ Fardo · gelada — R$ 64,90"))
     }
 
     @Test
@@ -179,7 +179,7 @@ class EmbalagemComTemperatura0455Test {
         val list = variantList(ctx(lata.copy(coldPriceCents = null), fardo.copy(coldPriceCents = null)))
         assertEquals(listOf("var:v-lata", "var:v-fardo", "back"), list.next.menu)
         val text = formatter.format(list.reply!!)
-        assertTrue(text, text.startsWith("*Heineken* — qual embalagem?"))
+        assertTrue(text, text.startsWith("🍺 *Heineken* — qual embalagem?"))
         assertFalse(text, text.contains("gelada"))
     }
 

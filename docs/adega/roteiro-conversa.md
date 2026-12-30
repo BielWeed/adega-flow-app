@@ -8,7 +8,7 @@ Roteiro completo da conversa do robô **Adega Flow** (versão 1), obedecendo ao 
 Para manter um pedido típico enxuto dentro do freio de **120/h por conversa**, **20/min por conversa** e **600/h global** (antes eram 30/h e 12/min, depois 90/h por conversa e 300/h global; o pedido grande de adega ainda estourava o freio anterior; veja [MessagingSettings.kt:786-795](android-app/src/main/java/com/barberflow/app/messaging/MessagingSettings.kt#L786-L795)), a meta inicial era **8–10 envios**; com 2 embalagens e 2 temperaturas, `OrderReplyCountTest` mede **10/18/28** (conhecido) e **12/20/30** (novo) para **1/3/6 itens**:
 
 1. **Escolher um produto já adiciona 1 unidade e abre o carrinho (`CART`)**: quem quer 1 fardo ou 1 gelo economiza 1 envio por item; quem quer mais escolhe `2️⃣ *Mudar quantidade*` (`QUANTITY`), onde o número digitado **é** a própria quantidade (`1`..`99`).
-2. **`CART` fundido com a lista de categorias**: em vez de perguntar *"Mais alguma coisa? 1 Sim / 2 Fechar"* e gastar +1 envio para abrir categorias, a tela `CART` traz `1️⃣ *Fechar pedido*`, `2️⃣ *Mudar quantidade*`, `3️⃣ *Tirar último item*` e logo abaixo `4️⃣`..`🔟` com as categorias (usando a paginação 1️⃣…🔟 de [MenuCopy.kt:56-73](android-app/src/main/java/com/barberflow/app/conversation/MenuCopy.kt#L56-L73)). Economia: **-1 envio por item**.
+2. **`CART` fundido com a lista de categorias**: em vez de perguntar *"Mais alguma coisa? 1 Sim / 2 Fechar"* e gastar +1 envio para abrir categorias, a tela `CART` traz `1️⃣ *Finalizar pedido*`, `2️⃣ *Mudar quantidade*`, `3️⃣ *Tirar último item*` e logo abaixo `4️⃣`..`🔟` com as categorias (usando a paginação 1️⃣…🔟 de [MenuCopy.kt:56-73](android-app/src/main/java/com/barberflow/app/conversation/MenuCopy.kt#L56-L73)). Economia: **-1 envio por item**.
 3. **Embalagem e gelado/natural no próprio item do cardápio** (ex.: `Heineken 350 ml (fardo c/ 12) · gelada — R$ 64,90`): garante preço próprio ([decisao-socio-2026-12-17.md:29-30](docs/adega/decisao-socio-2026-12-17.md#L29-L30)), botão "em falta" independente (`:42`) e **0 envios extras**.
 4. **Cliente novo após confirmar 18+ vai direto para `CATEGORY`**: no 1º contato ele não tem último pedido nem pedido em andamento; o rodapé mantém `0️⃣ Menu principal`. Economia: **-1 envio no 1º pedido**.
 5. **Dinheiro já dividido em `sem troco` e `preciso de troco`** no menu `PAYMENT`: economiza 1 envio quando o cliente não precisa de troco.
@@ -50,7 +50,7 @@ Ordem exata de avaliação quando chega evento na conversa:
 | `PRODUCT` | Não | Nome da categoria + UMA linha por produto: `nome — a partir de R$ X` quando as ofertas vendáveis do produto têm mais de um preço, ou `nome — R$ X` quando só há um (+ `(casco)` se todas as embalagens tiverem). Paginação `Ver mais` / `Anteriores` + `0️⃣ Menu principal` | `1`..`N` (produto) · `Ver mais` / `Anteriores` · `voltar` · `0` | Produto com 2+ embalagens vendáveis → `VARIANT`. Uma embalagem só e 2 temperaturas → `TEMPERATURE`. Uma embalagem e uma temperatura (ou `Temperature.NONE`) → `QUANTITY`. Produto recém-marcado "em falta" → `item_out_of_stock_select` + lista atualizada em `PRODUCT` (ou `CATEGORY` se zerou). `voltar` → `CATEGORY`, ou `CART` quando já há itens (o carrinho também lista as categorias). *(Menu salvo no formato antigo, produto × embalagem × temperatura: o número vale aquela oferta exata e segue para `QUANTITY`.)* |
 | `VARIANT` | Não | `*Produto* — qual embalagem?` + uma linha por embalagem vendável (`Embalagem — a partir de R$ X` ou preço exato). Paginação como `PRODUCT` + `0️⃣ Menu principal` | `1`..`N` · `Ver mais` / `Anteriores` · `voltar` · `0` | Lista única (embalagem · temperatura, até 10 combinações) → `QUANTITY`. Lista só de embalagens: embalagem com 2 temperaturas vendáveis → `TEMPERATURE`; com uma só → `QUANTITY` (avisa "Agora só temos *natural*" quando a gelada está cadastrada mas em falta). `voltar` → `PRODUCT` |
 | `TEMPERATURE` | Não | `*Produto · Embalagem*` + `Gelada ou natural?` + `1️⃣ Gelada — R$ X` / `2️⃣ Natural — R$ Y` + `0️⃣ Menu principal` | `1` · `2` · `voltar` · `0` | → `QUANTITY`. `voltar` → `VARIANT` (ou `PRODUCT` se a embalagem era a única) |
-| `CART` | Não | Confirmação do último item + lista do carrinho + subtotal (+ aviso de quanto falta para o pedido mínimo, se aplicável). `1️⃣ Fechar pedido`, `2️⃣ Mudar quantidade`, `3️⃣ Tirar último item` + categorias (`4️⃣`..`🔟`) + `0️⃣ Menu principal` | `1` (fechar) · `2` (mudar qtd) · `3` (tirar último) · `4`..`N` (categoria) · `Ver mais`/`Anteriores` (categorias) · `0` | `1`: se `< pedido mínimo` → avisa `min_order_not_met` e fica em `CART`; se OK e tem item c/ casco → `RETURNABLE_BOTTLE`; se OK sem casco e tem endereço salvo (bairro ativo) → `ADDRESS_CHOICE`; senão → `NEIGHBORHOOD`. `2` → `QUANTITY`. `3`: remove último item → se vazio, avisa e vai para `CATEGORY`; senão fica em `CART`. Categoria → `PRODUCT` |
+| `CART` | Não | Confirmação do último item + lista do carrinho + subtotal (+ aviso de quanto falta para o pedido mínimo, se aplicável). `1️⃣ Finalizar pedido`, `2️⃣ Mudar quantidade`, `3️⃣ Tirar último item` + categorias (`4️⃣`..`🔟`) + `0️⃣ Menu principal` | `1` (fechar) · `2` (mudar qtd) · `3` (tirar último) · `4`..`N` (categoria) · `Ver mais`/`Anteriores` (categorias) · `0` | `1`: se `< pedido mínimo` → avisa `min_order_not_met` e fica em `CART`; se OK e tem item c/ casco → `RETURNABLE_BOTTLE`; se OK sem casco e tem endereço salvo (bairro ativo) → `ADDRESS_CHOICE`; senão → `NEIGHBORHOOD`. `2` → `QUANTITY`. `3`: remove último item → se vazio, avisa e vai para `CATEGORY`; senão fica em `CART`. Categoria → `PRODUCT` |
 | `QUANTITY` | **Sim** (numérico) | **Item novo (pedido em etapas):** `*Produto · Embalagem · Temperatura*` + `R$ X cada` (+ ` (restam N)` quando a embalagem tem contagem ligada) + `Quantos você quer? Manda só o número.` **Mudar quantidade (vindo do carrinho):** `Quantas unidades de *item* você quer?` (+ ` (restam N)`) | Inteiro positivo `1`..`99` (teto anti-abuso configurável, padrão `50`) · `voltar` · `0` | Item novo válido: entra no carrinho com essa quantidade → `CART`. Mudar quantidade válido: atualiza a última linha → `CART`. Acima do restante da embalagem (descontando o que já está no carrinho, gelada + natural somadas) → `quantity_above_stock` e fica em `QUANTITY`. Acima do teto → avisa teto e fica em `QUANTITY`. Inválido → `quantity_invalid` (`unrecognizedInput = true`). `voltar` → etapa anterior (item novo) ou `CART` (mudar quantidade) |
 | `RETURNABLE_BOTTLE` | Não | Quantidade de garrafas retornáveis no carrinho + pergunta única: `1️⃣ Sim, tenho X casco(s) para trocar` / `2️⃣ Não tenho casco (+ R$ YY,YY)` + `0️⃣ Menu principal` | `1` · `2` · `voltar` · `0` | `1`: marca `exchangeBottles = true`, `bottleFee = 0` → `ADDRESS_CHOICE` (se tem endereço salvo) ou `NEIGHBORHOOD`. `2`: marca `exchangeBottles = false`, `bottleFee = qty * price` → `ADDRESS_CHOICE` ou `NEIGHBORHOOD`. `voltar` → `CART` |
 | `REPEAT_ADDRESS` | Não | Resumo dos itens do último pedido (preços atualizados) + endereço salvo + taxa: `1️⃣ Entregar no mesmo endereço`, `2️⃣ Informar outro endereço`, `3️⃣ Alterar itens` + `0️⃣ Menu principal` | `1` · `2` · `3` · `0` | `1`: se há item c/ casco → `RETURNABLE_BOTTLE` (com endereço já travado, pulando endereço depois); senão → `PAYMENT` (ou direto para `REVIEW` se loja exige Pix no 1º pedido — não se aplica a repetição). `2` → `NEIGHBORHOOD`. `3` → `CART` |
@@ -315,6 +315,21 @@ Mensagem que é só conversa curta (`SmallTalk.kt`, lista fechada de frases, sem
 - "ok" e "beleza" continuam em `ClearYes.kt`; endereço que contém a palavra ("Rua Boa Noite, 120") fica inteiro; "obrigado" logo depois do endereço não é colado nele.
 - a primeira mensagem que já diz o produto abre ele direto; na dúvida, o menu. Carrinho abandonado: o aviso de recomeço vem antes.
 
+#### Emojis na conversa inteira (0.4.61)
+
+Pedido do dono: cada coisa com o emoji que a representa, em todas as mensagens. Os exemplos (a), (b) e (c) mostram o resultado inteiro.
+
+- No máximo um emoji por linha, depois do número. O número continua sendo a resposta.
+- Categoria e produto: pelo que o NOME diz (cerveja 🍺, vinho 🍷, espumante 🍾, destilado 🥃, gin e vodka 🍸, drink 🍹, refrigerante e suco 🥤, energético ⚡, água 💧, água de coco 🥥, gelo 🧊, carvão 🔥, petisco 🍟, amendoim 🥜, chocolate 🍫, doce 🍬, sorvete 🍨, carne 🥩, queijo 🧀, café ☕, cigarro 🚬, promoção 🏷️). Produto só com marca ("Heineken") usa o da categoria. Combo, kit e o que o nome não diz ficam com 🛍️: neutro é melhor que errado. Lista em `ProductEmoji.kt`.
+- Nome que a loja já escreveu com emoji não ganha outro.
+- Loja com o estilo sem emojis recebe os mesmos textos sem nenhum.
+- Nenhuma mensagem COMEÇA com 📍, 📷, 🎤 ou 📄: é assim que o WhatsApp anuncia mídia, e a resposta do robô voltaria lida como foto ou localização.
+- Pedido cancelado e a pergunta de apagar os dados abrem sem emoji.
+
+#### Finalizar o pedido (0.4.61)
+- Cada opção do fechamento leva um emoji que diz o que ela faz, depois do número; o número continua. ✅ só em seguir em frente (finalizar, confirmar, continuar com Pix), ❌ só em cancelar. Com "Usar emojis" desligado, ficam só os números.
+- No carrinho, "fechar pedido", "finalizar", "concluir", "pode fechar", "só isso", "mais nada" (lista fechada em `CloseOrder.kt`, mensagem inteira) valem o `1`: seguem para endereço e pagamento. No resumo não valem: quem confirma é o `1` ou um "sim" claro.
+
 #### `cart_summary` (tela `CART` — fundida com "mais alguma coisa?")
 - **Com emojis:**
 ```text
@@ -325,11 +340,11 @@ Mensagem que é só conversa curta (`SmallTalk.kt`, lista fechada de frases, sem
 *Subtotal:* {{subtotal}}
 {{min_order_notice}}
 
-1️⃣ *Fechar pedido*
-2️⃣ *Mudar quantidade* ({{last_item_short}})
-3️⃣ *Tirar último item*
+1️⃣ ✅ *Finalizar pedido*
+2️⃣ ✏️ *Mudar quantidade* ({{last_item_short}})
+3️⃣ 🗑️ *Tirar último item*
 
-*Mais alguma coisa?* Escolha uma categoria ou escreva o nome do produto:
+➕ *Mais alguma coisa?* Escolha uma categoria ou escreva o nome do produto:
 {{category_lines_from_4}}
 
 Responda com o *número* da opção.
@@ -344,7 +359,7 @@ Responda com o *número* da opção.
 *Subtotal:* {{subtotal}}
 {{min_order_notice}}
 
-1️⃣ *Fechar pedido*
+1️⃣ *Finalizar pedido*
 2️⃣ *Mudar quantidade* ({{last_item_short}})
 3️⃣ *Tirar último item*
 
@@ -451,10 +466,10 @@ Manda outra quantidade, ou *voltar*.
 {{cart_items}}
 *Subtotal:* {{subtotal}}
 
-2️⃣ *Mudar quantidade* ({{last_item_short}})
-3️⃣ *Tirar último item*
+2️⃣ ✏️ *Mudar quantidade* ({{last_item_short}})
+3️⃣ 🗑️ *Tirar último item*
 
-*Adicione mais um item:*
+➕ *Adicione mais um item:*
 {{category_lines_from_4}}
 
 Responda com o *número* da opção.
@@ -491,9 +506,9 @@ Responda com o *número* da opção.
 
 *Endereço salvo:* {{saved_address}} — {{saved_neighborhood}} (entrega {{delivery_fee}})
 
-1️⃣ *Entregar no mesmo endereço*
-2️⃣ *Informar outro endereço*
-3️⃣ *Alterar itens do pedido*
+1️⃣ 🏠 *Entregar no mesmo endereço*
+2️⃣ 📍 *Informar outro endereço*
+3️⃣ ✏️ *Alterar itens do pedido*
 
 Responda com o *número* da opção.
 0️⃣ Menu principal
@@ -537,11 +552,11 @@ Alguns itens do seu último pedido não estão disponíveis agora, então tirei:
 *Subtotal:* {{subtotal}}
 {{min_order_notice}}
 
-1️⃣ *Fechar pedido*
-2️⃣ *Mudar quantidade* ({{last_item_short}})
-3️⃣ *Tirar último item*
+1️⃣ ✅ *Finalizar pedido*
+2️⃣ ✏️ *Mudar quantidade* ({{last_item_short}})
+3️⃣ 🗑️ *Tirar último item*
 
-*Mais alguma coisa?* Escolha uma categoria ou escreva o nome do produto:
+➕ *Mais alguma coisa?* Escolha uma categoria ou escreva o nome do produto:
 {{category_lines_from_4}}
 
 Responda com o *número* da opção.
@@ -591,8 +606,8 @@ Responda com o *número* da opção.
 
 *Último endereço:* {{saved_address}} — {{saved_neighborhood}} (taxa {{delivery_fee}})
 
-1️⃣ *Entregar neste endereço*
-2️⃣ *Informar outro endereço*
+1️⃣ 🏠 *Entregar neste endereço*
+2️⃣ 📍 *Informar outro endereço*
 
 Responda com o *número* da opção.
 0️⃣ Menu principal
@@ -722,14 +737,14 @@ Responda com o *número* do bairro.
 #### `choose_payment` (tela `PAYMENT` — padrão)
 - **Com emojis:**
 ```text
-💳 *Como você vai pagar?*
+💰 *Como você vai pagar?*
 
 *Total com entrega:* {{total}}
 
-1️⃣ *Pix*
-2️⃣ *Cartão na maquininha* (débito ou crédito)
-3️⃣ *Dinheiro* (sem troco)
-4️⃣ *Dinheiro* (preciso de troco)
+1️⃣ 📱 *Pix*
+2️⃣ 💳 *Cartão na maquininha* (débito ou crédito)
+3️⃣ 💵 *Dinheiro* (sem troco)
+4️⃣ 💵 *Dinheiro* (preciso de troco)
 
 Responda com o *número* da opção.
 0️⃣ Menu principal
@@ -758,7 +773,7 @@ Para novos clientes, o primeiro pedido é no *Pix* (a chave vai na confirmação
 
 *Total com entrega:* {{total}}
 
-1️⃣ *Continuar com Pix*
+1️⃣ ✅ *Continuar com Pix*
 
 Responda *1* para continuar ou *0* para o menu principal.
 ```
@@ -803,7 +818,7 @@ Manda só o valor (ex.: *50*, *100*) ou responda *1* se não precisar de troco.
 #### `review_order` (tela `REVIEW`)
 - **Com emojis:**
 ```text
-📋 *Confira seu pedido antes de confirmar:*
+📋 *Quase pronto! Confira seu pedido antes de confirmar:*
 
 {{cart_items}}
 *Subtotal:* {{subtotal}}
@@ -817,15 +832,15 @@ Manda só o valor (ex.: *50*, *100*) ou responda *1* se não precisar de troco.
 *Previsão:* {{eta}}
 {{alcohol_notice}}
 
-1️⃣ *Confirmar pedido*
-2️⃣ *Alterar itens*
-3️⃣ *Alterar pagamento*
-4️⃣ *Alterar endereço*
+1️⃣ ✅ *Confirmar pedido*
+2️⃣ ✏️ *Alterar itens*
+3️⃣ 💳 *Alterar pagamento*
+4️⃣ 📍 *Alterar endereço*
 0️⃣ Menu principal
 ```
 - **Sem emojis:**
 ```text
-*Confira seu pedido antes de confirmar:*
+*Quase pronto! Confira seu pedido antes de confirmar:*
 
 {{cart_items}}
 *Subtotal:* {{subtotal}}
@@ -853,7 +868,8 @@ Manda só o valor (ex.: *50*, *100*) ou responda *1* se não precisar de troco.
 #### `order_confirmed` (tela `COMPLETE` — confirmação final)
 - **Com emojis:**
 ```text
-✅ *Pedido #{{order_number}} recebido, {{name}}!*
+🎉 *Pedido #{{order_number}} recebido, {{name}}!*
+Deu tudo certo: seu pedido já chegou na loja.
 
 {{cart_items}}
 *Total:* {{total}} ({{payment_display}})
@@ -872,6 +888,7 @@ Para acompanhar, responda *3*.
 - **Sem emojis:**
 ```text
 *Pedido #{{order_number}} recebido, {{name}}!*
+Deu tudo certo: seu pedido já chegou na loja.
 
 {{cart_items}}
 *Total:* {{total}} ({{payment_display}})
@@ -955,11 +972,11 @@ Responda com o *número* do item.
 *Subtotal:* {{subtotal}}
 {{min_order_notice}}
 
-1️⃣ *Fechar pedido*
-2️⃣ *Mudar quantidade* ({{last_item_short}})
-3️⃣ *Tirar último item*
+1️⃣ ✅ *Finalizar pedido*
+2️⃣ ✏️ *Mudar quantidade* ({{last_item_short}})
+3️⃣ 🗑️ *Tirar último item*
 
-*Mais alguma coisa?* Escolha uma categoria ou escreva o nome do produto:
+➕ *Mais alguma coisa?* Escolha uma categoria ou escreva o nome do produto:
 {{category_lines_from_4}}
 
 Responda com o *número* da opção.
@@ -1080,8 +1097,8 @@ A loja vai conferir o *Pix no banco* antes de liberar o pedido *#{{order_number}
 
 Vamos excluir seu nome, endereço salvo e histórico de atendimento deste aparelho.
 
-1️⃣ *Sim, apagar meus dados*
-2️⃣ *Cancelar*
+1️⃣ 🗑️ *Sim, apagar meus dados*
+2️⃣ ❌ *Cancelar*
 
 Responda com o *número* da opção.
 ```
@@ -1134,22 +1151,22 @@ Loja usada nos exemplos: **Adega do Zé** · estilo com emojis (`PADRAO`) · ped
 > Oi, boa noite
 
 > **Robô — Envio #1 (`ASK_NAME`, 21:10):**
-> *Oi!* Que bom ter você aqui na *Adega do Zé*. 🍻
+> 👋 *Oi!* Que bom ter você aqui na *Adega do Zé*.
 >
-> Usamos seu nome e endereço só para entregar seus pedidos. Para excluir seus dados, responda *APAGAR*.
+> 🔒 Usamos seu nome e endereço só para entregar seus pedidos. Para excluir seus dados, responda *APAGAR*.
 >
-> Pra começar, como posso te chamar? Manda só o seu *nome*.
+> 📝 Pra começar, como posso te chamar? Manda só o seu *nome*.
 
 > **Cliente (21:10):**
 > Lucas
 
 > **Robô — Envio #2 (`ASK_AGE_18`, 21:10):**
-> Prazer, *Lucas*! 🍻
+> 😊 Prazer, *Lucas*!
 >
-> Para ver bebidas alcoólicas, confirme: você tem *18 anos ou mais*? O documento com foto será conferido na entrega.
+> 🔞 Para ver bebidas alcoólicas, confirme: você tem *18 anos ou mais*? O documento com foto será conferido na entrega.
 >
-> 1️⃣ *Sim, tenho 18 anos ou mais*
-> 2️⃣ *Não, tenho menos de 18*
+> 1️⃣ ✅ *Sim, tenho 18 anos ou mais*
+> 2️⃣ 🚫 *Não, tenho menos de 18*
 >
 > Responda com o *número* da opção.
 
@@ -1157,37 +1174,35 @@ Loja usada nos exemplos: **Adega do Zé** · estilo com emojis (`PADRAO`) · ped
 > 1
 
 > **Robô — Envio #3 (`CATEGORY`, 21:11):**
-> Tudo certo, *Lucas*! 🍻
+> 😊 Tudo certo, *Lucas*!
 >
 > Escolha uma categoria:
 >
-> 1️⃣ Cervejas
-> 2️⃣ Destilados e Combos
-> 3️⃣ Refrigerantes e Águas
-> 4️⃣ Gelo e Carvão
-> 5️⃣ Petiscos
+> 1️⃣ 🍺 Cervejas
+> 2️⃣ 🥃 Destilados e Combos
+> 3️⃣ 🥤 Refrigerantes e Águas
+> 4️⃣ 🧊 Gelo e Carvão
+> 5️⃣ 🍟 Petiscos
 >
 > Responda com o *número* da categoria.
 > Ou só escreva o nome do produto.
-> 0️⃣ Menu principal
-Ou só escreva o nome do produto.
-> 0️⃣ Menu principal
+> 0️⃣ 🏠 Menu principal
 
 > **Cliente (21:11):**
 > 1
 
 > **Robô — Envio #4 (`PRODUCT`, 21:11):**
-> *Cervejas*
+> 🍺 *Cervejas*
 >
-> 1️⃣ Heineken — a partir de R$ 59,90
-> 2️⃣ Brahma — R$ 44,90
-> 3️⃣ Skol Litrão — R$ 10,90 (casco)
-> 4️⃣ Heineken Long Neck — R$ 7,50
+> 1️⃣ 🍺 Heineken — a partir de R$ 59,90
+> 2️⃣ 🍺 Brahma — R$ 44,90
+> 3️⃣ 🍺 Skol Litrão — R$ 10,90 (casco)
+> 4️⃣ 🍺 Heineken Long Neck — R$ 7,50
 >
 > 5️⃣ ⬅️ Voltar às categorias
 >
 > Responda com o *número* do item.
-> 0️⃣ Menu principal
+> 0️⃣ 🏠 Menu principal
 
 > **Cliente (21:11):**
 > 1
@@ -1195,66 +1210,66 @@ Ou só escreva o nome do produto.
 *(Heineken tem uma só embalagem → pula `VARIANT`. Gelada e natural custam diferente → pergunta a temperatura, com os dois preços lado a lado.)*
 
 > **Robô — Envio #5 (`TEMPERATURE`, 21:11):**
-> *Heineken · 350 ml (fardo c/ 12)*
+> 🍺 *Heineken · 350 ml (fardo c/ 12)*
 > Gelada ou natural?
 >
-> 1️⃣ Gelada — R$ 64,90
-> 2️⃣ Natural — R$ 59,90
+> 1️⃣ ❄️ Gelada — R$ 64,90
+> 2️⃣ 🌡️ Natural — R$ 59,90
 >
 > 3️⃣ ⬅️ Ver outros produtos
 >
 > Responda com o *número* da opção.
-> 0️⃣ Menu principal
+> 0️⃣ 🏠 Menu principal
 
 > **Cliente (21:11):**
 > 1
 
 > **Robô — Envio #6 (`QUANTITY`, 21:11):**
-> *Heineken · 350 ml (fardo c/ 12) · Gelada*
-> R$ 64,90 cada
+> 🍺 *Heineken · 350 ml (fardo c/ 12) · Gelada*
+> 💰 R$ 64,90 cada
 >
-> Quantos você quer? Manda só o número.
+> 🔢 Quantos você quer? Manda só o número.
 > Pra trocar o item, mande *voltar*.
-> 0️⃣ Menu principal
+> 0️⃣ 🏠 Menu principal
 
 > **Cliente (21:11):**
 > 1
 
 > **Robô — Envio #7 (`CART`, 21:11):**
-> 🛒 *Anotado: 1x Heineken 350 ml (fardo c/ 12) · gelada*
+> ✅ *Anotado: 1x Heineken 350 ml (fardo c/ 12) · gelada*
 >
-> *Seu carrinho:*
-> • 1x Heineken 350 ml (fardo c/ 12) · gelada — R$ 64,90
-> *Subtotal:* R$ 64,90
+> 🛒 *Seu carrinho:*
+> 🍺 1x Heineken 350 ml (fardo c/ 12) · gelada — R$ 64,90
+> 💰 *Subtotal:* R$ 64,90
 >
-> 1️⃣ *Fechar pedido*
-> 2️⃣ *Mudar quantidade* (Heineken)
-> 3️⃣ *Tirar último item*
+> 1️⃣ ✅ *Finalizar pedido*
+> 2️⃣ ✏️ *Mudar quantidade* (Heineken)
+> 3️⃣ 🗑️ *Tirar último item*
 >
-> *Mais alguma coisa?* Escolha uma categoria ou escreva o nome do produto:
-> 4️⃣ Cervejas
-> 5️⃣ Destilados e Combos
-> 6️⃣ Refrigerantes e Águas
-> 7️⃣ Gelo e Carvão
-> 8️⃣ Petiscos
+> ➕ *Mais alguma coisa?* Escolha uma categoria ou escreva o nome do produto:
+> 4️⃣ 🍺 Cervejas
+> 5️⃣ 🥃 Destilados e Combos
+> 6️⃣ 🥤 Refrigerantes e Águas
+> 7️⃣ 🧊 Gelo e Carvão
+> 8️⃣ 🍟 Petiscos
 >
 > Responda com o *número* da opção.
-> 0️⃣ Menu principal
+> 0️⃣ 🏠 Menu principal
 
 > **Cliente (21:12):**
 > 7
 
 > **Robô — Envio #8 (`PRODUCT`, 21:12):**
-> *Gelo e Carvão*
+> 🧊 *Gelo e Carvão*
 >
-> 1️⃣ Gelo filtrado — R$ 22,00
-> 2️⃣ Gelo de coco — R$ 12,00
-> 3️⃣ Carvão — R$ 18,00
+> 1️⃣ 🧊 Gelo filtrado — R$ 22,00
+> 2️⃣ 🧊 Gelo de coco — R$ 12,00
+> 3️⃣ 🔥 Carvão — R$ 18,00
 >
 > 4️⃣ ⬅️ Voltar às categorias
 >
 > Responda com o *número* do item.
-> 0️⃣ Menu principal
+> 0️⃣ 🏠 Menu principal
 
 > **Cliente (21:12):**
 > 1
@@ -1262,37 +1277,37 @@ Ou só escreva o nome do produto.
 *(Gelo não tem temperatura → pula `TEMPERATURE`. A quantidade é sempre perguntada.)*
 
 > **Robô — Envio #9 (`QUANTITY`, 21:12):**
-> *Gelo filtrado · 5 kg*
-> R$ 22,00 cada
+> 🧊 *Gelo filtrado · 5 kg*
+> 💰 R$ 22,00 cada
 >
-> Quantos você quer? Manda só o número.
+> 🔢 Quantos você quer? Manda só o número.
 > Pra trocar o item, mande *voltar*.
-> 0️⃣ Menu principal
+> 0️⃣ 🏠 Menu principal
 
 > **Cliente (21:12):**
 > 1
 
 > **Robô — Envio #10 (`CART`, 21:12):**
-> 🛒 *Anotado: 1x Gelo filtrado 5 kg*
+> ✅ *Anotado: 1x Gelo filtrado 5 kg*
 >
-> *Seu carrinho:*
-> • 1x Heineken 350 ml (fardo c/ 12) · gelada — R$ 64,90
-> • 1x Gelo filtrado 5 kg — R$ 22,00
-> *Subtotal:* R$ 86,90
+> 🛒 *Seu carrinho:*
+> 🍺 1x Heineken 350 ml (fardo c/ 12) · gelada — R$ 64,90
+> 🧊 1x Gelo filtrado 5 kg — R$ 22,00
+> 💰 *Subtotal:* R$ 86,90
 >
-> 1️⃣ *Fechar pedido*
-> 2️⃣ *Mudar quantidade* (Gelo filtrado)
-> 3️⃣ *Tirar último item*
+> 1️⃣ ✅ *Finalizar pedido*
+> 2️⃣ ✏️ *Mudar quantidade* (Gelo filtrado)
+> 3️⃣ 🗑️ *Tirar último item*
 >
-> *Mais alguma coisa?* Escolha uma categoria ou escreva o nome do produto:
-> 4️⃣ Cervejas
-> 5️⃣ Destilados e Combos
-> 6️⃣ Refrigerantes e Águas
-> 7️⃣ Gelo e Carvão
-> 8️⃣ Petiscos
+> ➕ *Mais alguma coisa?* Escolha uma categoria ou escreva o nome do produto:
+> 4️⃣ 🍺 Cervejas
+> 5️⃣ 🥃 Destilados e Combos
+> 6️⃣ 🥤 Refrigerantes e Águas
+> 7️⃣ 🧊 Gelo e Carvão
+> 8️⃣ 🍟 Petiscos
 >
 > Responda com o *número* da opção.
-> 0️⃣ Menu principal
+> 0️⃣ 🏠 Menu principal
 
 > **Cliente (21:12):**
 > 1
@@ -1302,24 +1317,24 @@ Ou só escreva o nome do produto.
 > **Robô — Envio #11 (`NEIGHBORHOOD`, 21:12):**
 > *Qual é o seu bairro?* 📍
 >
-> 1️⃣ Centro — taxa R$ 5,00
-> 2️⃣ Vila Nova — taxa R$ 7,00
-> 3️⃣ Jardim América — taxa R$ 6,00
-> 4️⃣ São José — taxa R$ 8,00
+> 1️⃣ 📍 Centro — taxa R$ 5,00
+> 2️⃣ 📍 Vila Nova — taxa R$ 7,00
+> 3️⃣ 📍 Jardim América — taxa R$ 6,00
+> 4️⃣ 📍 São José — taxa R$ 8,00
 >
 > Responda com o *número* do bairro. Se o seu bairro não estiver na lista, mande *0* e depois *4* para falar com a gente.
-> 0️⃣ Menu principal
+> 0️⃣ 🏠 Menu principal
 
 > **Cliente (21:13):**
 > 1
 
 > **Robô — Envio #12 (`ADDRESS_TEXT`, 21:13):**
-> *Endereço em Centro* 📍
+> 🛵 *Endereço em Centro*
 >
-> Manda *rua, número e ponto de referência* (ex.: Rua das Flores, 120, portão azul).
+> 📝 Manda *rua, número e ponto de referência* (ex.: Rua das Flores, 120, portão azul).
 >
-> Se preferir, pode mandar sua *localização* por aqui.
-> 0️⃣ Menu principal
+> 📍 Se preferir, pode mandar sua *localização* por aqui.
+> 0️⃣ 🏠 Menu principal
 
 > **Cliente (21:13):**
 > Rua das Flores, 120, portão azul
@@ -1327,15 +1342,15 @@ Ou só escreva o nome do produto.
 > **Robô — Envio #13 (`PAYMENT`, 21:13):**
 > 💳 *Como você vai pagar?*
 >
-> *Total com entrega:* R$ 91,90
+> 💰 *Total com entrega:* R$ 91,90
 >
-> 1️⃣ *Pix*
-> 2️⃣ *Cartão na maquininha* (débito ou crédito)
-> 3️⃣ *Dinheiro* (sem troco)
-> 4️⃣ *Dinheiro* (preciso de troco)
+> 1️⃣ 📱 *Pix*
+> 2️⃣ 💳 *Cartão na maquininha* (débito ou crédito)
+> 3️⃣ 💵 *Dinheiro* (sem troco)
+> 4️⃣ 💵 *Dinheiro* (preciso de troco)
 >
 > Responda com o *número* da opção.
-> 0️⃣ Menu principal
+> 0️⃣ 🏠 Menu principal
 
 > **Cliente (21:13):**
 > 4
@@ -1343,50 +1358,51 @@ Ou só escreva o nome do produto.
 > **Robô — Envio #14 (`CHANGE`, 21:13):**
 > 💵 *Troco para quanto?*
 >
-> O total do pedido é *R$ 91,90*. Digite o valor que vai entregar (ex.: *50*, *100*) ou responda *1* se não precisar de troco.
-> 0️⃣ Menu principal
+> 💰 O total do pedido é *R$ 91,90*. Digite o valor que vai entregar (ex.: *50*, *100*) ou responda *1* se não precisar de troco.
+> 0️⃣ 🏠 Menu principal
 
 > **Cliente (21:14):**
 > 100
 
 > **Robô — Envio #15 (`REVIEW`, 21:14):**
-> 📋 *Confira seu pedido antes de confirmar:*
+> 📋 *Quase pronto! Confira seu pedido antes de confirmar:*
 >
-> • 1x Heineken 350 ml (fardo c/ 12) · gelada — R$ 64,90
-> • 1x Gelo filtrado 5 kg — R$ 22,00
-> *Subtotal:* R$ 86,90
-> *Entrega (Centro):* R$ 5,00
-> *Total:* R$ 91,90
+> 🍺 1x Heineken 350 ml (fardo c/ 12) · gelada — R$ 64,90
+> 🧊 1x Gelo filtrado 5 kg — R$ 22,00
+> 💰 *Subtotal:* R$ 86,90
+> 🛵 *Entrega (Centro):* R$ 5,00
+> 💰 *Total:* R$ 91,90
 >
-> *Endereço:* Rua das Flores, 120, portão azul — Centro
-> *Pagamento:* Dinheiro
-> *Troco para:* R$ 100,00 (levar R$ 8,10)
-> *Previsão:* 30 a 45 min
+> 📍 *Endereço:* Rua das Flores, 120, portão azul — Centro
+> 💵 *Pagamento:* Dinheiro
+> 💵 *Troco para:* R$ 100,00 (levar R$ 8,10)
+> 🕒 *Previsão:* 30 a 45 min
 > ⚠️ Pedido com bebida alcoólica: o documento com foto será conferido na entrega.
 >
-> 1️⃣ *Confirmar pedido*
-> 2️⃣ *Alterar itens*
-> 3️⃣ *Alterar pagamento*
-> 4️⃣ *Alterar endereço*
-> 0️⃣ Menu principal
+> 1️⃣ ✅ *Confirmar pedido*
+> 2️⃣ ✏️ *Alterar itens*
+> 3️⃣ 💳 *Alterar pagamento*
+> 4️⃣ 📍 *Alterar endereço*
+> 0️⃣ 🏠 Menu principal
 
 > **Cliente (21:14):**
 > 1
 
 > **Robô — Envio #16 (`COMPLETE`, 21:14):**
-> ✅ *Pedido #14 recebido, Lucas!*
+> 🎉 *Pedido #14 recebido, Lucas!*
+> Deu tudo certo: seu pedido já chegou na loja.
 >
-> • 1x Heineken 350 ml (fardo c/ 12) · gelada — R$ 64,90
-> • 1x Gelo filtrado 5 kg — R$ 22,00
-> *Total:* R$ 91,90 (Dinheiro)
-> *Troco para:* R$ 100,00 (levar R$ 8,10)
-> *Endereço:* Rua das Flores, 120, portão azul — Centro
-> *Previsão de entrega:* 30 a 45 min
+> 🍺 1x Heineken 350 ml (fardo c/ 12) · gelada — R$ 64,90
+> 🧊 1x Gelo filtrado 5 kg — R$ 22,00
+> 💰 *Total:* R$ 91,90 (Dinheiro)
+> 💵 *Troco para:* R$ 100,00 (levar R$ 8,10)
+> 📍 *Endereço:* Rua das Flores, 120, portão azul — Centro
+> 🕒 *Previsão de entrega:* 30 a 45 min
 >
 > ⚠️ Pedido com bebida alcoólica: o documento com foto será conferido na entrega.
 >
 > PEDIDO — NÃO É DOCUMENTO FISCAL.
-> Para acompanhar, responda *3*.
+> 📦 Para acompanhar, responda *3*.
 
 ---
 
@@ -1398,14 +1414,14 @@ Ou só escreva o nome do produto.
 > Oi
 
 > **Robô — Envio #1 (`MAIN_MENU`, 22:05):**
-> *Oi, Mariana!* Que bom te ver por aqui. 🍻
+> 👋 *Oi, Mariana!* Que bom te ver por aqui.
 >
 > O que você deseja?
 >
-> 1️⃣ *Ver produtos*
-> 2️⃣ *Repetir último pedido*
-> 3️⃣ *Meu pedido* (status)
-> 4️⃣ *Falar com a loja*
+> 1️⃣ 📖 *Ver produtos*
+> 2️⃣ 🔄 *Repetir último pedido*
+> 3️⃣ 📦 *Meu pedido* (status)
+> 4️⃣ 💬 *Falar com a loja*
 >
 > Responda com o *número* da opção.
 > Ou só escreva o produto que você quer, que a gente verifica.
@@ -1415,18 +1431,18 @@ Ou só escreva o nome do produto.
 
 > **Robô — Envio #2 (`REPEAT_ADDRESS`, 22:05):**
 > 🔄 *Seu último pedido:*
-> • 1x Combo Gin + Energético 2 L + Gelo de Coco — R$ 89,90
-> • 1x Água tônica 1,5 L · gelada — R$ 9,00
-> *Subtotal:* R$ 98,90
+> 🛍️ 1x Combo Gin + Energético 2 L + Gelo de Coco — R$ 89,90
+> 🥤 1x Água tônica 1,5 L · gelada — R$ 9,00
+> 💰 *Subtotal:* R$ 98,90
 >
-> *Endereço salvo:* Av. Brasil, 450, ap 32 — Vila Nova (entrega R$ 7,00)
+> 📍 *Endereço salvo:* Av. Brasil, 450, ap 32 — Vila Nova (entrega R$ 7,00)
 >
-> 1️⃣ *Entregar no mesmo endereço*
-> 2️⃣ *Informar outro endereço*
-> 3️⃣ *Alterar itens do pedido*
+> 1️⃣ 🛵 *Entregar no mesmo endereço*
+> 2️⃣ 📍 *Informar outro endereço*
+> 3️⃣ ✏️ *Alterar itens do pedido*
 >
 > Responda com o *número* da opção.
-> 0️⃣ Menu principal
+> 0️⃣ 🏠 Menu principal
 
 > **Cliente (22:05):**
 > 1
@@ -1434,50 +1450,51 @@ Ou só escreva o nome do produto.
 > **Robô — Envio #3 (`PAYMENT`, 22:06):**
 > 💳 *Como você vai pagar?*
 >
-> *Total com entrega:* R$ 105,90
+> 💰 *Total com entrega:* R$ 105,90
 >
-> 1️⃣ *Pix*
-> 2️⃣ *Cartão na maquininha* (débito ou crédito)
-> 3️⃣ *Dinheiro* (sem troco)
-> 4️⃣ *Dinheiro* (preciso de troco)
+> 1️⃣ 📱 *Pix*
+> 2️⃣ 💳 *Cartão na maquininha* (débito ou crédito)
+> 3️⃣ 💵 *Dinheiro* (sem troco)
+> 4️⃣ 💵 *Dinheiro* (preciso de troco)
 >
 > Responda com o *número* da opção.
-> 0️⃣ Menu principal
+> 0️⃣ 🏠 Menu principal
 
 > **Cliente (22:06):**
 > 1
 
 > **Robô — Envio #4 (`REVIEW`, 22:06):**
-> 📋 *Confira seu pedido antes de confirmar:*
+> 📋 *Quase pronto! Confira seu pedido antes de confirmar:*
 >
-> • 1x Combo Gin + Energético 2 L + Gelo de Coco — R$ 89,90
-> • 1x Água tônica 1,5 L · gelada — R$ 9,00
-> *Subtotal:* R$ 98,90
-> *Entrega (Vila Nova):* R$ 7,00
-> *Total:* R$ 105,90
+> 🛍️ 1x Combo Gin + Energético 2 L + Gelo de Coco — R$ 89,90
+> 🥤 1x Água tônica 1,5 L · gelada — R$ 9,00
+> 💰 *Subtotal:* R$ 98,90
+> 🛵 *Entrega (Vila Nova):* R$ 7,00
+> 💰 *Total:* R$ 105,90
 >
-> *Endereço:* Av. Brasil, 450, ap 32 — Vila Nova
-> *Pagamento:* Pix (a chave vai na confirmação)
-> *Previsão:* 30 a 45 min
+> 📍 *Endereço:* Av. Brasil, 450, ap 32 — Vila Nova
+> 📱 *Pagamento:* Pix (a chave vai na confirmação)
+> 🕒 *Previsão:* 30 a 45 min
 > ⚠️ Pedido com bebida alcoólica: o documento com foto será conferido na entrega.
 >
-> 1️⃣ *Confirmar pedido*
-> 2️⃣ *Alterar itens*
-> 3️⃣ *Alterar pagamento*
-> 4️⃣ *Alterar endereço*
-> 0️⃣ Menu principal
+> 1️⃣ ✅ *Confirmar pedido*
+> 2️⃣ ✏️ *Alterar itens*
+> 3️⃣ 💳 *Alterar pagamento*
+> 4️⃣ 📍 *Alterar endereço*
+> 0️⃣ 🏠 Menu principal
 
 > **Cliente (22:06):**
 > 1
 
 > **Robô — Envio #5 (`COMPLETE`, 22:06):**
-> ✅ *Pedido #15 recebido, Mariana!*
+> 🎉 *Pedido #15 recebido, Mariana!*
+> Deu tudo certo: seu pedido já chegou na loja.
 >
-> • 1x Combo Gin + Energético 2 L + Gelo de Coco — R$ 89,90
-> • 1x Água tônica 1,5 L · gelada — R$ 9,00
-> *Total:* R$ 105,90 (Pix)
-> *Endereço:* Av. Brasil, 450, ap 32 — Vila Nova
-> *Previsão de entrega:* 30 a 45 min
+> 🛍️ 1x Combo Gin + Energético 2 L + Gelo de Coco — R$ 89,90
+> 🥤 1x Água tônica 1,5 L · gelada — R$ 9,00
+> 💰 *Total:* R$ 105,90 (Pix)
+> 📍 *Endereço:* Av. Brasil, 450, ap 32 — Vila Nova
+> 🕒 *Previsão de entrega:* 30 a 45 min
 >
 > 💸 *Chave Pix:* (Adega do Zé Ltda)
 > ```12.345.678/0001-90```
@@ -1486,7 +1503,7 @@ Ou só escreva o nome do produto.
 > ⚠️ Pedido com bebida alcoólica: o documento com foto será conferido na entrega.
 >
 > PEDIDO — NÃO É DOCUMENTO FISCAL.
-> Para acompanhar, responda *3*.
+> 📦 Para acompanhar, responda *3*.
 
 ---
 
@@ -1498,14 +1515,14 @@ Ou só escreva o nome do produto.
 > 🎤 Mensagem de voz (0:12)
 
 > **Robô — Envio #1 (`MEDIA_NON_TEXT` → `MAIN_MENU`, 22:30):**
-> Opa, eu não consigo ouvir áudio nem abrir foto ou figurinha, mas já avisei a loja.
+> 🙉 Opa, eu não consigo ouvir áudio nem abrir foto ou figurinha, mas já avisei a loja.
 >
 > Para montar seu pedido agora, responda com o *número* da opção abaixo:
 >
-> 1️⃣ *Ver produtos*
-> 2️⃣ *Repetir último pedido*
-> 3️⃣ *Meu pedido* (status)
-> 4️⃣ *Falar com a loja*
+> 1️⃣ 📖 *Ver produtos*
+> 2️⃣ 🔄 *Repetir último pedido*
+> 3️⃣ 📦 *Meu pedido* (status)
+> 4️⃣ 💬 *Falar com a loja*
 >
 > Responda com o *número* da opção.
 > Ou só escreva o produto que você quer, que a gente verifica.
@@ -1518,33 +1535,31 @@ Ou só escreva o nome do produto.
 >
 > Escolha uma categoria:
 >
-> 1️⃣ Cervejas
-> 2️⃣ Destilados e Combos
-> 3️⃣ Refrigerantes e Águas
-> 4️⃣ Gelo e Carvão
-> 5️⃣ Petiscos
+> 1️⃣ 🍺 Cervejas
+> 2️⃣ 🥃 Destilados e Combos
+> 3️⃣ 🥤 Refrigerantes e Águas
+> 4️⃣ 🧊 Gelo e Carvão
+> 5️⃣ 🍟 Petiscos
 >
 > Responda com o *número* da categoria.
 > Ou só escreva o nome do produto.
-> 0️⃣ Menu principal
-Ou só escreva o nome do produto.
-> 0️⃣ Menu principal
+> 0️⃣ 🏠 Menu principal
 
 > **Cliente (22:31):**
 > 1
 
 > **Robô — Envio #3 (`PRODUCT`, 22:31):**
-> *Cervejas*
+> 🍺 *Cervejas*
 >
-> 1️⃣ Heineken — a partir de R$ 59,90
-> 2️⃣ Brahma — R$ 44,90
-> 3️⃣ Skol Litrão — R$ 10,90 (casco)
-> 4️⃣ Heineken Long Neck — R$ 7,50
+> 1️⃣ 🍺 Heineken — a partir de R$ 59,90
+> 2️⃣ 🍺 Brahma — R$ 44,90
+> 3️⃣ 🍺 Skol Litrão — R$ 10,90 (casco)
+> 4️⃣ 🍺 Heineken Long Neck — R$ 7,50
 >
 > 5️⃣ ⬅️ Voltar às categorias
 >
 > Responda com o *número* do item.
-> 0️⃣ Menu principal
+> 0️⃣ 🏠 Menu principal
 
 > **Cliente (22:31):**
 > 3
@@ -1552,36 +1567,36 @@ Ou só escreva o nome do produto.
 *(Skol Litrão só tem a gelada → pula `VARIANT` e `TEMPERATURE`. A quantidade é sempre perguntada, e o item entra no carrinho já com ela.)*
 
 > **Robô — Envio #4 (`QUANTITY`, 22:31):**
-> *Skol Litrão · 1 L · Gelada*
-> R$ 10,90 cada
+> 🍺 *Skol Litrão · 1 L · Gelada*
+> 💰 R$ 10,90 cada
 >
-> Quantos você quer? Manda só o número.
+> 🔢 Quantos você quer? Manda só o número.
 > Pra trocar o item, mande *voltar*.
-> 0️⃣ Menu principal
+> 0️⃣ 🏠 Menu principal
 
 > **Cliente (22:32):**
 > 3
 
 > **Robô — Envio #5 (`CART`, 22:32):**
-> 🛒 *Anotado: 3x Skol Litrão 1 L · gelada*
+> ✅ *Anotado: 3x Skol Litrão 1 L · gelada*
 >
-> *Seu carrinho:*
-> • 3x Skol Litrão 1 L · gelada — R$ 32,70
-> *Subtotal:* R$ 32,70
+> 🛒 *Seu carrinho:*
+> 🍺 3x Skol Litrão 1 L · gelada — R$ 32,70
+> 💰 *Subtotal:* R$ 32,70
 >
-> 1️⃣ *Fechar pedido*
-> 2️⃣ *Mudar quantidade* (Skol Litrão)
-> 3️⃣ *Tirar último item*
+> 1️⃣ ✅ *Finalizar pedido*
+> 2️⃣ ✏️ *Mudar quantidade* (Skol Litrão)
+> 3️⃣ 🗑️ *Tirar último item*
 >
-> *Mais alguma coisa?* Escolha uma categoria ou escreva o nome do produto:
-> 4️⃣ Cervejas
-> 5️⃣ Destilados e Combos
-> 6️⃣ Refrigerantes e Águas
-> 7️⃣ Gelo e Carvão
-> 8️⃣ Petiscos
+> ➕ *Mais alguma coisa?* Escolha uma categoria ou escreva o nome do produto:
+> 4️⃣ 🍺 Cervejas
+> 5️⃣ 🥃 Destilados e Combos
+> 6️⃣ 🥤 Refrigerantes e Águas
+> 7️⃣ 🧊 Gelo e Carvão
+> 8️⃣ 🍟 Petiscos
 >
 > Responda com o *número* da opção.
-> 0️⃣ Menu principal
+> 0️⃣ 🏠 Menu principal
 
 > **Cliente (22:32):**
 > 1
@@ -1591,11 +1606,11 @@ Ou só escreva o nome do produto.
 >
 > Seu pedido tem *3 garrafas retornáveis* (Skol Litrão 1 L). Você tem casco para trocar na entrega?
 >
-> 1️⃣ *Sim, tenho 3 cascos para trocar*
-> 2️⃣ *Não tenho casco* (+ R$ 15,00)
+> 1️⃣ ✅ *Sim, tenho 3 cascos para trocar*
+> 2️⃣ 💵 *Não tenho casco* (+ R$ 15,00)
 >
 > Responda com o *número* da opção.
-> 0️⃣ Menu principal
+> 0️⃣ 🏠 Menu principal
 
 > **Cliente (22:32):**
 > 1
@@ -1603,24 +1618,24 @@ Ou só escreva o nome do produto.
 > **Robô — Envio #7 (`NEIGHBORHOOD`, 22:32):**
 > *Qual é o seu bairro?* 📍
 >
-> 1️⃣ Centro — taxa R$ 5,00
-> 2️⃣ Vila Nova — taxa R$ 7,00
-> 3️⃣ Jardim América — taxa R$ 6,00
-> 4️⃣ São José — taxa R$ 8,00
+> 1️⃣ 📍 Centro — taxa R$ 5,00
+> 2️⃣ 📍 Vila Nova — taxa R$ 7,00
+> 3️⃣ 📍 Jardim América — taxa R$ 6,00
+> 4️⃣ 📍 São José — taxa R$ 8,00
 >
 > Responda com o *número* do bairro. Se o seu bairro não estiver na lista, mande *0* e depois *4* para falar com a gente.
-> 0️⃣ Menu principal
+> 0️⃣ 🏠 Menu principal
 
 > **Cliente (22:33):**
 > 3
 
 > **Robô — Envio #8 (`ADDRESS_TEXT`, 22:33):**
-> *Endereço em Jardim América* 📍
+> 🛵 *Endereço em Jardim América*
 >
-> Manda *rua, número e ponto de referência* (ex.: Rua das Flores, 120, portão azul).
+> 📝 Manda *rua, número e ponto de referência* (ex.: Rua das Flores, 120, portão azul).
 >
-> Se preferir, pode mandar sua *localização* por aqui.
-> 0️⃣ Menu principal
+> 📍 Se preferir, pode mandar sua *localização* por aqui.
+> 0️⃣ 🏠 Menu principal
 
 > **Cliente (22:33):**
 > 📍 Localização
@@ -1628,8 +1643,8 @@ Ou só escreva o nome do produto.
 > **Robô — Envio #9 (`ADDRESS_LOCATION_COMPLEMENT`, 22:33):**
 > *Localização recebida!* 📍 Ela ficou marcada para o entregador ver aqui na conversa.
 >
-> Agora me manda só o *número da casa/prédio* e um *ponto de referência*.
-> 0️⃣ Menu principal
+> 📝 Agora me manda só o *número da casa/prédio* e um *ponto de referência*.
+> 0️⃣ 🏠 Menu principal
 
 > **Cliente (22:34):**
 > Casa 48, em frente à padaria Pão Quente
@@ -1637,55 +1652,56 @@ Ou só escreva o nome do produto.
 > **Robô — Envio #10 (`PAYMENT`, 22:34):**
 > 💳 *Como você vai pagar?*
 >
-> *Total com entrega:* R$ 38,70
+> 💰 *Total com entrega:* R$ 38,70
 >
-> 1️⃣ *Pix*
-> 2️⃣ *Cartão na maquininha* (débito ou crédito)
-> 3️⃣ *Dinheiro* (sem troco)
-> 4️⃣ *Dinheiro* (preciso de troco)
+> 1️⃣ 📱 *Pix*
+> 2️⃣ 💳 *Cartão na maquininha* (débito ou crédito)
+> 3️⃣ 💵 *Dinheiro* (sem troco)
+> 4️⃣ 💵 *Dinheiro* (preciso de troco)
 >
 > Responda com o *número* da opção.
-> 0️⃣ Menu principal
+> 0️⃣ 🏠 Menu principal
 
 > **Cliente (22:34):**
 > 2
 
 > **Robô — Envio #11 (`REVIEW`, 22:34):**
-> 📋 *Confira seu pedido antes de confirmar:*
+> 📋 *Quase pronto! Confira seu pedido antes de confirmar:*
 >
-> • 3x Skol Litrão 1 L · gelada — R$ 32,70
-> *Subtotal:* R$ 32,70
-> *Casco:* trocar 3 cascos na entrega
-> *Entrega (Jardim América):* R$ 6,00
-> *Total:* R$ 38,70
+> 🍺 3x Skol Litrão 1 L · gelada — R$ 32,70
+> 💰 *Subtotal:* R$ 32,70
+> 🔄 *Casco:* trocar 3 cascos na entrega
+> 🛵 *Entrega (Jardim América):* R$ 6,00
+> 💰 *Total:* R$ 38,70
 >
-> *Endereço:* Localização na conversa — Casa 48, em frente à padaria Pão Quente — Jardim América
-> *Pagamento:* Cartão na maquininha
-> *Previsão:* 30 a 45 min
+> 📍 *Endereço:* Localização na conversa — Casa 48, em frente à padaria Pão Quente — Jardim América
+> 💳 *Pagamento:* Cartão na maquininha
+> 🕒 *Previsão:* 30 a 45 min
 > ⚠️ Pedido com bebida alcoólica: o documento com foto será conferido na entrega.
 >
-> 1️⃣ *Confirmar pedido*
-> 2️⃣ *Alterar itens*
-> 3️⃣ *Alterar pagamento*
-> 4️⃣ *Alterar endereço*
-> 0️⃣ Menu principal
+> 1️⃣ ✅ *Confirmar pedido*
+> 2️⃣ ✏️ *Alterar itens*
+> 3️⃣ 💳 *Alterar pagamento*
+> 4️⃣ 📍 *Alterar endereço*
+> 0️⃣ 🏠 Menu principal
 
 > **Cliente (22:34):**
 > 1
 
 > **Robô — Envio #12 (`COMPLETE`, 22:34):**
-> ✅ *Pedido #16 recebido, Rafael!*
+> 🎉 *Pedido #16 recebido, Rafael!*
+> Deu tudo certo: seu pedido já chegou na loja.
 >
-> • 3x Skol Litrão 1 L · gelada — R$ 32,70
-> *Total:* R$ 38,70 (Cartão na maquininha)
-> *Casco:* trocar 3 cascos na entrega
-> *Endereço:* Localização na conversa — Casa 48, em frente à padaria Pão Quente — Jardim América
-> *Previsão de entrega:* 30 a 45 min
+> 🍺 3x Skol Litrão 1 L · gelada — R$ 32,70
+> 💰 *Total:* R$ 38,70 (Cartão na maquininha)
+> 🔄 *Casco:* trocar 3 cascos na entrega
+> 📍 *Endereço:* Localização na conversa — Casa 48, em frente à padaria Pão Quente — Jardim América
+> 🕒 *Previsão de entrega:* 30 a 45 min
 >
 > ⚠️ Pedido com bebida alcoólica: o documento com foto será conferido na entrega.
 >
 > PEDIDO — NÃO É DOCUMENTO FISCAL.
-> Para acompanhar, responda *3*.
+> 📦 Para acompanhar, responda *3*.
 
 ---
 

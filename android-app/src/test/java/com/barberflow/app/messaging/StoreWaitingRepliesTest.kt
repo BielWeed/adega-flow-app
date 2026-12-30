@@ -47,7 +47,7 @@ class StoreWaitingRepliesTest : OwnerNoticeHarness() {
     private val confirmation =
         "Pode deixar! Já avisei a *Adega do Zé*. Logo alguém te responde por aqui. " +
             "Se quiser voltar ao atendimento automático, é só mandar o número 0. 👋"
-    private val reminder = "A loja já foi avisada e vai te responder em breve. Para voltar ao atendimento automático, mande 0."
+    private val reminder = "🕒 A loja já foi avisada e vai te responder em breve. Para voltar ao atendimento automático, mande 0."
 
     /** O mesmo caminho do aparelho: o envio só sai se `deliverIfCurrent` deixar (vínculo, pausa, sessão). */
     private var failNextSends = 0

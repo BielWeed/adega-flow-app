@@ -98,7 +98,7 @@ class NumberedHelpOptionsTest {
         sim.send("1")
         // Regra de 18/12: este número é novo (nada entregue) e o pedido #1 segue em andamento, então o "1" do menu
         // avisa em vez de abrir o cardápio (o aviso oferece 3, 4 e 0, que valem no menu principal).
-        assertTrue(sim.lastBot(), sim.lastBot().startsWith("Seu pedido *#1* ainda está em andamento."))
+        assertTrue(sim.lastBot(), sim.lastBot().startsWith("📦 Seu pedido *#1* ainda está em andamento."))
         assertFalse(sim.lastBot(), sim.lastBot().contains("Cervejas"))
         sim.send("3")
         assertTrue("o 3 do aviso acompanha o pedido", sim.lastBot().contains("*Pedido #1*"))
@@ -217,7 +217,7 @@ class NumberedHelpOptionsTest {
         val ctx = AdegaTestFixture.context()
         val inMenu = machine.handle(startState(OrderStep.MAIN_MENU), OrderInput("", MediaKind.AUDIO), ctx) as OrderDecision.Reply
         val menuText = withEmojis.format(inMenu.reply!!)
-        assertTrue(menuText, menuText.contains("4️⃣ *Falar com a loja*"))
+        assertTrue(menuText, menuText.contains("4️⃣ 💬 *Falar com a loja*"))
         assertFalse(menuText, menuText.contains("*loja*"))
 
         val fromStart = machine.handle(startState(OrderStep.START), OrderInput("", MediaKind.AUDIO), ctx) as OrderDecision.Reply
@@ -301,14 +301,14 @@ class NumberedHelpOptionsTest {
         }
         // O aviso do limite oferece só números que valem no menu principal: 3 (ver pedido), 4 (loja) e 0 (menu).
         val limit = withEmojis.format(OrderReply.OpenOrdersLimit(12))
-        assertTrue(limit, limit.endsWith("3️⃣ Ver meu pedido\n4️⃣ Falar com a loja\n0️⃣ Menu principal"))
-        assertEquals(limit, plain.format(OrderReply.OpenOrdersLimit(12)))
+        assertTrue(limit, limit.endsWith("3️⃣ 📦 Ver meu pedido\n4️⃣ 💬 Falar com a loja\n0️⃣ 🏠 Menu principal"))
+        assertEquals(withoutPictures(limit), plain.format(OrderReply.OpenOrdersLimit(12)))
         // Comprovante Pix de quem NÃO tem o 3 como atalho (cadastro incompleto em START): só aí o texto manda escrever STATUS.
         val receiptWithoutShortcut = OrderReply.MediaPixReceipt(15, trackByNumber = false)
         assertTrue(withEmojis.format(receiptWithoutShortcut).endsWith("Para acompanhar, escreva *STATUS*."))
-        assertEquals("Para acompanhar, escreva *STATUS*.", withEmojis.options(receiptWithoutShortcut))
+        assertEquals("📦 Para acompanhar, escreva *STATUS*.", withEmojis.options(receiptWithoutShortcut))
         assertFalse(withEmojis.format(OrderReply.MediaPixReceipt(15)).contains("STATUS"))
-        assertEquals("Para acompanhar, responda *3*.", withEmojis.options(confirmed))
+        assertEquals("📦 Para acompanhar, responda *3*.", withEmojis.options(confirmed))
     }
 
     private companion object {

@@ -182,11 +182,11 @@ class OpenOrderLimitEndToEndTest {
         assertEquals(OrderStep.MAIN_MENU, menu.step)
         val blocked = runner.say("1", "c-1", t0 + 120_000L)
         assertEquals(OrderStep.MAIN_MENU, blocked.step)
-        assertTrue(blocked.reply, blocked.reply!!.startsWith("Seu pedido *#$number* ainda está em andamento.\n"))
+        assertTrue(blocked.reply, blocked.reply!!.startsWith("📦 Seu pedido *#$number* ainda está em andamento.\n"))
         assertFalse(blocked.reply!!.contains("Escolha uma categoria"))
         val repeat = runner.say("2", "c-1", t0 + 180_000L)
         assertEquals(OrderStep.MAIN_MENU, repeat.step)
-        assertTrue(repeat.reply!!.startsWith("Seu pedido *#$number* ainda está em andamento.\n"))
+        assertTrue(repeat.reply!!.startsWith("📦 Seu pedido *#$number* ainda está em andamento.\n"))
 
         // A sessão da conversa vale 30 minutos: entrega e nova mensagem ficam dentro dela.
         adega.deliver("k-1", t0 + 4 * 60_000L)
@@ -212,7 +212,7 @@ class OpenOrderLimitEndToEndTest {
         assertTrue(
             flow.reply,
             flow.reply!!.startsWith(
-                "Você já tem o pedido *#$latest* em andamento. Este será um *pedido separado*, com entrega própria.\n\n",
+                "📦 Você já tem o pedido *#$latest* em andamento. Este será um *pedido separado*, com entrega própria.\n\n",
             ),
         )
         assertTrue(flow.reply!!.contains("Escolha uma categoria"))

@@ -240,10 +240,10 @@ class CitySavedAddressFlowTest {
         val cart = last()
         assertFalse(cart, cart.contains("Entregar no mesmo endereço"))
         assertFalse(cart, cart.contains("Endereço salvo"))
-        assertTrue(cart, cart.contains("Fechar pedido"))
+        assertTrue(cart, cart.contains("Finalizar pedido"))
         assertTrue(cart, cart.contains("Heineken"))
 
-        // Fechar pedido leva à lista de bairros (Jardim + Outro bairro), não a um atalho.
+        // Finalizar pedido leva à lista de bairros (Jardim + Outro bairro), não a um atalho.
         send(proc, "r1-close", "1")
         assertListWithoutShortcut(last())
     }

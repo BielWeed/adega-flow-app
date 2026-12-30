@@ -20,7 +20,14 @@ import java.time.LocalDate
 import java.time.ZoneId
 
 class OrderReplyFormatterTest {
-    private val withEmojis = OrderReplyFormatter(withEmojis = true)
+    /** O texto com emojis, comparado sem eles: aqui se confere a frase. Os emojis: roteiro, ProductEmojiTest e a regra de um por linha. */
+    private val withEmojis = object {
+        private val real = OrderReplyFormatter(withEmojis = true)
+        fun format(reply: OrderReply) = withoutPictures(real.format(reply))
+        fun options(reply: OrderReply) = withoutPictures(real.options(reply))
+    }
+
+
     private val plain = OrderReplyFormatter(withEmojis = false)
 
     private val categories = listOf(
@@ -113,7 +120,7 @@ class OrderReplyFormatterTest {
     fun `ask_name matches both styles`() {
         val reply = OrderReply.AskName("Adega do Zé")
         assertEquals(
-            "*Oi!* Que bom ter você aqui na *Adega do Zé*. 🍻\n\n" +
+            "*Oi!* Que bom ter você aqui na *Adega do Zé*.\n\n" +
                 "Usamos seu nome e endereço só para entregar seus pedidos. Para excluir seus dados, responda *APAGAR*.\n\n" +
                 "Pra começar, como posso te chamar? Manda só o seu *nome*.",
             withEmojis.format(reply),
@@ -138,7 +145,7 @@ class OrderReplyFormatterTest {
     fun `ask_age_18 uses bold-only recommended version in both styles`() {
         val reply = OrderReply.AskAge18("Lucas")
         assertEquals(
-            "Prazer, *Lucas*! 🍻\n\n" +
+            "Prazer, *Lucas*!\n\n" +
                 "Para ver bebidas alcoólicas, confirme: você tem *18 anos ou mais*? O documento com foto será conferido na entrega.\n\n" +
                 "1️⃣ *Sim, tenho 18 anos ou mais*\n" +
                 "2️⃣ *Não, tenho menos de 18*\n\n" +
@@ -191,7 +198,7 @@ class OrderReplyFormatterTest {
     fun `main_menu matches both styles`() {
         val reply = OrderReply.MainMenu("Mariana", expired = false)
         assertEquals(
-            "*Oi, Mariana!* Que bom te ver por aqui. 🍻\n\n" +
+            "*Oi, Mariana!* Que bom te ver por aqui.\n\n" +
                 "O que você deseja?\n\n" +
                 "1️⃣ *Ver produtos*\n" +
                 "2️⃣ *Repetir último pedido*\n" +
@@ -218,7 +225,7 @@ class OrderReplyFormatterTest {
     fun `expired matches both styles`() {
         val reply = OrderReply.MainMenu("Mariana", expired = true)
         assertEquals(
-            "*Oi de novo, Mariana!* Faz um tempinho que a gente não se fala, então começamos do início. 🍻\n\n" +
+            "*Oi de novo, Mariana!* Faz um tempinho que a gente não se fala, então começamos do início.\n\n" +
                 "O que você deseja?\n\n" +
                 "1️⃣ *Ver produtos*\n" +
                 "2️⃣ *Repetir último pedido*\n" +
@@ -245,7 +252,7 @@ class OrderReplyFormatterTest {
     fun `choose_category without banner matches both styles and first contact`() {
         val regular = OrderReply.ChooseCategory("Adega do Zé", categories)
         assertEquals(
-            "🍻 *Cardápio — Adega do Zé*\n\n" +
+            "*Cardápio — Adega do Zé*\n\n" +
                 "Escolha uma categoria:\n\n" +
                 "1️⃣ Cervejas\n" +
                 "2️⃣ Destilados e Combos\n" +
@@ -273,7 +280,7 @@ class OrderReplyFormatterTest {
 
         val firstContact = OrderReply.ChooseCategory("Adega do Zé", categories, firstContactName = "Lucas")
         assertEquals(
-            "Tudo certo, *Lucas*! 🍻\n\n" +
+            "Tudo certo, *Lucas*!\n\n" +
                 "Escolha uma categoria:\n\n" +
                 "1️⃣ Cervejas\n" +
                 "2️⃣ Destilados e Combos\n" +
@@ -308,8 +315,8 @@ class OrderReplyFormatterTest {
             alcoholCutoff = "23:00",
         )
         assertEquals(
-            "🍻 *Cardápio — Adega do Zé*\n\n" +
-                "⚠️ A venda de bebidas alcoólicas encerrou às *23:00*. Ainda temos itens sem álcool disponíveis.\n\n" +
+            "*Cardápio — Adega do Zé*\n\n" +
+                "A venda de bebidas alcoólicas encerrou às *23:00*. Ainda temos itens sem álcool disponíveis.\n\n" +
                 "Escolha uma categoria:\n\n" +
                 "1️⃣ Refrigerantes e Águas\n" +
                 "2️⃣ Gelo e Carvão\n" +
@@ -384,11 +391,11 @@ class OrderReplyFormatterTest {
             categoriesFrom4 = categories,
         )
         assertEquals(
-            "🛒 *Anotado: 1x Heineken 350 ml (fardo c/ 12) · gelada*\n\n" +
+            "*Anotado: 1x Heineken 350 ml (fardo c/ 12) · gelada*\n\n" +
                 "*Seu carrinho:*\n" +
                 "• 1x Heineken 350 ml (fardo c/ 12) · gelada — R$ 64,90\n" +
                 "*Subtotal:* R$ 64,90\n\n" +
-                "1️⃣ *Fechar pedido*\n" +
+                "1️⃣ *Finalizar pedido*\n" +
                 "2️⃣ *Mudar quantidade* (Heineken)\n" +
                 "3️⃣ *Tirar último item*\n\n" +
                 "*Mais alguma coisa?* Escolha uma categoria ou escreva o nome do produto:\n" +
@@ -406,7 +413,7 @@ class OrderReplyFormatterTest {
                 "*Seu carrinho:*\n" +
                 "• 1x Heineken 350 ml (fardo c/ 12) · gelada — R$ 64,90\n" +
                 "*Subtotal:* R$ 64,90\n\n" +
-                "1️⃣ *Fechar pedido*\n" +
+                "1️⃣ *Finalizar pedido*\n" +
                 "2️⃣ *Mudar quantidade* (Heineken)\n" +
                 "3️⃣ *Tirar último item*\n\n" +
                 "*Mais alguma coisa?* Escolha uma categoria ou escreva o nome do produto:\n" +
@@ -428,12 +435,12 @@ class OrderReplyFormatterTest {
             categoriesFrom4 = categories,
         )
         assertEquals(
-            "🛒 *Anotado: 1x Skol Litrão 1 L · gelada*\n\n" +
+            "*Anotado: 1x Skol Litrão 1 L · gelada*\n\n" +
                 "*Seu carrinho:*\n" +
                 "• 1x Skol Litrão 1 L · gelada — R$ 10,90\n" +
                 "*Subtotal:* R$ 10,90\n" +
                 "Pedido mínimo: R$ 30,00 (faltam R$ 19,10).\n\n" +
-                "1️⃣ *Fechar pedido*\n" +
+                "1️⃣ *Finalizar pedido*\n" +
                 "2️⃣ *Mudar quantidade* (Skol Litrão)\n" +
                 "3️⃣ *Tirar último item*\n\n" +
                 "*Mais alguma coisa?* Escolha uma categoria ou escreva o nome do produto:\n" +
@@ -504,7 +511,7 @@ class OrderReplyFormatterTest {
             categoriesFrom4 = categories,
         )
         assertEquals(
-            "⚠️ O pedido mínimo para entrega é *R$ 30,00*. Faltam *R$ 19,10* para fechar.\n\n" +
+            "O pedido mínimo para entrega é *R$ 30,00*. Faltam *R$ 19,10* para fechar.\n\n" +
                 "*Seu carrinho:*\n" +
                 "• 1x Skol Litrão 1 L · gelada — R$ 10,90\n" +
                 "*Subtotal:* R$ 10,90\n\n" +
@@ -548,7 +555,7 @@ class OrderReplyFormatterTest {
             feeCents = 700L,
         )
         assertEquals(
-            "🔄 *Seu último pedido:*\n" +
+            "*Seu último pedido:*\n" +
                 "• 1x Combo Gin + Energético 2 L + Gelo de Coco — R$ 89,90\n" +
                 "• 1x Água tônica 1,5 L · gelada — R$ 9,00\n" +
                 "*Subtotal:* R$ 98,90\n\n" +
@@ -609,7 +616,7 @@ class OrderReplyFormatterTest {
             "• 1x Gelo filtrado 5 kg — R$ 22,00\n" +
             "*Subtotal:* R$ 22,00\n" +
             "Pedido mínimo: R$ 30,00 (faltam R$ 8,00).\n\n" +
-            "1️⃣ *Fechar pedido*\n" +
+            "1️⃣ *Finalizar pedido*\n" +
             "2️⃣ *Mudar quantidade* (Gelo filtrado)\n" +
             "3️⃣ *Tirar último item*\n\n" +
             "*Mais alguma coisa?* Escolha uma categoria ou escreva o nome do produto:\n" +
@@ -632,7 +639,7 @@ class OrderReplyFormatterTest {
             totalCents = 1500L,
         )
         assertEquals(
-            "🔄 *Troca de casco*\n\n" +
+            "*Troca de casco*\n\n" +
                 "Seu pedido tem *3 garrafas retornáveis* (Skol Litrão 1 L). Você tem casco para trocar na entrega?\n\n" +
                 "1️⃣ *Sim, tenho 3 cascos para trocar*\n" +
                 "2️⃣ *Não tenho casco* (+ R$ 15,00)\n\n" +
@@ -656,7 +663,7 @@ class OrderReplyFormatterTest {
             totalCents = 500L,
         )
         assertEquals(
-            "🔄 *Troca de casco*\n\n" +
+            "*Troca de casco*\n\n" +
                 "Seu pedido tem *1 garrafa retornável* (Skol Litrão 1 L). Você tem casco para trocar na entrega?\n\n" +
                 "1️⃣ *Sim, tenho 1 casco para trocar*\n" +
                 "2️⃣ *Não tenho casco* (+ R$ 5,00)\n\n" +
@@ -674,7 +681,7 @@ class OrderReplyFormatterTest {
             feeCents = 700L,
         )
         assertEquals(
-            "*Endereço de entrega* 📍\n\n" +
+            "*Endereço de entrega*\n\n" +
                 "*Último endereço:* Av. Brasil, 450, ap 32 — Vila Nova (taxa R$ 7,00)\n\n" +
                 "1️⃣ *Entregar neste endereço*\n" +
                 "2️⃣ *Informar outro endereço*\n\n" +
@@ -697,7 +704,7 @@ class OrderReplyFormatterTest {
     fun `choose_neighborhood matches both styles`() {
         val reply = OrderReply.ChooseNeighborhood(neighborhoods, afterLocation = false)
         assertEquals(
-            "*Qual é o seu bairro?* 📍\n\n" +
+            "*Qual é o seu bairro?*\n\n" +
                 "1️⃣ Centro — taxa R$ 5,00\n" +
                 "2️⃣ Vila Nova — taxa R$ 7,00\n" +
                 "3️⃣ Jardim América — taxa R$ 6,00\n" +
@@ -722,7 +729,7 @@ class OrderReplyFormatterTest {
     fun `ask_address_text matches both styles`() {
         val reply = OrderReply.AskAddressText("Centro")
         assertEquals(
-            "*Endereço em Centro* 📍\n\n" +
+            "*Endereço em Centro*\n\n" +
                 "Manda *rua, número e ponto de referência* (ex.: Rua das Flores, 120, portão azul).\n\n" +
                 "Se preferir, pode mandar sua *localização* por aqui.\n" +
                 "0️⃣ Menu principal",
@@ -766,7 +773,7 @@ class OrderReplyFormatterTest {
     fun `location_received_need_neighborhood matches both styles`() {
         val reply = OrderReply.ChooseNeighborhood(neighborhoods, afterLocation = true)
         assertEquals(
-            "*Localização recebida!* 📍\n\n" +
+            "*Localização recebida!*\n\n" +
                 "Antes de seguir, escolha o seu *bairro* para calcular a taxa de entrega:\n\n" +
                 "1️⃣ Centro — taxa R$ 5,00\n" +
                 "2️⃣ Vila Nova — taxa R$ 7,00\n" +
@@ -835,7 +842,7 @@ class OrderReplyFormatterTest {
             methods = listOf(PaymentMethod.PIX, PaymentMethod.CARD, PaymentMethod.CASH),
         )
         assertEquals(
-            "💳 *Como você vai pagar?*\n\n" +
+            "*Como você vai pagar?*\n\n" +
                 "*Total com entrega:* R$ 91,90\n\n" +
                 "1️⃣ *Pix*\n" +
                 "2️⃣ *Cartão na maquininha* (débito ou crédito)\n" +
@@ -862,7 +869,7 @@ class OrderReplyFormatterTest {
             methods = listOf(PaymentMethod.CARD, PaymentMethod.CASH),
         )
         assertEquals(
-            "💳 *Como você vai pagar?*\n\n" +
+            "*Como você vai pagar?*\n\n" +
                 "*Total com entrega:* R$ 91,90\n\n" +
                 "1️⃣ *Cartão na maquininha* (débito ou crédito)\n" +
                 "2️⃣ *Dinheiro* (sem troco)\n" +
@@ -881,7 +888,7 @@ class OrderReplyFormatterTest {
             pixOnlyNewClient = true,
         )
         assertEquals(
-            "💳 *Pagamento — primeiro pedido*\n\n" +
+            "*Pagamento — primeiro pedido*\n\n" +
                 "Para novos clientes, o primeiro pedido é no *Pix* (a chave vai na confirmação e a loja confere no banco antes de sair).\n\n" +
                 "*Total com entrega:* R$ 91,90\n\n" +
                 "1️⃣ *Continuar com Pix*\n\n" +
@@ -902,7 +909,7 @@ class OrderReplyFormatterTest {
     fun `ask_change matches both styles`() {
         val reply = OrderReply.AskChange(9190L)
         assertEquals(
-            "💵 *Troco para quanto?*\n\n" +
+            "*Troco para quanto?*\n\n" +
                 "O total do pedido é *R$ 91,90*. Digite o valor que vai entregar (ex.: *50*, *100*) ou responda *1* se não precisar de troco.\n" +
                 "0️⃣ Menu principal",
             withEmojis.format(reply),
@@ -946,7 +953,7 @@ class OrderReplyFormatterTest {
             cashChangeForCents = 10000L,
         )
         assertEquals(
-            "📋 *Confira seu pedido antes de confirmar:*\n\n" +
+            "*Quase pronto! Confira seu pedido antes de confirmar:*\n\n" +
                 "• 1x Heineken 350 ml (fardo c/ 12) · gelada — R$ 64,90\n" +
                 "• 1x Gelo filtrado 5 kg — R$ 22,00\n" +
                 "*Subtotal:* R$ 86,90\n" +
@@ -956,7 +963,7 @@ class OrderReplyFormatterTest {
                 "*Pagamento:* Dinheiro\n" +
                 "*Troco para:* R$ 100,00 (levar R$ 8,10)\n" +
                 "*Previsão:* 30 a 45 min\n" +
-                "⚠️ Pedido com bebida alcoólica: o documento com foto será conferido na entrega.\n\n" +
+                "Pedido com bebida alcoólica: o documento com foto será conferido na entrega.\n\n" +
                 "1️⃣ *Confirmar pedido*\n" +
                 "2️⃣ *Alterar itens*\n" +
                 "3️⃣ *Alterar pagamento*\n" +
@@ -965,7 +972,7 @@ class OrderReplyFormatterTest {
             withEmojis.format(cashReview),
         )
         assertEquals(
-            "*Confira seu pedido antes de confirmar:*\n\n" +
+            "*Quase pronto! Confira seu pedido antes de confirmar:*\n\n" +
                 "• 1x Heineken 350 ml (fardo c/ 12) · gelada — R$ 64,90\n" +
                 "• 1x Gelo filtrado 5 kg — R$ 22,00\n" +
                 "*Subtotal:* R$ 86,90\n" +
@@ -993,7 +1000,7 @@ class OrderReplyFormatterTest {
             eta = "30 a 45 min",
         )
         assertEquals(
-            "📋 *Confira seu pedido antes de confirmar:*\n\n" +
+            "*Quase pronto! Confira seu pedido antes de confirmar:*\n\n" +
                 "• 1x Combo Gin + Energético 2 L + Gelo de Coco — R$ 89,90\n" +
                 "• 1x Água tônica 1,5 L · gelada — R$ 9,00\n" +
                 "*Subtotal:* R$ 98,90\n" +
@@ -1002,7 +1009,7 @@ class OrderReplyFormatterTest {
                 "*Endereço:* Av. Brasil, 450, ap 32 — Vila Nova\n" +
                 "*Pagamento:* Pix (a chave vai na confirmação)\n" +
                 "*Previsão:* 30 a 45 min\n" +
-                "⚠️ Pedido com bebida alcoólica: o documento com foto será conferido na entrega.\n\n" +
+                "Pedido com bebida alcoólica: o documento com foto será conferido na entrega.\n\n" +
                 "1️⃣ *Confirmar pedido*\n" +
                 "2️⃣ *Alterar itens*\n" +
                 "3️⃣ *Alterar pagamento*\n" +
@@ -1021,7 +1028,7 @@ class OrderReplyFormatterTest {
             bottle = BottleLine.Exchange(3),
         )
         assertEquals(
-            "📋 *Confira seu pedido antes de confirmar:*\n\n" +
+            "*Quase pronto! Confira seu pedido antes de confirmar:*\n\n" +
                 "• 3x Skol Litrão 1 L · gelada — R$ 32,70\n" +
                 "*Subtotal:* R$ 32,70\n" +
                 "*Casco:* trocar 3 cascos na entrega\n" +
@@ -1030,7 +1037,7 @@ class OrderReplyFormatterTest {
                 "*Endereço:* Localização na conversa — Casa 48, em frente à padaria Pão Quente — Jardim América\n" +
                 "*Pagamento:* Cartão na maquininha\n" +
                 "*Previsão:* 30 a 45 min\n" +
-                "⚠️ Pedido com bebida alcoólica: o documento com foto será conferido na entrega.\n\n" +
+                "Pedido com bebida alcoólica: o documento com foto será conferido na entrega.\n\n" +
                 "1️⃣ *Confirmar pedido*\n" +
                 "2️⃣ *Alterar itens*\n" +
                 "3️⃣ *Alterar pagamento*\n" +
@@ -1059,20 +1066,20 @@ class OrderReplyFormatterTest {
             cashChangeForCents = 10000L,
         )
         assertEquals(
-            "✅ *Pedido #14 recebido, Lucas!*\n\n" +
+            "*Pedido #14 recebido, Lucas!*\nDeu tudo certo: seu pedido já chegou na loja.\n\n" +
                 "• 1x Heineken 350 ml (fardo c/ 12) · gelada — R$ 64,90\n" +
                 "• 1x Gelo filtrado 5 kg — R$ 22,00\n" +
                 "*Total:* R$ 91,90 (Dinheiro)\n" +
                 "*Troco para:* R$ 100,00 (levar R$ 8,10)\n" +
                 "*Endereço:* Rua das Flores, 120, portão azul — Centro\n" +
                 "*Previsão de entrega:* 30 a 45 min\n\n" +
-                "⚠️ Pedido com bebida alcoólica: o documento com foto será conferido na entrega.\n\n" +
+                "Pedido com bebida alcoólica: o documento com foto será conferido na entrega.\n\n" +
                 "PEDIDO — NÃO É DOCUMENTO FISCAL.\n" +
                 "Para acompanhar, responda *3*.",
             withEmojis.format(cashConfirmed),
         )
         assertEquals(
-            "*Pedido #14 recebido, Lucas!*\n\n" +
+            "*Pedido #14 recebido, Lucas!*\nDeu tudo certo: seu pedido já chegou na loja.\n\n" +
                 "• 1x Heineken 350 ml (fardo c/ 12) · gelada — R$ 64,90\n" +
                 "• 1x Gelo filtrado 5 kg — R$ 22,00\n" +
                 "*Total:* R$ 91,90 (Dinheiro)\n" +
@@ -1097,22 +1104,22 @@ class OrderReplyFormatterTest {
             pixHolder = "Adega do Zé Ltda",
         )
         assertEquals(
-            "✅ *Pedido #15 recebido, Mariana!*\n\n" +
+            "*Pedido #15 recebido, Mariana!*\nDeu tudo certo: seu pedido já chegou na loja.\n\n" +
                 "• 1x Combo Gin + Energético 2 L + Gelo de Coco — R$ 89,90\n" +
                 "• 1x Água tônica 1,5 L · gelada — R$ 9,00\n" +
                 "*Total:* R$ 105,90 (Pix)\n" +
                 "*Endereço:* Av. Brasil, 450, ap 32 — Vila Nova\n" +
                 "*Previsão de entrega:* 30 a 45 min\n\n" +
-                "💸 *Chave Pix:* (Adega do Zé Ltda)\n" +
+                "*Chave Pix:* (Adega do Zé Ltda)\n" +
                 "```12.345.678/0001-90```\n" +
                 "Envie o comprovante aqui na conversa. A loja confere no banco antes de liberar a entrega.\n\n" +
-                "⚠️ Pedido com bebida alcoólica: o documento com foto será conferido na entrega.\n\n" +
+                "Pedido com bebida alcoólica: o documento com foto será conferido na entrega.\n\n" +
                 "PEDIDO — NÃO É DOCUMENTO FISCAL.\n" +
                 "Para acompanhar, responda *3*.",
             withEmojis.format(pixConfirmedWithHolder),
         )
         assertEquals(
-            "*Pedido #15 recebido, Mariana!*\n\n" +
+            "*Pedido #15 recebido, Mariana!*\nDeu tudo certo: seu pedido já chegou na loja.\n\n" +
                 "• 1x Combo Gin + Energético 2 L + Gelo de Coco — R$ 89,90\n" +
                 "• 1x Água tônica 1,5 L · gelada — R$ 9,00\n" +
                 "*Total:* R$ 105,90 (Pix)\n" +
@@ -1130,7 +1137,7 @@ class OrderReplyFormatterTest {
         val pixConfirmedWithoutHolder = pixConfirmedWithHolder.copy(pixHolder = null)
         assertTrue(
             withEmojis.format(pixConfirmedWithoutHolder)
-                .contains("💸 *Chave Pix:*\n```12.345.678/0001-90```\nEnvie o comprovante"),
+                .contains("*Chave Pix:*\n```12.345.678/0001-90```\nEnvie o comprovante"),
         )
         assertTrue(
             plain.format(pixConfirmedWithoutHolder)
@@ -1148,13 +1155,13 @@ class OrderReplyFormatterTest {
             bottle = BottleLine.Exchange(3),
         )
         assertEquals(
-            "✅ *Pedido #16 recebido, Rafael!*\n\n" +
+            "*Pedido #16 recebido, Rafael!*\nDeu tudo certo: seu pedido já chegou na loja.\n\n" +
                 "• 3x Skol Litrão 1 L · gelada — R$ 32,70\n" +
                 "*Total:* R$ 38,70 (Cartão na maquininha)\n" +
                 "*Casco:* trocar 3 cascos na entrega\n" +
                 "*Endereço:* Localização na conversa — Casa 48, em frente à padaria Pão Quente — Jardim América\n" +
                 "*Previsão de entrega:* 30 a 45 min\n\n" +
-                "⚠️ Pedido com bebida alcoólica: o documento com foto será conferido na entrega.\n\n" +
+                "Pedido com bebida alcoólica: o documento com foto será conferido na entrega.\n\n" +
                 "PEDIDO — NÃO É DOCUMENTO FISCAL.\n" +
                 "Para acompanhar, responda *3*.",
             withEmojis.format(cardBottleConfirmed),
@@ -1165,7 +1172,7 @@ class OrderReplyFormatterTest {
     fun `store_closed matches both styles and omits blank hours`() {
         val withHours = OrderReply.StoreClosed("todos os dias, das 15:00 às 03:00")
         assertEquals(
-            "🕒 *Agora estamos fechados.*\n\n" +
+            "*Agora estamos fechados.*\n\n" +
                 "*Horário de funcionamento:* todos os dias, das 15:00 às 03:00\n\n" +
                 "Quando a gente abrir, é só mandar mensagem aqui que eu anoto seu pedido.",
             withEmojis.format(withHours),
@@ -1179,7 +1186,7 @@ class OrderReplyFormatterTest {
 
         val noHours = OrderReply.StoreClosed("")
         assertEquals(
-            "🕒 *Agora estamos fechados.*\n\n" +
+            "*Agora estamos fechados.*\n\n" +
                 "Quando a gente abrir, é só mandar mensagem aqui que eu anoto seu pedido.",
             withEmojis.format(noHours),
         )
@@ -1226,7 +1233,7 @@ class OrderReplyFormatterTest {
                 "• 1x Gelo filtrado 5 kg — R$ 22,00\n" +
                 "*Subtotal:* R$ 22,00\n" +
                 "Pedido mínimo: R$ 30,00 (faltam R$ 8,00).\n\n" +
-                "1️⃣ *Fechar pedido*\n" +
+                "1️⃣ *Finalizar pedido*\n" +
                 "2️⃣ *Mudar quantidade* (Gelo filtrado)\n" +
                 "3️⃣ *Tirar último item*\n\n" +
                 "*Mais alguma coisa?* Escolha uma categoria ou escreva o nome do produto:\n" +
@@ -1281,12 +1288,12 @@ class OrderReplyFormatterTest {
             variant = CartVariant.OUT_OF_STOCK_CONFIRM,
         )
         assertEquals(
-            "⚠️ *Heineken 350 ml (fardo c/ 12) · gelada* ficou em falta e saiu do seu carrinho.\n\n" +
+            "*Heineken 350 ml (fardo c/ 12) · gelada* ficou em falta e saiu do seu carrinho.\n\n" +
                 "*Seu carrinho atualizado:*\n" +
                 "• 1x Gelo filtrado 5 kg — R$ 22,00\n" +
                 "*Subtotal:* R$ 22,00\n" +
                 "Pedido mínimo: R$ 30,00 (faltam R$ 8,00).\n\n" +
-                "1️⃣ *Fechar pedido*\n" +
+                "1️⃣ *Finalizar pedido*\n" +
                 "2️⃣ *Mudar quantidade* (Gelo filtrado)\n" +
                 "3️⃣ *Tirar último item*\n\n" +
                 "*Mais alguma coisa?* Escolha uma categoria ou escreva o nome do produto:\n" +
@@ -1305,7 +1312,7 @@ class OrderReplyFormatterTest {
                 "• 1x Gelo filtrado 5 kg — R$ 22,00\n" +
                 "*Subtotal:* R$ 22,00\n" +
                 "Pedido mínimo: R$ 30,00 (faltam R$ 8,00).\n\n" +
-                "1️⃣ *Fechar pedido*\n" +
+                "1️⃣ *Finalizar pedido*\n" +
                 "2️⃣ *Mudar quantidade* (Gelo filtrado)\n" +
                 "3️⃣ *Tirar último item*\n\n" +
                 "*Mais alguma coisa?* Escolha uma categoria ou escreva o nome do produto:\n" +
@@ -1345,7 +1352,7 @@ class OrderReplyFormatterTest {
                 "*Endereço:* Rua das Flores, 120, portão azul — Centro\n" +
                 "*Pagamento:* Dinheiro\n" +
                 "*Previsão:* 30 a 45 min\n" +
-                "⚠️ Pedido com bebida alcoólica: o documento com foto será conferido na entrega.\n\n" +
+                "Pedido com bebida alcoólica: o documento com foto será conferido na entrega.\n\n" +
                 "1️⃣ *Confirmar pedido*\n" +
                 "2️⃣ *Alterar itens*\n" +
                 "3️⃣ *Alterar pagamento*\n" +
@@ -1412,7 +1419,7 @@ class OrderReplyFormatterTest {
         )
         assertFalse(newPixDefault.menuHint)
         assertEquals(
-            "📦 *Pedido #15* — *Recebido*\n\n" +
+            "*Pedido #15* — *Recebido*\n\n" +
                 "Seu pedido chegou na loja e aguarda confirmação. A loja confere o Pix no banco antes de liberar.\n\n" +
                 "*Total:* R$ 105,90 (Pix)",
             withEmojis.format(newPixDefault),
@@ -1421,7 +1428,7 @@ class OrderReplyFormatterTest {
 
         val newPix = newPixDefault.copy(menuHint = true)
         assertEquals(
-            "📦 *Pedido #15* — *Recebido*\n\n" +
+            "*Pedido #15* — *Recebido*\n\n" +
                 "Seu pedido chegou na loja e aguarda confirmação. A loja confere o Pix no banco antes de liberar.\n\n" +
                 "*Total:* R$ 105,90 (Pix)\n" +
                 "Para voltar ao menu, responda *0*.",
@@ -1438,7 +1445,7 @@ class OrderReplyFormatterTest {
 
         val newCash = newPix.copy(orderNumber = 14, paymentMethod = PaymentMethod.CASH, totalCents = 9190L)
         assertEquals(
-            "📦 *Pedido #14* — *Recebido*\n\n" +
+            "*Pedido #14* — *Recebido*\n\n" +
                 "Seu pedido chegou na loja e aguarda confirmação.\n\n" +
                 "*Total:* R$ 91,90 (Dinheiro)\n" +
                 "Para voltar ao menu, responda *0*.",
@@ -1455,7 +1462,7 @@ class OrderReplyFormatterTest {
             menuHint = true,
         )
         assertEquals(
-            "📦 *Pedido #14* — *Em preparo*\n\n" +
+            "*Pedido #14* — *Em preparo*\n\n" +
                 "Pedido aceito! Estamos separando seus itens. Previsão: 30 a 45 min.\n\n" +
                 "*Total:* R$ 91,90 (Dinheiro)\n" +
                 "Seu carrinho continua salvo: responda com o *número* da opção para continuar ou *0* para o menu.",
@@ -1468,7 +1475,7 @@ class OrderReplyFormatterTest {
 
         val acceptedResumeClosedStore = acceptedWithHint.copy(menuHint = false)
         assertEquals(
-            "📦 *Pedido #14* — *Em preparo*\n\n" +
+            "*Pedido #14* — *Em preparo*\n\n" +
                 "Pedido aceito! Estamos separando seus itens. Previsão: 30 a 45 min.\n\n" +
                 "*Total:* R$ 91,90 (Dinheiro)\n" +
                 "Seu carrinho continua salvo.",
@@ -1486,7 +1493,7 @@ class OrderReplyFormatterTest {
             menuHint = true,
         )
         assertEquals(
-            "📦 *Pedido #16* — *Saiu para entrega*\n\n" +
+            "*Pedido #16* — *Saiu para entrega*\n\n" +
                 "Seu pedido já está a caminho!\n\n" +
                 "*Total:* R$ 38,70 (Cartão na maquininha)\n" +
                 "Para voltar ao menu, responda *0*.",
@@ -1503,7 +1510,7 @@ class OrderReplyFormatterTest {
             menuHint = true,
         )
         assertEquals(
-            "📦 *Pedido #14* — *Entregue*\n\n" +
+            "*Pedido #14* — *Entregue*\n\n" +
                 "Pedido entregue às 21:52.\n\n" +
                 "*Total:* R$ 91,90 (Dinheiro)\n" +
                 "Para voltar ao menu, responda *0*.",
@@ -1519,7 +1526,7 @@ class OrderReplyFormatterTest {
             menuHint = true,
         )
         assertEquals(
-            "📦 *Pedido #14* — *Cancelado*\n\n" +
+            "*Pedido #14* — *Cancelado*\n\n" +
                 "Este pedido foi cancelado. Se precisar de ajuda, mande *0* e depois *4* para falar com a loja.\n\n" +
                 "*Total:* R$ 91,90 (Dinheiro)\n" +
                 "Para voltar ao menu, responda *0*.",
@@ -1548,10 +1555,10 @@ class OrderReplyFormatterTest {
         )
         assertEquals(
             "Você tem *2 pedidos* em andamento:\n\n" +
-                "📦 *Pedido #2* — *Em preparo*\n" +
+                "*Pedido #2* — *Em preparo*\n" +
                 "Pedido aceito! Estamos separando seus itens. Previsão: 30 a 50 min.\n" +
                 "*Total:* R$ 446,40 (Cartão na maquininha)\n\n" +
-                "📦 *Pedido #1* — *Saiu para entrega*\n" +
+                "*Pedido #1* — *Saiu para entrega*\n" +
                 "Seu pedido já está a caminho!\n" +
                 "*Total:* R$ 89,90 (Pix)\n\n" +
                 "Para voltar ao menu, responda *0*.",
@@ -1572,10 +1579,10 @@ class OrderReplyFormatterTest {
         val withResumeHint = twoOrders.copy(resumeHint = true, menuHint = true)
         assertEquals(
             "Você tem *2 pedidos* em andamento:\n\n" +
-                "📦 *Pedido #2* — *Em preparo*\n" +
+                "*Pedido #2* — *Em preparo*\n" +
                 "Pedido aceito! Estamos separando seus itens. Previsão: 30 a 50 min.\n" +
                 "*Total:* R$ 446,40 (Cartão na maquininha)\n\n" +
-                "📦 *Pedido #1* — *Saiu para entrega*\n" +
+                "*Pedido #1* — *Saiu para entrega*\n" +
                 "Seu pedido já está a caminho!\n" +
                 "*Total:* R$ 89,90 (Pix)\n\n" +
                 "Seu carrinho continua salvo: responda com o *número* da opção para continuar ou *0* para o menu.",
@@ -1585,10 +1592,10 @@ class OrderReplyFormatterTest {
         val withoutAnyHint = twoOrders.copy(menuHint = false)
         assertEquals(
             "Você tem *2 pedidos* em andamento:\n\n" +
-                "📦 *Pedido #2* — *Em preparo*\n" +
+                "*Pedido #2* — *Em preparo*\n" +
                 "Pedido aceito! Estamos separando seus itens. Previsão: 30 a 50 min.\n" +
                 "*Total:* R$ 446,40 (Cartão na maquininha)\n\n" +
-                "📦 *Pedido #1* — *Saiu para entrega*\n" +
+                "*Pedido #1* — *Saiu para entrega*\n" +
                 "Seu pedido já está a caminho!\n" +
                 "*Total:* R$ 89,90 (Pix)",
             withEmojis.format(withoutAnyHint),
@@ -1654,7 +1661,7 @@ class OrderReplyFormatterTest {
     fun `media_pix_receipt matches both styles`() {
         val reply = OrderReply.MediaPixReceipt(15)
         assertEquals(
-            "Recebi sua imagem! 💸\n\n" +
+            "Recebi sua imagem!\n\n" +
                 "A loja vai conferir o *Pix no banco* antes de liberar o pedido *#15*. Para acompanhar, responda *3*.",
             withEmojis.format(reply),
         )
@@ -1693,7 +1700,7 @@ class OrderReplyFormatterTest {
         val reply = OrderReply.HandoffHuman("Adega do Zé")
         assertEquals(
             "Pode deixar! Já avisei a *Adega do Zé*. Logo alguém te responde por aqui. " +
-                "Se quiser voltar ao atendimento automático, é só mandar o número 0. 👋",
+                "Se quiser voltar ao atendimento automático, é só mandar o número 0.",
             withEmojis.format(reply),
         )
         assertEquals(
@@ -1737,7 +1744,7 @@ class OrderReplyFormatterTest {
         val formattedReview = withEmojis.format(review)
         assertFalse(formattedReview.contains("\n\n\n"))
         assertEquals(
-            "📋 *Confira seu pedido antes de confirmar:*\n\n" +
+            "*Quase pronto! Confira seu pedido antes de confirmar:*\n\n" +
                 "• 1x Gelo filtrado 5 kg — R$ 22,00\n" +
                 "*Subtotal:* R$ 22,00\n" +
                 "*Entrega (Centro):* R$ 5,00\n" +
@@ -1769,7 +1776,7 @@ class OrderReplyFormatterTest {
         val formattedConfirmed = withEmojis.format(confirmed)
         assertFalse(formattedConfirmed.contains("\n\n\n"))
         assertEquals(
-            "✅ *Pedido #17 recebido, Lucas!*\n\n" +
+            "*Pedido #17 recebido, Lucas!*\nDeu tudo certo: seu pedido já chegou na loja.\n\n" +
                 "• 1x Gelo filtrado 5 kg — R$ 22,00\n" +
                 "*Total:* R$ 27,00 (Cartão na maquininha)\n" +
                 "*Endereço:* Rua das Flores, 120, portão azul — Centro\n" +
@@ -1820,7 +1827,7 @@ class OrderReplyFormatterTest {
         assertTrue(formatted.contains("0️⃣"))
         assertFalse(formatted.contains("📍"))
 
-        val decorativeEmojis = listOf("🍻", "🛒", "🔄", "📍", "💳", "💵", "📋", "✅", "💸", "🕒", "⚠️", "📦", "👋", "💟")
+        val decorativeEmojis = listOf("🎉", "✏️", "🗑️", "➕", "🏠", "🏪", "🛵", "📱", "💰", "❌", "🍻", "🛒", "🔄", "📍", "💳", "💵", "📋", "✅", "💸", "🕒", "⚠️", "📦", "👋", "💟")
         val allPlainSamples = listOf(
             OrderReply.AskName("Adega do Zé"),
             OrderReply.AskAge18("Lucas"),
@@ -1873,7 +1880,7 @@ class OrderReplyFormatterTest {
             hasPrevious = true,
         )
         assertEquals(
-            "🍻 *Cardápio — Adega do Zé*\n\n" +
+            "*Cardápio — Adega do Zé*\n\n" +
                 "Escolha uma categoria:\n\n" +
                 "1️⃣ Cat 1\n" +
                 "2️⃣ Cat 2\n" +
@@ -1981,7 +1988,7 @@ class OrderReplyFormatterTest {
             methods = listOf(PaymentMethod.PIX, PaymentMethod.CASH),
         )
         assertEquals(
-            "💳 *Como você vai pagar?*\n\n" +
+            "*Como você vai pagar?*\n\n" +
                 "1️⃣ *Pix*\n" +
                 "2️⃣ *Dinheiro* (sem troco)\n" +
                 "3️⃣ *Dinheiro* (preciso de troco)\n\n" +
@@ -2000,7 +2007,7 @@ class OrderReplyFormatterTest {
 
         val changeWithoutTotal = OrderReply.AskChange(totalCents = null)
         assertEquals(
-            "💵 *Troco para quanto?*\n\n" +
+            "*Troco para quanto?*\n\n" +
                 "Digite o valor que vai entregar (ex.: *50*, *100*) ou responda *1* se não precisar de troco.\n" +
                 "0️⃣ Menu principal",
             withEmojis.format(changeWithoutTotal),
@@ -2104,7 +2111,7 @@ class OrderReplyFormatterTest {
         assertTrue("Linha do carrinho precisa de reticências: $cartItemLine", cartItemLine.contains("…"))
         assertTrue("Linha do carrinho mantém total: $cartItemLine", cartItemLine.endsWith("— R$ 129,80"))
 
-        val changeQtyLine = cartReply.lines().single { it.startsWith("2️⃣ *Mudar quantidade*") }
+        val changeQtyLine = cartReply.lines().single { it.contains("*Mudar quantidade*") }
         assertTrue("Opção Mudar quantidade passou de 80 caracteres (${changeQtyLine.length}): $changeQtyLine", changeQtyLine.length <= MAX_MENU_LINE_LENGTH)
         assertTrue("Opção Mudar quantidade precisa de reticências e fechar parêntese: $changeQtyLine", changeQtyLine.endsWith("…)"))
 
@@ -2125,7 +2132,7 @@ class OrderReplyFormatterTest {
                 categoriesFrom4 = longCartCategories,
             ),
         )
-        val minOrderChangeQty = minOrderReply.lines().single { it.startsWith("2️⃣ *Mudar quantidade*") }
+        val minOrderChangeQty = minOrderReply.lines().single { it.contains("*Mudar quantidade*") }
         assertTrue(minOrderChangeQty.length <= MAX_MENU_LINE_LENGTH)
         assertTrue(minOrderChangeQty.endsWith("…)"))
         val minOrderCartLine = minOrderReply.lines().single { it.startsWith("• 2x ") }
@@ -2206,11 +2213,11 @@ class OrderReplyFormatterTest {
         assertEquals("número 1 continua escolhendo prod-01", "prod-01", cartStep.state.cart.single().productId)
         val cartReply = requireNotNull(cartStep.reply)
         assertTrue("Menu do carrinho precisa ficar abaixo de 4000 (${cartReply.length})", cartReply.length <= 4000)
-        val cartItemLine = cartReply.lines().single { it.startsWith("• 1x ") }
+        val cartItemLine = cartReply.lines().single { " 1x " in it && "Anotado" !in it }
         assertTrue("Item no carrinho passou de 80 (${cartItemLine.length}): $cartItemLine", cartItemLine.length <= MAX_MENU_LINE_LENGTH)
         assertTrue(cartItemLine.contains("…"))
         assertTrue(cartItemLine.endsWith("— R$ 35,00"))
-        val changeQtyLine = cartReply.lines().single { it.startsWith("2️⃣ *Mudar quantidade*") }
+        val changeQtyLine = cartReply.lines().single { it.contains("*Mudar quantidade*") }
         assertTrue("Mudar quantidade passou de 80 (${changeQtyLine.length}): $changeQtyLine", changeQtyLine.length <= MAX_MENU_LINE_LENGTH)
         assertTrue(changeQtyLine.endsWith("…)"))
 
@@ -2232,7 +2239,7 @@ class OrderReplyFormatterTest {
     }
     @Test
     fun `a menu line of exactly 80 chars is left alone, one char more is cut, and each line keeps its own number`() {
-        val room = MAX_MENU_LINE_LENGTH - "${MenuCopy.numberPrefix(1)} ".length
+        val room = MAX_MENU_LINE_LENGTH - "${MenuCopy.numberPrefix(1)} $NEUTRAL_EMOJI ".length
         val exact = "E".repeat(room)
         val over = "O".repeat(room + 1)
         val reply = withEmojis.format(
@@ -2247,8 +2254,8 @@ class OrderReplyFormatterTest {
             ),
             lines,
         )
-        assertEquals(MAX_MENU_LINE_LENGTH, lines[0].length)
-        assertEquals(MAX_MENU_LINE_LENGTH, lines[1].length)
+        assertEquals(MAX_MENU_LINE_LENGTH, lines[0].length + "$NEUTRAL_EMOJI ".length)
+        assertEquals(MAX_MENU_LINE_LENGTH, lines[1].length + "$NEUTRAL_EMOJI ".length)
     }
 
     @Test
@@ -2430,12 +2437,12 @@ class OrderReplyFormatterTest {
             pixHolder = "Adega *do* _Zé_",
         )
         val formatted = withEmojis.format(reply)
-        assertTrue(formatted, formatted.contains("💸 *Chave Pix:* (Adega do Zé)\n```$emailKey```\nEnvie o comprovante"))
+        assertTrue(formatted, formatted.contains("*Chave Pix:* (Adega do Zé)\n```$emailKey```\nEnvie o comprovante"))
         assertTrue(formatted, formatted.contains("```adega_do_ze@gmail.com```"))
 
         // Titular contendo apenas caracteres de formatação não deixa parênteses vazios.
         val symbolsOnlyHolder = withEmojis.format(reply.copy(pixHolder = " * _ ~ "))
-        assertTrue(symbolsOnlyHolder, symbolsOnlyHolder.contains("💸 *Chave Pix:*\n```$emailKey```\nEnvie o comprovante"))
+        assertTrue(symbolsOnlyHolder, symbolsOnlyHolder.contains("*Chave Pix:*\n```$emailKey```\nEnvie o comprovante"))
         assertFalse(symbolsOnlyHolder, symbolsOnlyHolder.contains("()"))
 
         // Chave com crase tripla não envolve em bloco triplo quebrado, mas preserva o valor literal.

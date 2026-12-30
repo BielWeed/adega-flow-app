@@ -14,7 +14,7 @@ import org.junit.Test
 /**
  * Opção numerada "Voltar" nas listas de produto, embalagem e temperatura:
  * token `"back"` no fim do menu (após `"more"`/`"prev"`), rótulo próprio por passo,
- * comportamento idêntico a `isBackCommand` (mantendo `"voltar"` e `0️⃣ Menu principal`),
+ * comportamento idêntico a `isBackCommand` (mantendo `"voltar"` e `0️⃣ 🏠 Menu principal`),
  * e compatibilidade com estados antigos sem `"back"`.
  */
 class NumberedBackOptionTest {
@@ -93,15 +93,15 @@ class NumberedBackOptionTest {
         assertEquals(listOf("prod:p-hnk", "prod:p-brh", "back"), prods.next.menu)
 
         val emojiText = withEmojis.format(prods.reply!!)
-        assertTrue(emojiText, emojiText.contains("1️⃣ Heineken — a partir de R$ 5,90"))
-        assertTrue(emojiText, emojiText.contains("2️⃣ Brahma — a partir de R$ 4,50"))
+        assertTrue(emojiText, emojiText.contains("1️⃣ 🍺 Heineken — a partir de R$ 5,90"))
+        assertTrue(emojiText, emojiText.contains("2️⃣ 🍺 Brahma — a partir de R$ 4,50"))
         assertTrue(emojiText, emojiText.contains("\n\n3️⃣ ⬅️ Voltar às categorias\n\n"))
-        assertTrue(emojiText, emojiText.endsWith("0️⃣ Menu principal"))
+        assertTrue(emojiText, emojiText.endsWith("0️⃣ 🏠 Menu principal"))
 
         val plainText = plain.format(prods.reply!!)
         assertTrue(plainText, plainText.contains("\n\n3️⃣ Voltar às categorias\n\n"))
         assertFalse(plainText, plainText.contains("⬅️"))
-        assertTrue(plainText, plainText.endsWith("0️⃣ Menu principal"))
+        assertTrue(plainText, plainText.endsWith("0️⃣ 🏠 Menu principal"))
 
         val backByNumber = send(prods.next, "3", c)
         val backByWord = send(prods.next, "voltar", c)
@@ -127,8 +127,8 @@ class NumberedBackOptionTest {
         assertEquals("more", page0.next.menu[9])
         assertEquals("back", page0.next.menu[10])
         val page0Text = withEmojis.format(page0.reply!!)
-        assertTrue(page0Text, page0Text.contains("🔟 Ver mais\n*11.* ⬅️ Voltar às categorias"))
-        assertTrue(page0Text, page0Text.endsWith("0️⃣ Menu principal"))
+        assertTrue(page0Text, page0Text.contains("🔟 ▶️ Ver mais\n*11.* ⬅️ Voltar às categorias"))
+        assertTrue(page0Text, page0Text.endsWith("0️⃣ 🏠 Menu principal"))
         assertEquals(OrderStep.CATEGORY, send(page0.next, "11", c).next.step)
 
         val page1 = send(page0.next, "10", c)
@@ -139,7 +139,7 @@ class NumberedBackOptionTest {
         assertEquals("prev", page1.next.menu[9])
         assertEquals("back", page1.next.menu[10])
         val page1Text = withEmojis.format(page1.reply!!)
-        assertTrue(page1Text, page1Text.contains("9️⃣ Ver mais\n🔟 Anteriores\n*11.* ⬅️ Voltar às categorias"))
+        assertTrue(page1Text, page1Text.contains("9️⃣ ▶️ Ver mais\n🔟 ◀️ Anteriores\n*11.* ⬅️ Voltar às categorias"))
         assertEquals(OrderStep.CATEGORY, send(page1.next, "11", c).next.step)
 
         val page2 = send(page1.next, "9", c)
@@ -149,7 +149,7 @@ class NumberedBackOptionTest {
         assertEquals("prev", page2.next.menu[3])
         assertEquals("back", page2.next.menu[4])
         val page2Text = withEmojis.format(page2.reply!!)
-        assertTrue(page2Text, page2Text.contains("4️⃣ Anteriores\n5️⃣ ⬅️ Voltar às categorias"))
+        assertTrue(page2Text, page2Text.contains("4️⃣ ◀️ Anteriores\n5️⃣ ⬅️ Voltar às categorias"))
         assertEquals(OrderStep.CATEGORY, send(page2.next, "5", c).next.step)
     }
 
@@ -174,7 +174,7 @@ class NumberedBackOptionTest {
 
         val emojiText = withEmojis.format(vars.reply!!)
         assertTrue(emojiText, emojiText.contains("\n\n5️⃣ ⬅️ Ver outros produtos\n\n"))
-        assertTrue(emojiText, emojiText.endsWith("0️⃣ Menu principal"))
+        assertTrue(emojiText, emojiText.endsWith("0️⃣ 🏠 Menu principal"))
 
         val plainText = plain.format(vars.reply!!)
         assertTrue(plainText, plainText.contains("\n\n5️⃣ Ver outros produtos\n\n"))
@@ -205,13 +205,13 @@ class NumberedBackOptionTest {
         assertEquals(OrderStep.VARIANT, vPage0.next.step)
         assertEquals("more", vPage0.next.menu[9])
         assertEquals("back", vPage0.next.menu[10])
-        assertTrue(withEmojis.format(vPage0.reply!!).contains("🔟 Ver mais\n*11.* ⬅️ Ver outros produtos"))
+        assertTrue(withEmojis.format(vPage0.reply!!).contains("🔟 ▶️ Ver mais\n*11.* ⬅️ Ver outros produtos"))
         assertEquals(OrderStep.PRODUCT, send(vPage0.next, "11", paginatedCtx).next.step)
 
         val vPage1 = send(vPage0.next, "10", paginatedCtx)
         assertEquals(OrderStep.VARIANT, vPage1.next.step)
         assertEquals(listOf("var:v-hnk-10", "var:v-hnk-11", "prev", "back"), vPage1.next.menu)
-        assertTrue(withEmojis.format(vPage1.reply!!).contains("3️⃣ Anteriores\n4️⃣ ⬅️ Ver outros produtos"))
+        assertTrue(withEmojis.format(vPage1.reply!!).contains("3️⃣ ◀️ Anteriores\n4️⃣ ⬅️ Ver outros produtos"))
         assertEquals(OrderStep.PRODUCT, send(vPage1.next, "4", paginatedCtx).next.step)
     }
 
@@ -230,7 +230,7 @@ class NumberedBackOptionTest {
 
         val multiEmoji = withEmojis.format(tempsMulti.reply!!)
         assertTrue(multiEmoji, multiEmoji.contains("\n\n3️⃣ ⬅️ Voltar às embalagens\n\n"))
-        assertTrue(multiEmoji, multiEmoji.endsWith("0️⃣ Menu principal"))
+        assertTrue(multiEmoji, multiEmoji.endsWith("0️⃣ 🏠 Menu principal"))
         val multiPlain = plain.format(tempsMulti.reply!!)
         assertTrue(multiPlain, multiPlain.contains("\n\n3️⃣ Voltar às embalagens\n\n"))
         assertFalse(multiPlain, multiPlain.contains("⬅️"))
@@ -249,7 +249,7 @@ class NumberedBackOptionTest {
 
         val singleEmoji = withEmojis.format(tempsSingle.reply!!)
         assertTrue(singleEmoji, singleEmoji.contains("\n\n3️⃣ ⬅️ Ver outros produtos\n\n"))
-        assertTrue(singleEmoji, singleEmoji.endsWith("0️⃣ Menu principal"))
+        assertTrue(singleEmoji, singleEmoji.endsWith("0️⃣ 🏠 Menu principal"))
         val singlePlain = plain.format(tempsSingle.reply!!)
         assertTrue(singlePlain, singlePlain.contains("\n\n3️⃣ Ver outros produtos\n\n"))
         assertFalse(singlePlain, singlePlain.contains("⬅️"))

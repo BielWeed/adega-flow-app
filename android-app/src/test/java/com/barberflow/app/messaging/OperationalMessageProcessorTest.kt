@@ -964,7 +964,7 @@ class OperationalMessageProcessorTest {
         snapshotValid = true
         assertNull(deferDuringPacingProc().process(newBatch(e1, e2)))
         assertEquals("PENDING", db.dao().outboxMessage("reply:chatty-name-2")?.state)
-        assertEquals(1, bindings.get(newChat)!!.invalidStreak)
+        assertEquals(0, bindings.get(newChat)!!.invalidStreak)
         assertFalse(bindings.get(newChat)!!.paused)
 
         t += 500L
@@ -973,7 +973,7 @@ class OperationalMessageProcessorTest {
         assertNull(deferDuringPacingProc().process(newBatch(e1, e2, e3)))
         assertEquals("PENDING", db.dao().outboxMessage("reply:chatty-name-2")?.state)
         assertNull(db.dao().outboxMessage("reply:chatty-name-3"))
-        assertEquals(1, bindings.get(newChat)!!.invalidStreak)
+        assertEquals(0, bindings.get(newChat)!!.invalidStreak)
         assertFalse(bindings.get(newChat)!!.paused)
 
         t += 500L
@@ -982,7 +982,7 @@ class OperationalMessageProcessorTest {
         assertNull(deferDuringPacingProc().process(newBatch(e1, e2, e3, e4)))
         assertEquals("PENDING", db.dao().outboxMessage("reply:chatty-name-2")?.state)
         assertNull(db.dao().outboxMessage("reply:chatty-name-4"))
-        assertEquals(1, bindings.get(newChat)!!.invalidStreak)
+        assertEquals(0, bindings.get(newChat)!!.invalidStreak)
         assertFalse(bindings.get(newChat)!!.paused)
 
         t += 500L
@@ -1798,7 +1798,7 @@ class OperationalMessageProcessorTest {
         assertEquals(SendResult.Sent, rescueProc.process(editedBatch))
         assertEquals("reply:edit-wait-orig", rescueProc.lastCarriedOutboxId)
         assertEquals(1, fake.sent.size)
-        assertTrue(fake.sent.single().second.contains("1️⃣ *Sim, tenho 18 anos ou mais*"))
+        assertTrue(fake.sent.single().second.contains("1️⃣ ✅ *Sim, tenho 18 anos ou mais*"))
         assertEquals("SENT", db.dao().outboxMessage("reply:edit-wait-orig")?.state)
         assertNull(db.dao().outboxMessage("reply:edit-wait-replaced"))
         assertTrue(hasInboundEvent("edit-wait-replaced"))

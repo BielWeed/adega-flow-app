@@ -174,8 +174,8 @@ class MenuRebuildRaceCoordinatorTest {
         heinekenOff()
 
         val repeated = say("abc")
-        assertTrue(repeated.reply!!.contains("1️⃣ Brahma"))
-        assertTrue(repeated.reply!!.contains("2️⃣ Skol Litrão"))
+        assertTrue(repeated.reply!!.contains("1️⃣ 🍺 Brahma"))
+        assertTrue(repeated.reply!!.contains("2️⃣ 🍺 Skol Litrão"))
 
         say("2")
         assertEquals(OrderStep.QUANTITY, state().step)
@@ -191,8 +191,8 @@ class MenuRebuildRaceCoordinatorTest {
 
         val rebuilt = burst("abc")
         val rebuiltId = requireNotNull(rebuilt.outboxId)
-        assertFalse(rebuilt.reply!!.contains("1️⃣ Heineken"))
-        assertTrue(rebuilt.reply!!.contains("1️⃣ Brahma"))
+        assertFalse(rebuilt.reply!!.contains("1️⃣ 🍺 Heineken"))
+        assertTrue(rebuilt.reply!!.contains("1️⃣ 🍺 Brahma"))
 
         val old = burst("2")
         assertNull("o 2 da tela velha não vira resposta", old.reply)
@@ -222,7 +222,7 @@ class MenuRebuildRaceCoordinatorTest {
 
         val again = burst("2")
         assertNotNull("repete a lista em vez de escolher", again.reply)
-        assertTrue(again.reply!!.contains("2️⃣ Skol Litrão"))
+        assertTrue(again.reply!!.contains("2️⃣ 🍺 Skol Litrão"))
         assertTrue("nada foi escolhido", state().cart.isEmpty())
         val resentId = requireNotNull(again.outboxId)
         assertTrue(resentId != rebuiltId)
@@ -283,7 +283,7 @@ class MenuRebuildRaceCoordinatorTest {
         assertTrue(adega.saveVariant(ProductVariant("v-amstel", "p-amstel", "350 ml", naturalPriceCents = null, coldPriceCents = 4000L)))
 
         val repeated = burst("abc")
-        assertTrue(repeated.reply!!.contains("2️⃣ Brahma"))
+        assertTrue(repeated.reply!!.contains("2️⃣ 🍺 Brahma"))
         assertFalse("o item novo não aparece na lista que o cliente tem", repeated.reply!!.contains("Amstel"))
 
         val picked = burst("3")
@@ -304,7 +304,7 @@ class MenuRebuildRaceCoordinatorTest {
         val rebuilt = burst("abc")
         val rebuiltId = requireNotNull(rebuilt.outboxId)
         assertFalse(rebuilt.reply!!.contains("Centro"))
-        assertTrue(rebuilt.reply!!.contains("1️⃣ Vila Nova"))
+        assertTrue(rebuilt.reply!!.contains("1️⃣ 📍 Vila Nova"))
 
         val old = burst("2")
         assertNull(old.reply)
@@ -321,7 +321,7 @@ class MenuRebuildRaceCoordinatorTest {
         toNeighborhoodList()
         centroOff()
         val repeated = say("abc")
-        assertTrue(repeated.reply!!.contains("1️⃣ Vila Nova"))
+        assertTrue(repeated.reply!!.contains("1️⃣ 📍 Vila Nova"))
         say("1")
         assertEquals("nb-vila-nova", state().neighborhoodId)
     }
@@ -355,7 +355,7 @@ class MenuRebuildRaceCoordinatorTest {
         val rebuilt = burst("abc")
         val rebuiltId = requireNotNull(rebuilt.outboxId)
         assertFalse(rebuilt.reply!!.contains("*Pix*"))
-        assertTrue(rebuilt.reply!!.contains("1️⃣ *Cartão"))
+        assertTrue(rebuilt.reply!!.contains("1️⃣ 💳 *Cartão"))
 
         assertNull(burst("2").reply)
         assertNull("nenhuma forma de pagamento escolhida", state().paymentMethod)
@@ -404,8 +404,8 @@ class MenuRebuildRaceCoordinatorTest {
             preservePendingPrompt = true,
         )
         media.outboxId?.let { markSent(it) }
-        assertFalse(media.reply!!.contains("1️⃣ Heineken"))
-        assertTrue(media.reply!!.contains("1️⃣ Brahma"))
+        assertFalse(media.reply!!.contains("1️⃣ 🍺 Heineken"))
+        assertTrue(media.reply!!.contains("1️⃣ 🍺 Brahma"))
         say("1")
         say("1")
         assertEquals(listOf("p-brahma"), state().cart.map { it.productId })

@@ -222,14 +222,14 @@ internal fun isApagarCommand(normalized: String): Boolean =
     stripCommandDecorators(normalized) in APAGAR_COMMANDS
 
 internal fun isStatusCommand(normalized: String): Boolean =
-    stripCommandDecorators(normalized) in STATUS_COMMANDS
+    stripCommandDecorators(normalized) in STATUS_COMMANDS || stripCommandDecorators(afterGreeting(normalized)) in STATUS_COMMANDS
 
 /**
  * "Atendente!", "*loja*", "atendente 🙏" e "¡Atendente!" são o mesmo pedido de uma pessoa: tira tudo o que não é letra nem
  * dígito das duas pontas (mesma regra dos demais comandos de texto).
  */
 internal fun isHumanCommand(normalized: String): Boolean =
-    stripCommandDecorators(normalized) in HUMAN_COMMANDS
+    stripCommandDecorators(normalized) in HUMAN_COMMANDS || stripCommandDecorators(afterGreeting(normalized)) in HUMAN_COMMANDS
 
 internal fun isMenuCommand(normalized: String, rawText: String = normalized): Boolean =
     stripCommandDecorators(normalized) in MENU_COMMANDS || parseMenuNumber(rawText) == 0

@@ -129,11 +129,11 @@ internal object OrderMessages {
         val bottleWord = if (bottleQty == 1) "casco" else "cascos"
 
         val details = buildList {
-            add("*Total:* ${AdegaMoney.format(o.totalCents)} ($paymentShort)")
+            add("${if (withEmojis) "💰 " else ""}*Total:* ${AdegaMoney.format(o.totalCents)} ($paymentShort)")
             val changeFor = o.cashChangeForCents
             val changeDue = o.changeDueCents
             if (!o.isPickup && o.paymentMethod == PaymentMethod.CASH && changeFor != null && changeDue != null) {
-                add("O entregador leva *${AdegaMoney.format(changeDue)}* de troco (para ${AdegaMoney.format(changeFor)}).")
+                add("${if (withEmojis) "💵 " else ""}O entregador leva *${AdegaMoney.format(changeDue)}* de troco (para ${AdegaMoney.format(changeFor)}).")
             }
             if (o.isPickup && o.needsBottleExchange && bottleQty > 0) {
                 add("${if (withEmojis) "🔄 " else ""}Traga *$bottleQty $bottleWord* para trocar.")

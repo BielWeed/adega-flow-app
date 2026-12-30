@@ -68,6 +68,10 @@ class RobotTextNeverLooksLikeMediaTest {
     private fun samples(): List<OrderReply> = buildList {
         add(OrderReply.AskName("Adega Teste"))
         add(OrderReply.NameInvalid)
+        SmallTalkKind.entries.forEach { kind ->
+            add(OrderReply.WithSmallTalk(kind, OrderReply.MainMenu("Lucas")))
+            add(OrderReply.WithSmallTalk(kind, OrderReply.ChooseCategory("Adega Teste", categories)))
+        }
         add(OrderReply.AskAge18("Lucas"))
         add(OrderReply.AskAge18("Lucas", showPrivacyNotice = true))
         add(OrderReply.MinorRestricted(categories.takeLast(3)))
@@ -373,6 +377,24 @@ class RobotTextNeverLooksLikeMediaTest {
         assertTrue("respostas do robô que o leitor trata como mídia:\n" + offenders.joinToString("\n"), offenders.isEmpty())
     }
 
+    /** Pedido do dono (30/12): cada coisa com o seu emoji, um por linha, em TODAS as mensagens; e nenhum quando a loja desliga. */
+    @Test
+    fun `every robot reply has one picture per line at most and none when the store turns them off`() {
+        // Pedido cancelado é notícia ruim: sai sem enfeite.
+        val picture = Regex("[\\x{1F000}-\\x{1FAFF}\\x{2300}-\\x{23FF}\\x{25A0}-\\x{27BF}\\x{2B00}-\\x{2BFF}]")
+        val offenders = mutableListOf<String>()
+        samples().forEach { reply ->
+            val name = reply::class.simpleName
+            val pictured = OrderReplyFormatter(withEmojis = true).format(reply)
+            if (!picture.containsMatchIn(pictured) && "cancelado" !in pictured) offenders += "$name sem emoji: ${pictured.lineSequence().first()}"
+            pictured.lines().filter { picture.findAll(it).count() > 1 }.forEach { offenders += "$name com dois: $it" }
+            pictured.lines().filter { Regex("^\\d️⃣").containsMatchIn(it) }.filterNot { picture.containsMatchIn(it) }.forEach { offenders += "$name opção sem emoji: $it" }
+            val plain = OrderReplyFormatter(withEmojis = false).format(reply)
+            if (picture.containsMatchIn(plain)) offenders += "$name com emoji desligado: $plain"
+        }
+        assertTrue(offenders.distinct().joinToString("\n"), offenders.isEmpty())
+    }
+
     @Test
     fun `no avisar cliente text in either style is read as media by the real notification parser`() {
         val texts = manualNotifyTexts()
@@ -383,7 +405,7 @@ class RobotTextNeverLooksLikeMediaTest {
 
     @Test
     fun `the reminder the robot sends while the customer waits for the store is not read as media`() {
-        val reminder = com.barberflow.app.conversation.HumanWaiting.REMINDER
+        val reminder = com.barberflow.app.conversation.HumanWaiting.reminder(withEmojis = true)
         assertFalse(parsedAsEcho(reminder).media)
         assertEquals(MediaKind.TEXT, parsedAsEcho(reminder).mediaKind)
     }
@@ -411,10 +433,10 @@ class RobotTextNeverLooksLikeMediaTest {
     fun `the guard itself catches a marker at the start of a robot text`() {
         // Controle: o mesmo leitor TEM de marcar o texto antigo ("📍 *Qual é o seu bairro?*") como mídia; sem isso a
         // trava acima passaria por nada.
-        val old = parsedAsEcho("📍 *Qual é o seu bairro?*\n1️⃣ Centro")
+        val old = parsedAsEcho("📍 *Qual é o seu bairro?*\n1️⃣ 📍 Centro")
         assertTrue(old.media)
         assertEquals(MediaKind.LOCATION, old.mediaKind)
-        assertFalse(parsedAsEcho("*Qual é o seu bairro?* 📍\n1️⃣ Centro").media)
+        assertFalse(parsedAsEcho("*Qual é o seu bairro?* 📍\n1️⃣ 📍 Centro").media)
     }
 
     private fun parsedAsEcho(text: String) =

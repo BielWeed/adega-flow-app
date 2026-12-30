@@ -1163,7 +1163,7 @@ class OrderProcessorSafetyTest {
         assertEquals(1, fake.sent.size)
         val reply = fake.sent.single().second
         assertTrue("Esperava abertura da adega: $reply", reply.contains("*Oi, Lucas!*"))
-        assertTrue("Esperava menu de pedidos da adega: $reply", reply.contains("1️⃣ *Ver produtos*"))
+        assertTrue("Esperava menu de pedidos da adega: $reply", reply.contains("1️⃣ 📖 *Ver produtos*"))
         assertEquals(OrderStep.MAIN_MENU, RoomOrderSessionStore(db).load(chat)?.state?.step)
     }
 

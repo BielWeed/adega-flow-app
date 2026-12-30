@@ -188,11 +188,12 @@ class OrderStateMachineOverflowAndFormatTest {
             assertTrue(text.contains(" e mais "))
             assertTrue(text.contains("*Subtotal:*"))
             assertTrue(text.contains("*Total:*"))
-            assertTrue(text.contains("1️⃣ *Confirmar pedido*"))
-            assertTrue(text.contains("2️⃣ *Alterar itens*"))
-            assertTrue(text.contains("3️⃣ *Alterar pagamento*"))
-            assertTrue(text.contains("4️⃣ *Alterar endereço*"))
-            assertTrue(text.contains("0️⃣ Menu principal"))
+            val words = withoutPictures(text)
+            assertTrue(words.contains("1️⃣ *Confirmar pedido*"))
+            assertTrue(words.contains("2️⃣ *Alterar itens*"))
+            assertTrue(words.contains("3️⃣ *Alterar pagamento*"))
+            assertTrue(words.contains("4️⃣ *Alterar endereço*"))
+            assertTrue(words.contains("0️⃣ Menu principal"))
         }
     }
 
@@ -209,10 +210,10 @@ class OrderStateMachineOverflowAndFormatTest {
         )
 
         val pair = withEmojis.format(OrderReply.PriceChangedConfirm(listOf("Heineken", "Brahma"), review))
-        assertTrue(pair.startsWith("O preço de *Heineken e Brahma* foi atualizado."))
+        assertTrue(pair.startsWith("⚠️ O preço de *Heineken e Brahma* foi atualizado."))
 
         val markersOnly = withEmojis.format(OrderReply.PriceChangedConfirm(listOf("***", "___"), review))
-        assertTrue(markersOnly.startsWith("O valor do pedido foi atualizado."))
+        assertTrue(markersOnly.startsWith("⚠️ O valor do pedido foi atualizado."))
 
         val emojiLong = "A".repeat(78) + "🍺" + "B".repeat(40)
         val emojiFormatted = withEmojis.format(OrderReply.PriceChangedConfirm(listOf(emojiLong), review))
@@ -229,9 +230,10 @@ class OrderStateMachineOverflowAndFormatTest {
             val text = formatter.format(reply)
             assertTrue("tamanho ${text.length} deve ficar abaixo de $MAX_OUTBOUND_BODY_LENGTH", text.length < MAX_OUTBOUND_BODY_LENGTH)
             assertTrue(text.contains(" e mais "))
-            assertTrue(text.contains("1️⃣ *Sim, tenho 30 cascos para trocar*"))
-            assertTrue(text.contains("2️⃣ *Não tenho casco*"))
-            assertTrue(text.contains("0️⃣ Menu principal"))
+            val words = withoutPictures(text)
+            assertTrue(words.contains("1️⃣ *Sim, tenho 30 cascos para trocar*"))
+            assertTrue(words.contains("2️⃣ *Não tenho casco*"))
+            assertTrue(words.contains("0️⃣ Menu principal"))
         }
 
         val emptyFormatted = plain.format(OrderReply.AskBottleReturn(quantity = 1, items = emptyList(), totalCents = 500L))

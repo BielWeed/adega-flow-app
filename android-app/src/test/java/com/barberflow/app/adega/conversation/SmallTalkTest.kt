@@ -120,7 +120,8 @@ class SmallTalkTest {
 
     @Test
     fun whatIsNotSmallTalkStaysWhole() {
-        for (text in SmallTalkCases.NOT_SMALL_TALK + SmallTalkCases.PEOPLE) assertFalse(text, isSmallTalk(text))
+        for (text in SmallTalkCases.NOT_SMALL_TALK + SmallTalkCases.PEOPLE) assertNull(text, smallTalkOnly(text))
+        for (text in SmallTalkCases.PEOPLE) assertFalse(text, isSmallTalk(text))
         val (state, context) = steps.getValue("endereço")
         for (text in SmallTalkCases.ADDRESSES) {
             assertFalse(text, isSmallTalk(text))
@@ -131,11 +132,106 @@ class SmallTalkTest {
     }
 
     @Test
+    fun phrasesSomeoneElseWroteAreRecognizedToo() {
+        for (text in with(SmallTalkCases) { BLIND_GREETINGS + BLIND_THANKS + BLIND_GREETINGS_2 + BLIND_THANKS_2 + BLIND_GREETINGS_3 + BLIND_THANKS_3 }) assertTrue(text, isSmallTalk(text))
+        val others = with(SmallTalkCases) { BLIND_OTHERS + BLIND_OTHERS_2 + BLIND_OTHERS_3 }
+        for (text in others) assertNull(text, smallTalkOnly(text))
+        // Em texto livre (nome, endereço), além delas só o "ok" sozinho é conversa.
+        assertEquals(emptyList<String>(), others.filter { isSmallTalk(it) && !isClearYes(it) && !it.startsWith("T") })
+    }
+
+    /** Achado da revisão: um "oi oi oi..." de 4 mil letras segurava o robô por dezenas de segundos. */
+    @Test
+    fun endlessGreetingDoesNotHoldTheRobot() {
+        val names = List(400) { "Produto de nome comprido número $it" }
+        val started = System.nanoTime()
+        for (text in listOf("x " + "oi ".repeat(1_300), "x " + "oi ".repeat(38), "oi ".repeat(39) + "x", "oi x ".repeat(20))) splitSmallTalk(text, names)
+        val millis = (System.nanoTime() - started) / 1_000_000
+        assertTrue("levou $millis ms", millis < 1_500)
+    }
+
+    @Test
+    fun okAndBelezaAreNeverNameNorAddress() {
+        val words = listOf("beleza", "ok", "ok, obrigado", "tá bom, obrigado", "certo, obrigado", "sim, obrigado", "👍")
+        for (name in listOf("nome", "menu", "carrinho", "endereço")) for (text in words) {
+            val (state, context) = steps.getValue(name)
+            val decision = reply(state, text, context)
+            assertTrue("$name: $text", decision.reply is OrderReply.WithSmallTalk)
+            assertEquals("$name: $text", state.step, decision.next.step)
+            assertEquals("$name: $text", state.address, decision.next.address)
+        }
+        for (text in words) assertTrue(text, isSmallTalk(text))
+        // No resumo, "ok, obrigado" continua sem confirmar.
+        val (review, reviewContext) = steps.getValue("resumo")
+        assertEquals(OrderStep.REVIEW, reply(review, "ok, obrigado", reviewContext.copy(answersReview = true)).next.step)
+    }
+
+    @Test
+    fun optionNamedLikeAGreetingIsStillChosen() {
+        val wine = Product("w", fixture.catCervejas.id, "Vinho Serrano", isAlcoholic = true, sortOrder = 0)
+        val catalog = CatalogSnapshot(
+            listOf(fixture.catCervejas),
+            listOf(wine),
+            listOf("Tinto Suave 750 ml", "Tinto Seco 750 ml", "Beleza 1 L").mapIndexed { i, label ->
+                ProductVariant("w$i", wine.id, label, naturalPriceCents = 2_000L, coldPriceCents = null)
+            },
+        )
+        val context = fixture.context(catalog = catalog)
+        val options = walk(context, "x", "vinho serrano")
+        assertEquals(OrderStep.VARIANT, options.step)
+        for (text in listOf("suave", "o suave", "tinto suave", "quero o suave", "vinho serrano suave", "seco")) {
+            assertEquals(text, OrderStep.QUANTITY, reply(options, text, context).next.step)
+        }
+    }
+
+    @Test
+    fun commandAfterAGreetingIsTheSameCommand() {
+        for ((name, step) in steps) for ((text, command) in listOf(
+            "opa, atendente" to "atendente", "bom dia, falar com a loja" to "falar com a loja", "oi, status" to "status", "opa, cadê meu pedido?" to "cadê meu pedido?",
+        )) {
+            val (state, context) = step
+            assertEquals("$name: $text", reply(state, command, context).reply, reply(state, text, context).reply)
+        }
+        val (menu, context) = steps.getValue("menu")
+        assertTrue(reply(menu, "oi, loja", context).reply is OrderReply.WithSmallTalk)
+    }
+
+    @Test
+    fun privacyNoticeIsShownAndNotedUnderAGreeting() {
+        val unseen = fixture.confirmedCustomer().copy(age18ConfirmedAt = null, lgpdNoticeShownAt = null)
+        val context = fixture.context(customer = unseen, catalog = twoSizes)
+        val decision = reply(OrderConversationState(step = OrderStep.ASK_AGE_18, orderKey = "k"), "opa", context)
+        val inner = (decision.reply as OrderReply.WithSmallTalk).inner as OrderReply.AskAge18
+        assertTrue(inner.showPrivacyNotice)
+        assertTrue(OrderEffect.MarkLgpdNoticeShown in decision.effects)
+    }
+
+    @Test
     fun clearYesStillConfirms() {
         val (state, context) = steps.getValue("resumo")
         for (text in listOf("sim", "ok", "beleza")) {
             assertTrue(text, machine.handle(state, OrderInput(text), context.copy(answersReview = true)) is OrderDecision.PlaceOrder)
         }
+    }
+
+    @Test
+    fun closingWordsLeaveTheCartButNeverConfirmTheOrder() {
+        val (cart, context) = steps.getValue("carrinho")
+        val one = reply(cart, "1", context)
+        val words = listOf(
+            "fechar", "Fechar pedido", "finalizar", "finalizar pedido", "finalizar compra", "concluir", "concluir pedido", "pode fechar",
+            "quero finalizar o pedido", "só isso", "é só isso", "não, só isso", "só isso, obrigado", "mais nada", "opa, pode fechar!", "✅ Finalizar pedido",
+        )
+        for (text in words) {
+            val decision = reply(cart, text, context)
+            assertEquals(text, one.reply, decision.reply)
+            assertEquals(text, one.next.step, decision.next.step)
+        }
+        for (text in listOf("fechar?", "que horas vocês fecham", "não quero fechar", "só isso?", "fecha", "não")) {
+            assertEquals(text, OrderStep.CART, reply(cart, text, context).next.step)
+        }
+        val (review, reviewContext) = steps.getValue("resumo")
+        for (text in words) assertEquals(text, OrderStep.REVIEW, reply(review, text, reviewContext.copy(answersReview = true)).next.step)
     }
 
     @Test

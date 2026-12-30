@@ -248,7 +248,7 @@ class OrderTurnRunner(
             replyDecision.next
         }
 
-        val formattedReply = finalReply?.let { OrderReplyFormatter(withEmojis).format(it) }
+        val formattedReply = finalReply?.let { OrderReplyFormatter(withEmojis, ctx.catalog).format(it) }
         return OrderTurnOutcome(
             step = finalState.step,
             reply = formattedReply,
