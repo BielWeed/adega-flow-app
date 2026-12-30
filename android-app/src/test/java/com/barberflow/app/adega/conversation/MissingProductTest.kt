@@ -436,6 +436,8 @@ class MissingProductTest {
     @Test
     fun aBrandTheStoreLacksIsNeverAnsweredWithFound() {
         val shown = shownIn("Skol" to "ce", "Original" to "ce", "Heineken" to "ce", "Água tônica" to "re", "Coca-Cola" to "re")
+        val mineral = shownIn("Skol" to "ce", "Água mineral" to "re", "Gelo de coco" to "ge")
+        for ((name, state) in screens) for (text in listOf("água de coco", "água de coco parceiro", "água tônica")) assertFalse("$name: $text -> ${mineral(state, text)}", "Achei:" in mineral(state, text))
         for ((name, state) in screens) {
             for (text in listOf("tanqueray original", "smirnoff original", "amstel ou skol", "3 pepsi 2 skol", "eisenbahn heineken", "água", "500 ml de água", "heineken puro malte")) {
                 val reply = shown(state, text)

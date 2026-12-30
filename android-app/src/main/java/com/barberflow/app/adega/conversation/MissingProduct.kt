@@ -214,8 +214,8 @@ internal fun surelyIs(text: String, product: Product, ctx: OrderTurnContext): Bo
     val own = tokens(withZero(product.name)) + labels.flatMap { tokens(withZero(it)) } + zeroWords(product, labels) + (if (group.size == 1) group else emptyList())
     val kinds = (name + if (group.size == 1) group else emptyList()).filter(::isKind)
     val otherKind = kinds.isNotEmpty() && said.any { word -> isKind(word) && kinds.none { sameKind(word, it) } && own.none { isSame(word, it) } }
-    // "Água" não é a tônica nem a de coco.
-    val otherWater = "agua" in said && name.any { it in setOf("tonica", "coco") && it !in said }
+    // "Água" não é a tônica nem a de coco, e "água de coco" não é a mineral.
+    val otherWater = "agua" in said && listOf("tonica", "coco").any { (it in name) != (it in said) }
     return !otherKind && !otherWater && said.any { word -> own.any { sameOrSlip(word, it) } }
 }
 
