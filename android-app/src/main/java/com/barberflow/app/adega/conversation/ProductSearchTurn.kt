@@ -33,6 +33,7 @@ private val COUNTED_PACKAGES = setOf(
 private val SMALL_AMOUNTS = (1 until MIN_BRAND_NUMBER).map { "$it" }.toSet() +
     setOf("dois", "duas", "tres", "quatro", "cinco", "seis", "sete", "oito", "nove", "dez", "onze", "doze")
 
+private val LEADING_ZERO = Regex("^\\s*0\\s+")
 private val ASKING = setOf("vou", "querer")
 
 /** Telas do produto já escolhido: falta só a embalagem ou a temperatura. */
@@ -128,6 +129,8 @@ internal fun searchByName(state: OrderConversationState, input: OrderInput, ctx:
     if (choosing && query.isNotEmpty() && words.all { it in ADEGA_DETAIL_WORDS || it in SMALL_AMOUNTS || it.all(Char::isDigit) }) return askAgain(state, ctx)
     if (words.any { it in SMALL_AMOUNTS } && words.all { it in SMALL_AMOUNTS || it in COUNTED_PACKAGES }) return null
     val categoryId = SEARCH_PREFIX + query
+    // "0 skol" é a zero.
+    val text = LEADING_ZERO.replace(saidWithout(input.text), "zero ")
     if (query.isEmpty() || (state.step == OrderStep.PRODUCT && state.categoryId == categoryId)) return null
 
     val includeAlcohol = !state.minorThisSession && ctx.storeStatus.alcoholAllowed
@@ -138,7 +141,7 @@ internal fun searchByName(state: OrderConversationState, input: OrderInput, ctx:
     }
     val onlyId = search.sellable.singleOrNull()?.first()?.product?.id
     // O mesmo produto de novo: a pergunta volta. "Brahma zero" na tela da Brahma é outro pedido.
-    if (choosing && onlyId != null && onlyId == state.selectedProductId && extraIn(input.text, search, ctx) == Extra.NONE) return askAgain(state, ctx)
+    if (choosing && onlyId != null && onlyId == state.selectedProductId && extraIn(text, search, ctx) == Extra.NONE) return askAgain(state, ctx)
 
     val weight = state.softErrorCount + if (search.found.isEmpty()) 2 else 1
     if (weight > MAX_SEARCH_WEIGHT) return loopBreaker(state, ctx)
@@ -147,8 +150,8 @@ internal fun searchByName(state: OrderConversationState, input: OrderInput, ctx:
     val blocked = if (fromMainMenu) newOrderBlocked(state, ctx) else null
     val shown = when {
         blocked != null -> blocked
-        fromMainMenu -> withOpenOrderNotice(searchScreen(state.forNewOrder(), ctx, search, categoryId, wantsCatalog, input.text), ctx)
-        else -> searchScreen(state, ctx, search, categoryId, wantsCatalog, input.text)
+        fromMainMenu -> withOpenOrderNotice(searchScreen(state.forNewOrder(), ctx, search, categoryId, wantsCatalog, text), ctx)
+        else -> searchScreen(state, ctx, search, categoryId, wantsCatalog, text)
     }
     if (shown.next.step == OrderStep.HANDOFF) return shown
     // Só escolher um número zera a contagem: outro robô que escreve nomes também tem de parar.
@@ -267,13 +270,15 @@ private fun searchScreen(
 
         // O que só lembra o texto não autoriza dizer que "está em falta".
         search.found.isEmpty() || maybe -> {
+            val sold = mayBeSold(text, ctx)
             val screen = when (state.step) {
                 OrderStep.MAIN_MENU -> openCategories(state, ctx, page = 0)
                 // Refeito, e não repetido: traz o preço de agora e quanto falta para o pedido mínimo.
                 OrderStep.CART -> openCart(state, state.cart, ctx, feedback = "", page = state.page)
-                else -> sameScreen(state, ctx)
+                // "Cerveja sem álcool" na lista de cervejas: repetir a lista seria oferecer as comuns.
+                else -> if (sold) openCatalogOrCart(state, ctx) else sameScreen(state, ctx)
             }
-            screen.withNotice(SearchNotice.NotFound)
+            screen.withNotice(if (sold) SearchNotice.Maybe else SearchNotice.NotFound)
         }
 
         search.allowed.isEmpty() -> openCatalogOrCart(state, ctx).withNotice(

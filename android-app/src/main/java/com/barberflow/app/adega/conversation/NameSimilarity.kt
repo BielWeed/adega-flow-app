@@ -135,7 +135,7 @@ private fun repeatWithout(text: String, stops: Set<String>): List<String> {
 }
 
 /** Na Antarctica Sub Zero o "zero" é a marca, e ela tem álcool: quem pede "cerveja zero" não pode recebê-la. */
-private val SUB_ZERO = Regex("\\bsub[\\s-]*(zero|0)\\b")
+private val SUB_ZERO = Regex("\\bsub[\\s._-]*0\\b|\\bs[ua][bp]i?[\\s._-]*[zsc]er+[ou]\\b")
 
 internal fun tokens(text: String): List<String> =
     SUB_ZERO.replace(COMBINING_MARKS.replace(Normalizer.normalize(text, Normalizer.Form.NFD), "").lowercase(Locale.ROOT), "subzero")

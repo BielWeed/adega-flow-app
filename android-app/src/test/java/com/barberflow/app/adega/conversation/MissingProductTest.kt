@@ -218,7 +218,8 @@ class MissingProductTest {
             for (way in listOf("%s 0 álcool", "%s 0% álcool", "%s 0%", "%s zero álcool", "%s que não tenha álcool", "%s sem álcool", "%s s/ álcool", "%s 0 açúcar", "%s que não tenha açúcar")) {
                 val text = way.replace("%s", product)
                 val shown = formatter.format(requireNotNull(reply(state, text).reply))
-                if (product == "heineken" && "Heineken Zero" in shown) continue
+                // A loja tem a Heineken Zero: mostra a Zero ou não nega.
+                if (product == "heineken" && ("Heineken Zero" in shown || shown.startsWith("🤔 Não entendi bem. É uma dessas opções?\n"))) continue
                 assertTrue("$name: $text -> $shown", shown.startsWith("😕 Não achei"))
             }
         }
@@ -402,6 +403,59 @@ class MissingProductTest {
                 assertFalse("$name: $text -> ${shown(state, text)}", "Não achei" in shown(state, text))
             }
             for (text in listOf("skol", "cerveja skol", "vodka smirnoff", "refri coca", "2 coca", "sub zero")) assertTrue("$name: $text -> ${shown(state, text)}", "Achei:" in shown(state, text))
+        }
+    }
+
+    private fun shownIn(vararg products: Pair<String, String>): (OrderConversationState, String) -> String {
+        val shop = fixture.context(catalog = catalogOf(*products), customer = fixture.confirmedCustomer())
+        return { state, text -> OrderReplyFormatter(true, shop.catalog).format(requireNotNull((machine.handle(state, OrderInput(text), shop) as OrderDecision.Reply).reply)) }
+    }
+
+    private val waysOfNoAlcohol = listOf("cerveja sem álcool", "cerveja s/ alcool", "cerveja não alcoólica", "cerveja nao alcoolica", "cerveja livre de álcool", "cerveja que não tenha álcool", "cerveja 0,5% de álcool")
+
+    /** Propriedade: pedido sem álcool, dito de qualquer jeito, nunca recebe cerveja comum; acha a sem álcool quando há. */
+    @Test
+    fun everyWayOfAskingWithoutAlcoholMeansTheSame() {
+        val common = listOf("Skol", "Brahma", "Budweiser", "Stella Artois", "Amstel", "Corona").map { it to "ce" }
+        val none = shownIn(*common.toTypedArray())
+        val written = shownIn(*(common + ("Itaipava sem álcool" to "ce")).toTypedArray())
+        val percent = shownIn(*(common + ("Heineken 0,0% long neck" to "ce")).toTypedArray())
+        val zero = shownIn(*(common + ("Heineken Zero" to "ce")).toTypedArray())
+        for ((name, state) in screens) for (text in waysOfNoAlcohol) {
+            assertTrue("$name: $text -> ${none(state, text)}", none(state, text).startsWith("😕 Não achei"))
+            assertTrue("$name: $text -> ${written(state, text)}", "Achei: *Itaipava sem álcool*" in written(state, text))
+            assertTrue("$name: $text -> ${percent(state, text)}", "Achei: *Heineken 0,0% long neck*" in percent(state, text))
+            // "Zero" no nome não prova que é sem álcool: não garante nem nega.
+            assertFalse("$name: $text -> ${zero(state, text)}", "Achei:" in zero(state, text) || "Não achei" in zero(state, text))
+            // Na lista de cervejas, o "não achei" vem por cima da tela em que o cliente já está.
+            for (shop in listOf(none, written, percent, zero)) if (shop != none || name != "produtos") for ((beer, _) in common) assertFalse("$name: $text -> $beer", "🍺 $beer — a partir" in shop(state, text))
+        }
+        for ((name, state) in screens) for (text in listOf("skol 0,5% de álcool", "0 skol", "skol cero")) assertTrue("$name: $text -> ${zero(state, text)}", zero(state, text).startsWith("😕 Não achei"))
+    }
+
+    @Test
+    fun aBrandTheStoreLacksIsNeverAnsweredWithFound() {
+        val shown = shownIn("Skol" to "ce", "Original" to "ce", "Heineken" to "ce", "Água tônica" to "re", "Coca-Cola" to "re")
+        for ((name, state) in screens) {
+            for (text in listOf("tanqueray original", "smirnoff original", "amstel ou skol", "3 pepsi 2 skol", "eisenbahn heineken", "água", "500 ml de água", "heineken puro malte")) {
+                val reply = shown(state, text)
+                assertFalse("$name: $text -> $reply", "Achei:" in reply || "Não achei" in reply)
+            }
+            for (text in listOf("skol", "quero 3 skol", "cadê a skol", "original", "água tônica")) assertTrue("$name: $text -> ${shown(state, text)}", "Achei:" in shown(state, text))
+        }
+    }
+
+    /** O cliente falou de algo que a loja tem, mesmo que a busca não ache a frase inteira. */
+    @Test
+    fun whatTheStoreMaySellIsNotDenied() {
+        val shown = shownIn("Skol" to "ce", "Heineken" to "ce", "Heineken Zero" to "ce", "Antarctica Sub Zero lata 350 ml" to "ce", "Smirnoff" to "de", "Coca-Cola" to "re", "Carvão" to "ge")
+        for ((name, state) in screens) {
+            for (text in listOf("skol e coca sem açúcar", "coca sem açúcar e carvão", "heineken sem ser a zero", "sub zero é sem álcool?", "vodka", "sub zeru", "sub zerro", "uma sub")) {
+                assertFalse("$name: $text -> ${shown(state, text)}", "Não achei" in shown(state, text))
+            }
+            for (text in listOf("sub zeru", "sub zerro", "sub sero", "uma sub")) assertTrue("$name: $text -> ${shown(state, text)}", "Antarctica Sub Zero" in shown(state, text))
+            // Sem pista de que a loja tem, continua dizendo que não achou.
+            for (text in listOf("whisky", "vodka absolut sem glúten", "skol sem glúten", "coca sem açúcar", "gin")) assertTrue("$name: $text -> ${shown(state, text)}", shown(state, text).startsWith("😕 Não achei"))
         }
     }
 

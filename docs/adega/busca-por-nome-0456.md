@@ -106,7 +106,8 @@ Rango, Barber e Salão vão copiar a comparação (pedido do dono, 29/12).
 | vegetariano · vegetariana · vegetarianos | Pizza vegetariana; Lasanha (descrição "massa vegetariana"); Pizza calabresa | os dois primeiros |
 | zero | Coca-Cola Zero; Heineken Zero; Coca-Cola | os dois com zero |
 | sem álcool · sem alcool · cerveja sem álcool | Heineken; Itaipava sem álcool (Cervejas) | `Clear` ou lista só com Itaipava |
-| sem álcool | Heineken; Heineken Zero | `None` (não deduz que zero é sem álcool) |
+| sem álcool | Heineken; Heineken Zero | `None` (não deduz que zero é sem álcool; a tela não garante nem nega) |
+| sem álcool · não alcoólica · livre de álcool · s/ álcool | Skol; Heineken 0,0% | `Clear` Heineken 0,0% (o "0,0%" está escrito) |
 | sem glúten · sem gluten | Pão de queijo; Bolo | `None` |
 | vinho seco | Vinho tinto seco; Vinho tinto suave; Gin seco | `Clear` Vinho tinto seco |
 | energético · energeticos | Monster (Energéticos); Combo Gin + Energético (Combos) | os dois |

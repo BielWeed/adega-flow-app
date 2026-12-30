@@ -36,7 +36,7 @@ internal val ADEGA_EQUIVALENTS: List<Set<String>> = listOf(
 )
 
 /** O texto do cliente só com as palavras que a busca usa; vazio quando não há nome a procurar. */
-internal fun recognizedProductQuery(text: String): String = recognizedQuery(ZERO_ZERO.replace(text, " zero "), ADEGA_IGNORED_WORDS)
+internal fun recognizedProductQuery(text: String): String = recognizedQuery(ZERO_ZERO.replace(saidWithout(text), " zero "), ADEGA_IGNORED_WORDS)
 
 /** Palavras do rótulo de uma embalagem que não dizem tamanho: ficam de fora. */
 private val LABEL_CONNECTORS = setOf("sem", "e", "de", "da", "do", "das", "dos", "com", "c", "p")
@@ -64,7 +64,12 @@ fun searchProductByName(
     }
     return findByName(
         text = withZero(text),
-        entries = products.map { NameEntry(it.id, withZero(it.name), groups[it.categoryId].orEmpty(), labelTexts(it.id) + it.description, zeroWords(it, labelsByProduct[it.id].orEmpty())) },
+        entries = products.map { product ->
+            val also = zeroWords(product, labelsByProduct[product.id].orEmpty())
+            // "Heineken 0,0%" responde a "cerveja sem álcool"; só "Zero" não prova.
+            val without = if ("zeroalcool" in also && saysZeroPercent(product, labelsByProduct[product.id].orEmpty())) listOf("sem álcool") else emptyList()
+            NameEntry(product.id, withZero(product.name), groups[product.categoryId].orEmpty(), labelTexts(product.id) + product.description + without, also)
+        },
         ignoredWords = ADEGA_IGNORED_WORDS,
         detailWords = ADEGA_DETAIL_WORDS + (labelWords(labelsByProduct.values.flatten()) - names),
         equivalents = ADEGA_EQUIVALENTS,
