@@ -33,6 +33,11 @@ class NumbersOnlyConversationTest {
             "\\*(loja|menu|voltar|atendente|status|apagar)\\*",
     )
 
+    /** Na quantidade todo número é quantidade: "voltar" é a única saída que não esvazia o carrinho (0.4.55). */
+    private val backFromQuantity = Regex("(mande|ou) \\*voltar\\*")
+
+    private fun asksTypedWord(text: String) = typedWordInstruction.containsMatchIn(backFromQuantity.replace(text, ""))
+
     private fun inState(step: OrderStep, cart: List<CartLine> = emptyList(), menu: List<String> = emptyList()) =
         OrderConversationState(step = step, orderKey = "num-only-0", cart = cart, menu = menu)
 
@@ -56,9 +61,9 @@ class NumbersOnlyConversationTest {
     private fun assertNoTypedWord(reply: OrderReply, where: String) {
         for (f in listOf(withEmojis, plain)) {
             val text = f.format(reply)
-            assertFalse("$where: o texto pede para escrever palavra:\n$text", typedWordInstruction.containsMatchIn(text))
+            assertFalse("$where: o texto pede para escrever palavra:\n$text", asksTypedWord(text))
             val options = f.options(reply)
-            assertFalse("$where: as opções pedem para escrever palavra:\n$options", typedWordInstruction.containsMatchIn(options))
+            assertFalse("$where: as opções pedem para escrever palavra:\n$options", asksTypedWord(options))
         }
     }
 
@@ -288,7 +293,7 @@ class NumbersOnlyConversationTest {
         for (reply in replies) {
             for (f in listOf(withEmojis, plain)) {
                 val text = f.format(reply) + "\n" + f.options(reply)
-                if (typedWordInstruction.containsMatchIn(text)) flagged += reply.toString().take(70)
+                if (asksTypedWord(text)) flagged += reply.toString().take(70)
             }
         }
         // Sobraram duas, e as duas precisam de decisão de produto (não há número que leve até elas):

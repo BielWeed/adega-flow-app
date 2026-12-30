@@ -443,12 +443,9 @@ class ShellInstalacaoCopia0453Test : ClientesHarness() {
         )
 
         hostBusy = false
-        settle()
-        val batteryWhileIdle = findButton("Conferir configurações de bateria")
-        assertFalse(
-            "botão de bateria deve reabilitar com hostBusy = false",
-            batteryWhileIdle.config.contains(SemanticsProperties.Disabled),
-        )
+        awaitCondition("botão de bateria deve reabilitar com hostBusy = false") {
+            !findButton("Conferir configurações de bateria").config.contains(SemanticsProperties.Disabled)
+        }
     }
 
     @Test(timeout = 30_000)
