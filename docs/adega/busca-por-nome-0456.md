@@ -24,6 +24,13 @@ Pedido do dono (29/12/2026): o cliente escreve o nome do produto ou vê o catál
 - Busca sem resultado não conta como "resposta errada" das três, mas tem teto próprio; texto igual repetido conta como hoje (proteção contra robô).
 - O carrinho nunca muda por causa de uma busca.
 
+## Procurar é flexível, decidir é exato (regra do dono, 29/12)
+- Procura (menu, categorias, produtos, embalagens, carrinho): aceita erro de escrita, parecido e relacionado.
+- Decisão (18 anos, quantidade, entrega ou retirada, casco, pagamento, troco, apagar dados): só o número ou a palavra exata que já valia. A comparação de nomes não é chamada nessas telas (`ClearYesTest`).
+- Exceção: no resumo do pedido e no "é esse?" de um produto só, um "sim" claro vale o `1`. Lista fechada em `ClearYes.kt` (sim, ok, confirmo, pode, beleza, 👍 e erros óbvios de "confirmar"), só quando é a mensagem inteira. "Pode ser", "ok, mas...", "sim?" e "sim, só troca a cerveja" repetem as opções.
+- O "sim" passa pelas mesmas travas do `1`: resumo que ainda não saiu, preço ou estoque que mudou.
+- "Sim" para "é esse?" com várias embalagens não escolhe: a pergunta volta.
+
 ## Tipo de produto
 O nome da categoria é da loja e pode juntar assuntos ("Refrigerantes e Águas"). As palavras dela, sem "e", "de", "com", são os tipos.
 - Categoria de um assunto só ("Cervejas"): todos os produtos dela, mais os de outra categoria com a palavra no nome ("gin": a categoria Gin e o Combo Gin).
@@ -73,7 +80,7 @@ Rango, Barber e Salão vão copiar a comparação (pedido do dono, 29/12).
 - `NameSimilarity.kt`: Kotlin puro, sem Android, sem Room, sem tipo da Adega. Só a linha do pacote muda ao copiar.
   - `data class NameEntry(id, name, group, extraTexts = emptyList())`: `group` é o tipo como a loja escreveu ("Cervejas", "Pastéis"); `extraTexts` são descrição, opções e o que mais o app quiser.
   - `findByName(text, entries, ignoredWords, detailWords, equivalents: List<Set<String>> = emptyList()): NameMatch`. `equivalents`: grupos de palavras ou expressões que o próprio app declara iguais. `ignoredWords`: apoio ("quero", "uma"). `detailWords`: embalagem ou tamanho, ignorada se não fizer parte do nome que casou.
-  - `NameMatch`: `Clear(id, exact)` (`exact = false` quando houve erro de escrita: o app pode perguntar), `Several(ids)`, `Maybe(ids)`, `Type(ids, group)`, `Related(ids)`, `None`. Ids em ordem. A seção "Tipo de produto" vale aqui, com `group` no lugar da categoria.
+  - `NameMatch`: `Clear(id, exact)` (`exact = false` quando houve erro de escrita ou só o gênero muda, "Adriana" para "Adriano": o app deve perguntar), `Several(ids)`, `Maybe(ids)`, `Type(ids, group)`, `Related(ids)`, `None`. Ids em ordem. A seção "Tipo de produto" vale aqui, com `group` no lugar da categoria.
   - Não sabe o que está em falta nem quanto custa. Mesmo nome em grupos diferentes é `Several` (quem mostra escreve o grupo ao lado).
 - `NameSimilarityCases.kt` (pasta de testes): só a tabela (texto, lista, esperado). `NameSimilarityTest.kt` roda a tabela.
 - `ProductNameSearch.kt`: adaptador da Adega (monta as entradas, palavras de bebida e embalagens da loja; não declara equivalente para "sem álcool"). Sem campo novo no cadastro (dono, 29/12): a busca lê nome, categoria e a descrição que já existir. Hoje nenhuma tela da Adega preenche a descrição, então na prática valem nome e categoria.

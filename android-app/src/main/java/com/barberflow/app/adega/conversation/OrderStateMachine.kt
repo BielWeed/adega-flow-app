@@ -1058,7 +1058,10 @@ class OrderStateMachine(
         if (isBackCommand(normalized)) {
             return backFromProduct(state, ctx)
         }
-        val choice = parseMenuNumber(input.text) ?: return nameOrInvalid(state, input, ctx)
+        // "É esse?" com um produto só: "sim" é o 1.
+        val asksOnlyOne = isSearchList(state.categoryId) && state.menu.count { it.startsWith("prod:") } == 1
+        val choice = (if (asksOnlyOne && isClearYes(input.text)) 1 else parseMenuNumber(input.text))
+            ?: return nameOrInvalid(state, input, ctx)
         val token = state.menu.getOrNull(choice - 1) ?: return nameOrInvalid(state, input, ctx)
         return when {
             token == BACK_TOKEN -> backFromProduct(state, ctx)

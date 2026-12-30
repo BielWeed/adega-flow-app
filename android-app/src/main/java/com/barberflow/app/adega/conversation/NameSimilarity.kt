@@ -19,7 +19,7 @@ data class NameEntry(
 
 /** Resultado da busca. As listas vêm na ordem para mostrar. */
 sealed interface NameMatch {
-    /** Um item só. [exact] falso = houve erro de escrita: vale perguntar "você quis dizer?". */
+    /** Um item só. [exact] falso = erro de escrita ou outro gênero ("Adriana" para "Adriano"): pergunte "você quis dizer?". */
     data class Clear(val id: String, val exact: Boolean = true) : NameMatch
 
     /** O nome serve para mais de um. */
@@ -51,7 +51,8 @@ private val CLAUSE_END = Regex("[.,;:()\\n]|\\bmas\\b")
 private val LINK = Regex("://|\\bwww\\.|\\w\\.(com|net|org|br|app|io|me|ly)\\b")
 private val AMOUNT = Regex("(\\d+)([a-z]+)")
 
-private enum class Level { NO, DOUBT, CLOSE, STRONG }
+/** `KIN`: mesma palavra com outro gênero. Vale como certa para achar, mas não é o que foi escrito. */
+private enum class Level { NO, DOUBT, CLOSE, KIN, STRONG }
 
 /**
  * Procura [text] em [entries]. [ignoredWords] são palavras ou expressões de apoio ("quero", "por favor"); [detailWords] são
@@ -194,11 +195,11 @@ private class Search(private val items: List<Item>, words: List<String>, detailW
         val inGroup = required.map { word -> item.topics.any { same(word, it) } }
         val levels: List<Level>
         val fits: Boolean
-        val details = optional.count { word -> item.main.best(word) == Level.STRONG || item.side.best(word) == Level.STRONG }
+        val details = optional.count { word -> item.main.best(word) >= Level.KIN || item.side.best(word) >= Level.KIN }
 
         init {
             val names = required.indices.map { maxOf(mainLevels[it], sideLevels[it]) }
-            val anchored = names.any { it == Level.STRONG }
+            val anchored = names.any { it >= Level.KIN }
             levels = required.mapIndexed { i, word ->
                 when {
                     inGroup[i] -> Level.STRONG
@@ -213,7 +214,7 @@ private class Search(private val items: List<Item>, words: List<String>, detailW
         }
 
         val exact get() = levels.all { it == Level.STRONG }
-        val related get() = required.indices.all { levels[it] == Level.STRONG || item.inExtras(required[it]) } &&
+        val related get() = required.indices.all { levels[it] >= Level.KIN || item.inExtras(required[it]) } &&
             required.any { item.inExtras(it) }
         val points get() = levels.sumOf { it.ordinal }
     }
@@ -284,7 +285,7 @@ private fun List<String>.best(word: String): Level {
 private fun same(a: String, b: String): Boolean = family(a) == family(b)
 
 private fun level(word: String, target: String): Level {
-    if (same(word, target)) return Level.STRONG
+    if (same(word, target)) return if (singular(word) == singular(target)) Level.STRONG else Level.KIN
     val shorter = minOf(word.length, target.length)
     if (shorter < 4 || word.any(Char::isDigit) || target.any(Char::isDigit)) return Level.NO
     val a = sound(word)

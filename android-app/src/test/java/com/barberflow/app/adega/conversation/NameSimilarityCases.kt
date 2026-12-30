@@ -456,6 +456,9 @@ object NameSimilarityCases {
         one("sem lactose", ExpectedNameMatch.None, dish("Suco", "sem açúcar"), dish("Vitamina", "zero lactose")),
         one("sem cebola", ExpectedNameMatch.None, dish("Bife acebolado"), dish("Anéis de cebola")),
         one("cebola", ExpectedNameMatch.Clear("Anéis de cebola"), dish("Pizza sem cebola"), dish("Anéis de cebola")),
+        // Nome de pessoa (Salão e Barber): outro gênero acha, mas pergunta; o igual vence.
+        one("adriana", ExpectedNameMatch.Clear("Adriano", exact = false), dish("Adriano"), dish("Fernanda")),
+        one("adriana", ExpectedNameMatch.Clear("Adriana", exact = true), dish("Adriano"), dish("Adriana")),
         one("coca", ExpectedNameMatch.None, dish("Cocada")),
         one("pastel", ExpectedNameMatch.None, dish("Pasta ao molho")),
         one("bolo", ExpectedNameMatch.None, dish("Bolonhesa")),

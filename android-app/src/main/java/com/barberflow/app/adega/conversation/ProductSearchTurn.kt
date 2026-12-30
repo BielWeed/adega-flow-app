@@ -88,6 +88,7 @@ private class ProductSearch(query: String, ctx: OrderTurnContext, includeAlcohol
  * produto (saudação, número de opção, texto longo, link, a mesma busca de novo): vale o "não entendi" de sempre.
  */
 internal fun searchByName(state: OrderConversationState, input: OrderInput, ctx: OrderTurnContext): OrderDecision.Reply? {
+    if (state.step == OrderStep.VARIANT && isClearYes(input.text)) return askAgain(state, ctx)
     val number = parseMenuNumber(input.text)
     if (number != null && number < MIN_BRAND_NUMBER) return null
     val query = recognizedProductQuery(input.text)
@@ -120,6 +121,14 @@ internal fun searchByName(state: OrderConversationState, input: OrderInput, ctx:
     return shown.copy(
         next = shown.next.copy(invalidCount = state.invalidCount, softErrorCount = weight, mediaCount = 0),
     ).let { if (it.next.step == state.step && it.next.menu == state.menu) it else it.asRebuiltMenu() }
+}
+
+/** "Sim" para "é esse?" com várias opções: não escolhe pelo cliente nem é erro; a pergunta volta. Conta como busca sem número. */
+private fun askAgain(state: OrderConversationState, ctx: OrderTurnContext): OrderDecision.Reply {
+    val weight = state.softErrorCount + 2
+    if (weight > MAX_SEARCH_WEIGHT) return loopBreaker(state, ctx)
+    val shown = sameScreen(state, ctx)
+    return shown.copy(next = shown.next.copy(invalidCount = state.invalidCount, softErrorCount = weight, mediaCount = 0))
 }
 
 private fun searchScreen(

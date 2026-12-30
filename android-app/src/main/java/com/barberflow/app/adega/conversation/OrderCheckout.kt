@@ -1357,7 +1357,8 @@ internal object OrderCheckout {
         ctx: OrderTurnContext,
         newOrderKey: () -> String,
     ): OrderDecision {
-        return when (parseMenuNumber(input.text)) {
+        // Um "sim" claro vale o 1: passa pelas mesmas travas (resumo que ainda não saiu, preço ou estoque que mudou).
+        return when (if (isClearYes(input.text)) 1 else parseMenuNumber(input.text)) {
             1 -> if (ctx.reviewUndelivered) {
                 openReview(state, ctx, newOrderKey)
             } else {
