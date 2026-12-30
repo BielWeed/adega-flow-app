@@ -69,7 +69,7 @@ class ShellScreensTest : ShellHarness() {
             "Ativar o aparelho",
             "Ligar o robô",
             "Cadastrar o cardápio",
-            "Bairros e taxas",
+            "Entrega ou retirada",
             "Pagamento e Pix",
         )
         val allTexts = texts(activity)

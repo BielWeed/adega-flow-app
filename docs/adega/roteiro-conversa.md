@@ -576,7 +576,7 @@ Responda com o *número* da opção.
 ### 2.6 Endereço e localização 📍
 
 #### `address_choice` (tela `ADDRESS_CHOICE` — cliente com endereço salvo)
-*(Com a retirada ligada em Bairros e taxas, a tela ganha `3️⃣ *Retirar na loja* (sem taxa)`, que vai direto ao pagamento.)*
+*(Com a chave "Retirada na loja" ligada na tela Adega, a tela ganha `3️⃣ *Retirar na loja* (sem taxa)`, que vai direto ao pagamento.)*
 - **Com emojis:**
 ```text
 *Endereço de entrega* 📍

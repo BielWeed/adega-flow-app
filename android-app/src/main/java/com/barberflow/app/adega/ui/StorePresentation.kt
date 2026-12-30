@@ -1,5 +1,7 @@
 package com.barberflow.app.adega.ui
 
+import com.barberflow.app.adega.data.oldPickupNeighborhood
+import com.barberflow.app.adega.data.pickupIsOn
 import com.barberflow.app.adega.domain.Neighborhood
 import com.barberflow.app.adega.domain.PaymentMethod
 import com.barberflow.app.adega.domain.Product
@@ -70,20 +72,13 @@ internal fun hoursLabel(useSchedule: Boolean, hours: List<StoreHours>): String {
 
 /**
  * Resume os bairros ativos e a faixa de taxa de entrega ("8 bairros · R$ 5 a 12", "1 bairro · R$ 7", "Nenhum bairro")
- * e, quando a loja atende o resto da cidade ([cityFeeCents] preenchida; `0` é grátis), a taxa dele.
+ * (a retirada tem linha própria na tela) e, quando a loja atende o resto da cidade ([cityFeeCents] preenchida; `0` é grátis), a taxa dele.
  */
 internal fun neighborhoodsLabel(list: List<Neighborhood>, cityFeeCents: Long? = null): String {
-    // Retirada não é bairro nem tem taxa: aparece à parte, sem puxar a faixa para "R$ 0".
-    val hasPickup = list.any { it.active && it.isPickup }
-    val pickupText = if (hasPickup) " · retirada" else ""
     val active = list.filter { it.active && !it.isPickup }
     val cityText = cityFeeCents?.let { if (it == 0L) "Grátis" else AdegaMoney.formatShort(it) }
     if (active.isEmpty()) {
-        return when {
-            cityText != null -> "Só o resto da cidade · $cityText$pickupText"
-            hasPickup -> "Só retirada na loja"
-            else -> "Nenhum bairro"
-        }
+        return if (cityText != null) "Só o resto da cidade · $cityText" else "Nenhum bairro"
     }
     val countText = if (active.size == 1) "1 bairro" else "${active.size} bairros"
     val minFee = active.minOf { it.deliveryFeeCents }
@@ -94,7 +89,21 @@ internal fun neighborhoodsLabel(list: List<Neighborhood>, cityFeeCents: Long? = 
         "${AdegaMoney.formatShort(minFee)} a ${AdegaMoney.formatShort(maxFee).removePrefix("R$ ")}"
     }
     val base = "$countText · $rangeText"
-    return (if (cityText != null) "$base · resto da cidade $cityText" else base) + pickupText
+    return if (cityText != null) "$base · resto da cidade $cityText" else base
+}
+
+/** Texto embaixo de "Retirada na loja" na aba Adega: o que o robô faz agora e, no cadastro antigo, o que falta. */
+internal fun pickupSubtitle(list: List<Neighborhood>): String {
+    val old = oldPickupNeighborhood(list)
+    return when {
+        // Religar a chave traz de volta um lugar só; quem tem mais de um precisa saber que o outro ficou pausado.
+        pickupIsOn(list) && list.any { it.isPickup && !it.active } ->
+            "Ligada, com lugar pausado. Toque aqui para ver os lugares"
+        pickupIsOn(list) -> "Ligada: o cliente pede pelo robô e vem buscar, sem taxa"
+        old != null -> "\"${old.name.trim()}\" está entre os bairros, e o robô ainda pede endereço. " +
+            "Ligue aqui para o cliente só vir buscar"
+        else -> "Desligada. Ligue se o cliente pode vir buscar"
+    }
 }
 
 /**

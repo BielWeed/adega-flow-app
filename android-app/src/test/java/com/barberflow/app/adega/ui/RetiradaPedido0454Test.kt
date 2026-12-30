@@ -47,14 +47,23 @@ class RetiradaPedido0454Test {
     }
 
     @Test
-    fun `summary of neighborhoods shows pickup apart from the fees`() {
+    fun `summary of neighborhoods leaves pickup to its own line`() {
         val centro = Neighborhood("b1", "Centro", 500L)
         val vila = Neighborhood("b2", "Vila Nova", 700L)
         val pickup = Neighborhood("b3", "Retirar na loja", 0L, isPickup = true)
-        assertEquals("2 bairros · R$ 5 a 7 · retirada", neighborhoodsLabel(listOf(centro, vila, pickup)))
-        assertEquals("Só retirada na loja", neighborhoodsLabel(listOf(pickup)))
-        assertEquals("Só o resto da cidade · R$ 9 · retirada", neighborhoodsLabel(listOf(pickup), cityFeeCents = 900L))
+        assertEquals("2 bairros · R$ 5 a 7", neighborhoodsLabel(listOf(centro, vila, pickup)))
+        assertEquals("Nenhum bairro", neighborhoodsLabel(listOf(pickup)))
+        assertEquals("Só o resto da cidade · R$ 9", neighborhoodsLabel(listOf(pickup), cityFeeCents = 900L))
         assertEquals("1 bairro · R$ 5", neighborhoodsLabel(listOf(centro, pickup.copy(active = false))))
+    }
+
+    @Test
+    fun `pickup line tells when one of the places stayed paused`() {
+        val pickup = Neighborhood("b3", "Retirar na loja", 0L, isPickup = true)
+        val paused = pickup.copy(id = "b4", name = "Retirar no depósito", active = false)
+        assertEquals("Ligada: o cliente pede pelo robô e vem buscar, sem taxa", pickupSubtitle(listOf(pickup)))
+        assertEquals("Ligada, com lugar pausado. Toque aqui para ver os lugares", pickupSubtitle(listOf(pickup, paused)))
+        assertEquals("Desligada. Ligue se o cliente pode vir buscar", pickupSubtitle(listOf(paused)))
     }
 
     @Test

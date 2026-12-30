@@ -104,7 +104,7 @@ internal fun isPaymentStepDone(settingsEntity: StoreSettingsEntity?): Boolean {
  * 1. Ativar o aparelho (`robot?.licensed == true`, mesmo critério da Instalação);
  * 2. Ligar o robô (`robot?.isActive == true`, leitura de `MessagingSettings` + requisitos, sem gravar);
  * 3. Cadastrar o cardápio (ao menos 1 produto ativo);
- * 4. Bairros e taxas (ao menos 1 bairro ativo);
+ * 4. Entrega ou retirada (ao menos 1 bairro ativo, a taxa do resto da cidade ou a retirada na loja ligada);
  * 5. Pagamento e Pix (loja cadastrada + ao menos uma forma aceita; Pix só conta com chave).
  */
 internal fun evaluateAdegaOnboarding(
@@ -119,10 +119,11 @@ internal fun evaluateAdegaOnboarding(
     // Tudo do aparelho pronto e só o nome da loja em branco: o passo diz isso e leva aonde se escreve o nome.
     val faltaSoALoja = robot != null && !robot.storeRegistered && robot.copy(storeRegistered = true, paused = false).isActive
     val hasActiveProduct = products.any { it.active }
-    val hasActiveNeighborhood = neighborhoods.any { it.active }
+    val hasActiveNeighborhood = neighborhoods.any { it.active && !it.isPickup }
+    val pickupOn = neighborhoods.any { it.active && it.isPickup }
     // Loja que só atende "o resto da cidade" (taxa preenchida, 0 = grátis) também está pronta para entregar.
     val cityFeeSet = storeSettings?.cityDeliveryFeeCents != null
-    val canDeliver = hasActiveNeighborhood || cityFeeSet
+    val canDeliver = hasActiveNeighborhood || cityFeeSet || pickupOn
     val paymentReady = isPaymentStepDone(storeSettings)
 
     val steps = listOf(
@@ -168,11 +169,12 @@ internal fun evaluateAdegaOnboarding(
         AdegaOnboardingStep(
             id = AdegaOnboardingStepId.NEIGHBORHOODS,
             number = 4,
-            title = "Bairros e taxas",
+            title = "Entrega ou retirada",
             subtitle = when {
                 hasActiveNeighborhood -> "Bairros de entrega cadastrados"
                 cityFeeSet -> "Taxa para o resto da cidade definida"
-                else -> "Cadastre pelo menos um bairro e a taxa de entrega"
+                pickupOn -> "Retirada na loja ligada"
+                else -> "Cadastre um bairro com a taxa ou ligue a retirada na loja"
             },
             done = canDeliver,
             target = Destination.Tab(MainTab.ADEGA),

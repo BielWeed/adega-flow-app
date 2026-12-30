@@ -230,7 +230,7 @@ class AdegaOnboardingTest : ShellHarness() {
                 "Ativar o aparelho",
                 "Ligar o robô",
                 "Cadastrar o cardápio",
-                "Bairros e taxas",
+                "Entrega ou retirada",
                 "Pagamento e Pix",
             )
             activity.doesNotShow("✓", "Tudo pronto para atender")
@@ -239,7 +239,7 @@ class AdegaOnboardingTest : ShellHarness() {
                 "Ativar o aparelho",
                 "Ligar o robô",
                 "Cadastrar o cardápio",
-                "Bairros e taxas",
+                "Entrega ou retirada",
                 "Pagamento e Pix",
             )) {
                 activity.assertStepDone(title, expectedDone = false)
@@ -310,10 +310,10 @@ class AdegaOnboardingTest : ShellHarness() {
             }
             activity.shows("1 de 5 passos concluídos")
             activity.assertStepDone("Cadastrar o cardápio", expectedDone = true)
-            activity.assertStepDone("Bairros e taxas", expectedDone = false)
+            activity.assertStepDone("Entrega ou retirada", expectedDone = false)
             activity.assertStepDone("Pagamento e Pix", expectedDone = false)
 
-            // 3) Cadastrar bairro ativo marca "Bairros e taxas".
+            // 3) Cadastrar bairro ativo marca "Entrega ou retirada".
             runBlocking {
                 storeRepo.saveNeighborhood(
                     Neighborhood(
@@ -325,7 +325,7 @@ class AdegaOnboardingTest : ShellHarness() {
                 )
             }
             activity.shows("2 de 5 passos concluídos")
-            activity.assertStepDone("Bairros e taxas", expectedDone = true)
+            activity.assertStepDone("Entrega ou retirada", expectedDone = true)
             activity.assertStepDone("Pagamento e Pix", expectedDone = false)
 
             // 4) Loja cadastrada com só Pix ligado e sem chave NÃO marca "Pagamento e Pix".
@@ -421,7 +421,7 @@ class AdegaOnboardingTest : ShellHarness() {
                 "Ativar o aparelho",
                 "Ligar o robô",
                 "Cadastrar o cardápio",
-                "Bairros e taxas",
+                "Entrega ou retirada",
                 "Pagamento e Pix",
             )) {
                 activity.assertStepDone(title, expectedDone = true)
@@ -432,8 +432,8 @@ class AdegaOnboardingTest : ShellHarness() {
             activity.shows("Cardápio", "Heineken")
 
             val backToAjuda1 = relaunch(AppNavigationState().navigate(Destination.InstalacaoItem(InstallItem.AJUDA)))
-            backToAjuda1.shows("Bairros e taxas")
-            backToAjuda1.click("Bairros e taxas")
+            backToAjuda1.shows("Entrega ou retirada")
+            backToAjuda1.click("Entrega ou retirada")
             backToAjuda1.shows("Sua adega", "ADEGA DA PRAÇA")
 
             val backToAjuda2 = relaunch(AppNavigationState().navigate(Destination.InstalacaoItem(InstallItem.AJUDA)))

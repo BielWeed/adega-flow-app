@@ -24,6 +24,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import java.time.DateTimeException
 import java.time.ZoneId
+import java.util.UUID
 
 internal const val ANONYMIZED_CLIENT_NAME = "Cliente removido"
 internal const val ANONYMIZED_CONVERSATION_LABEL = "Conversa"
@@ -191,6 +192,13 @@ class RoomStoreRepository(private val db: AppDatabase) : StoreRepository {
                 db.adegaCustomers().forgetSavedNeighborhood(CITY_NEIGHBORHOOD_ID)
             }
             store.upsertNeighborhood(neighborhood.toEntity())
+        }
+    }
+
+    /** Liga ou desliga a retirada na loja: lê e grava na mesma transação, para dois toques nunca criarem duas opções. */
+    suspend fun setPickup(on: Boolean) {
+        db.withTransaction {
+            pickupChanges(neighborhoods(), on) { UUID.randomUUID().toString() }.forEach { saveNeighborhood(it) }
         }
     }
 

@@ -228,7 +228,7 @@ class TelasSemCorteTest : ShellHarness() {
         passo("embalagem", aba(MainTab.CARDAPIO)) { it.vai("Heineken 350 ml"); it.vai("fardo c/ 12") }
         passo("adega", aba(MainTab.ADEGA))
         passo("Pix", aba(MainTab.ADEGA)) { it.vai("Pix com a chave da loja") }
-        for (linha in listOf("Bairros e taxas", "Pedido mínimo", "Tempo de entrega", "Horário de funcionamento", "Parar álcool a partir de", "Nome da adega")) {
+        for (linha in listOf("Retirada na loja", "Bairros e taxas", "Pedido mínimo", "Tempo de entrega", "Horário de funcionamento", "Parar álcool a partir de", "Nome da adega")) {
             passo(linha, aba(MainTab.ADEGA)) { it.vai(linha) }
         }
         passo("turno", aba(MainTab.ADEGA)) { it.vai("Horário de funcionamento"); it.vai("10:00 às 23:00") }

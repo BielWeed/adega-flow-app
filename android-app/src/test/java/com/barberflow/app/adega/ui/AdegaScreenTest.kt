@@ -14,6 +14,7 @@ import com.barberflow.app.data.BotSettingsEntity
 import com.barberflow.app.ui.FreshSandboxRunner
 import com.barberflow.app.ui.ShellHarness
 import com.barberflow.app.ui.ShellTestActivity
+import com.barberflow.app.ui.RAPID_TAP_MS
 import com.barberflow.app.ui.rapidTapClock
 import com.barberflow.app.ui.shell.AppNavigationState
 import com.barberflow.app.ui.shell.Destination
@@ -152,7 +153,8 @@ class AdegaScreenTest : ShellHarness() {
             "ADEGA DO ZÉ",
             "Sua adega",
             "Instalação",
-            "ENTREGA",
+            "ENTREGA E RETIRADA",
+            "Retirada na loja",
             "Bairros e taxas",
             "8 bairros · R$ 5 a 12",
             "Pedido mínimo",
@@ -699,28 +701,67 @@ class AdegaScreenTest : ShellHarness() {
     }
 
     @Test
-    fun `new pickup option turns the switch on by name and is saved free without asking a fee`() {
+    fun `pickup has its own switch and never shows up among the neighborhoods`() {
         val repo = RoomStoreRepository(db)
         val activity = launchAdega()
+        activity.shows("Retirada na loja", "Desligada. Ligue se o cliente pode vir buscar")
+        activity.clickByContentDescription("Aceitar retirada na loja")
+        val created = awaitDb({ repo.neighborhoods() }, { it.size == 1 }).single()
+        assertEquals(Neighborhood(created.id, "Retirar na loja", 0L, sortOrder = 1, isPickup = true), created)
+        activity.shows("Ligada: o cliente pede pelo robô e vem buscar, sem taxa", "Nenhum bairro")
+
         activity.click("Bairros e taxas")
+        activity.shows("Nenhum bairro cadastrado ainda.")
+        activity.doesNotShow("Retirar na loja")
         activity.click("+ Bairro")
-        activity.shows("É retirada na loja", "Taxa de entrega")
-        activity.setText("Nome do bairro", "Retirar na loja")
-        activity.shows("O robô não pede endereço nem cobra taxa.", "Aceita retirada")
-        activity.doesNotShow("Taxa de entrega")
+        activity.setText("Nome do bairro", "Retirada na loja")
         activity.click("Salvar")
-        val saved = awaitDb({ repo.neighborhoods() }, { it.size == 1 }).single()
-        assertTrue(saved.isPickup)
-        assertEquals(0L, saved.deliveryFeeCents)
-        activity.shows("Retirada · o robô não pede endereço")
+        activity.shows(PICKUP_HAS_OWN_SWITCH)
+        assertEquals(1, runBlocking { repo.neighborhoods() }.size)
     }
 
     @Test
-    fun `an old free pickup option warns that the robot still asks the address`() {
-        runBlocking { RoomStoreRepository(db).saveNeighborhood(Neighborhood("b-ret", "Retirar na loja", 0L)) }
+    fun `pickup sheet turns it off and on and changes the name the customer reads`() {
+        val repo = RoomStoreRepository(db)
+        runBlocking { repo.setPickup(true) }
         val activity = launchAdega()
+        activity.click("Retirada na loja")
+        activity.shows("Aceitar retirada", "Ligada: o robô oferece ao cliente.", "Toque para mudar o nome que o cliente vê")
+        activity.doesNotShow("Taxa para o resto da cidade")
+        activity.click("Aceitar retirada")
+        awaitDb({ repo.neighborhoods() }, { !it.single().active })
+        activity.shows("Desligada: o robô não oferece.")
+        activity.click("Aceitar retirada")
+        awaitDb({ repo.neighborhoods() }, { it.single().active })
+
+        activity.click("Retirar na loja")
+        activity.shows("Lugar de retirada", "Oferecer este lugar")
+        activity.doesNotShow("Taxa de entrega")
+        activity.setText("Nome que o cliente vê", "Retirar na loja (Rua 7)")
+        activity.click("Salvar")
+        val saved = awaitDb({ repo.neighborhoods() }, { it.single().name == "Retirar na loja (Rua 7)" }).single()
+        assertTrue(saved.isPickup)
+    }
+
+    /** Cadastro de antes da marca: nada muda sozinho; a tela conta o que acontece e a chave resolve sem duplicar. */
+    @Test
+    fun `an old pickup neighborhood stays as it was until the owner turns the switch on`() {
+        val repo = RoomStoreRepository(db)
+        val old = Neighborhood("b-ret", "Retirar na loja", 0L, sortOrder = 4)
+        runBlocking { repo.saveNeighborhood(old) }
+        var tapAt = 10_000L
+        rapidTapClock = { tapAt }
+        val activity = launchAdega()
+        activity.shows("\"Retirar na loja\" está entre os bairros, e o robô ainda pede endereço. Ligue aqui para o cliente só vir buscar")
+        assertEquals(listOf(old), runBlocking { repo.neighborhoods() })
         activity.click("Bairros e taxas")
         activity.shows("Grátis · o robô ainda pede endereço")
+        activity.click("Fechar")
+        activity.clickByContentDescription("Aceitar retirada na loja")
+        assertEquals("o segundo toque ao fechar a folha não liga a chave", listOf(old), runBlocking { repo.neighborhoods() })
+        tapAt += RAPID_TAP_MS
+        activity.clickByContentDescription("Aceitar retirada na loja")
+        assertEquals(listOf(old.copy(isPickup = true)), awaitDb({ repo.neighborhoods() }, { it.single().isPickup }))
     }
 
     @Test

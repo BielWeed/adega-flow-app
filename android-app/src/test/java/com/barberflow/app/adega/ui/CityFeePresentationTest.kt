@@ -68,4 +68,15 @@ class CityFeePresentationTest {
         assertThrows(IllegalArgumentException::class.java) { StoreSettings(cityDeliveryFeeCents = com.barberflow.app.adega.domain.Cents.MAX + 1) }
         assertEquals(0L, StoreSettings(cityDeliveryFeeCents = 0L).cityDeliveryFeeCents)
     }
+
+    @Test
+    fun `store with only pickup finishes the delivery or pickup step`() {
+        val pickup = NeighborhoodEntity(id = "r", name = "Retirar na loja", deliveryFeeCents = 0L, active = true, isPickup = true)
+        val on = steps(neighborhoods = listOf(pickup), cityFeeCents = null)
+        assertTrue(on.done)
+        assertEquals("Retirada na loja ligada", on.subtitle)
+        val off = steps(neighborhoods = listOf(pickup.copy(active = false)), cityFeeCents = null)
+        assertEquals(false, off.done)
+        assertEquals("Cadastre um bairro com a taxa ou ligue a retirada na loja", off.subtitle)
+    }
 }

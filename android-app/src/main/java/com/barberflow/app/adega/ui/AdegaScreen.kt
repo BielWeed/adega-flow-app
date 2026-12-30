@@ -51,6 +51,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.room.withTransaction
 import com.barberflow.app.LocalOperationalExecutionState
+import com.barberflow.app.adega.data.pickupIsOn
 import com.barberflow.app.adega.data.RoomStoreRepository
 import com.barberflow.app.adega.data.StoreSettingsEntity
 import com.barberflow.app.adega.data.isStoreRegistered
@@ -86,6 +87,7 @@ private val PT_BR: Locale = Locale.forLanguageTag("pt-BR")
 private val UNCHECKED_TRACK_COLOR = Color(0xFFD6D0C6)
 
 private enum class AdegaSheet {
+    PICKUP,
     NEIGHBORHOODS,
     MIN_ORDER,
     DELIVERY_TIME,
@@ -215,6 +217,14 @@ internal fun AdegaScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
         }
     }
 
+    fun setPickup(on: Boolean) {
+        if (isBusyNow()) return
+        host.execute {
+            finishDespiteRotation { repo.setPickup(on) }
+            if (on) "Retirada na loja ligada." else "Retirada na loja desligada."
+        }
+    }
+
     fun saveEmojisEnabled(enabled: Boolean) {
         if (isBusyNow()) return
         host.execute {
@@ -292,8 +302,18 @@ internal fun AdegaScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
                     UnregisteredStoreBanner()
                 }
 
-                SectionLabel("Entrega")
+                SectionLabel("Entrega e retirada")
                 SettingsCard {
+                    SheetAndSwitchRow(
+                        title = "Retirada na loja",
+                        subtitle = pickupSubtitle(neighborhoods),
+                        checked = pickupIsOn(neighborhoods),
+                        switchDescription = "Aceitar retirada na loja",
+                        enabled = enabled,
+                        onOpenSheet = { if (!isBusyNow()) activeSheetName = AdegaSheet.PICKUP.name },
+                        onToggle = { on -> tapGuard.afterScreenChange { setPickup(on) } },
+                    )
+                    RowDivider()
                     SettingsValueRow(
                         title = "Bairros e taxas",
                         value = neighborhoodsLabel(neighborhoods, storeSettingsState.entity?.cityDeliveryFeeCents),
@@ -318,18 +338,21 @@ internal fun AdegaScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
 
                 SectionLabel("Pagamento")
                 SettingsCard {
-                    PixRow(
+                    SheetAndSwitchRow(
+                        title = "Pix com a chave da loja",
                         checked = pixAccepted,
-                        keyWarning = when {
+                        // Vem de versão antiga ou de cópia restaurada; o robô segue mandando a chave até a loja trocar.
+                        warning = when {
                             !pixAccepted -> null
                             savedPixKeyMayMiss55(settings.pixKey) -> "Confira a chave Pix: pode estar faltando o 55. Toque aqui."
                             !savedPixKeyNeedsChange(settings.pixKey) -> null
                             isLandlinePixKey(settings.pixKey) -> "Telefone fixo não recebe Pix. Toque aqui para trocar a chave."
                             else -> "Este telefone não recebe Pix. Toque aqui para trocar a chave."
                         },
+                        switchDescription = "Ativar Pix com a chave da loja",
                         enabled = enabled,
                         onOpenSheet = {
-                            if (isBusyNow()) return@PixRow
+                            if (isBusyNow()) return@SheetAndSwitchRow
                             pixActivateOnSave = false
                             activeSheetName = AdegaSheet.PIX.name
                         },
@@ -481,7 +504,7 @@ internal fun AdegaScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
     val neighborhoods = neighborhoodsOrNull
     if (settings != null && hours != null && neighborhoods != null) {
         when (activeSheet) {
-            AdegaSheet.NEIGHBORHOODS -> AdegaNeighborhoodsSheet(
+            AdegaSheet.PICKUP, AdegaSheet.NEIGHBORHOODS -> AdegaNeighborhoodsSheet(
                 neighborhoods = neighborhoods,
                 busy = hostOrExecBusy,
                 onSaveNeighborhood = { neighborhood, onError, onSaved ->
@@ -499,6 +522,17 @@ internal fun AdegaScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
                 settings = settings,
                 onSaveSettings = saveSettingsFromSheet,
                 onDismiss = closeSheet,
+                onTogglePickup = if (activeSheet == AdegaSheet.NEIGHBORHOODS) null else { on, onError ->
+                    if (!isBusyNow()) {
+                        host.execute {
+                            runInsideOverlay(onError = onError) {
+                                finishDespiteRotation { repo.setPickup(on) }
+                                executionState?.markCommitted()
+                                ""
+                            }
+                        }
+                    }
+                },
             )
             AdegaSheet.MIN_ORDER -> AdegaMinOrderSheet(
                 settings = settings,
@@ -746,13 +780,17 @@ private fun SettingsValueRow(
     }
 }
 
+/** Linha com duas áreas: tocar no texto abre a folha, tocar na chave liga ou desliga. */
 @Composable
-private fun PixRow(
+private fun SheetAndSwitchRow(
+    title: String,
     checked: Boolean,
-    keyWarning: String?,
+    switchDescription: String,
     enabled: Boolean,
     onOpenSheet: () -> Unit,
     onToggle: (Boolean) -> Unit,
+    subtitle: String? = null,
+    warning: String? = null,
 ) {
     Row(
         modifier = Modifier
@@ -770,14 +808,20 @@ private fun PixRow(
         ) {
             Column {
                 Text(
-                    text = "Pix com a chave da loja",
+                    text = title,
                     style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp),
                     color = MaterialTheme.colorScheme.onSurface,
                 )
-                // Vem de versão antiga ou de cópia restaurada; o robô segue mandando a chave até a loja trocar.
-                if (keyWarning != null) {
+                if (subtitle != null) {
                     Text(
-                        text = keyWarning,
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                if (warning != null) {
+                    Text(
+                        text = warning,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.error,
                     )
@@ -794,7 +838,7 @@ private fun PixRow(
                 enabled = enabled,
                 colors = greenSwitchColors(),
                 modifier = Modifier.semantics {
-                    contentDescription = "Ativar Pix com a chave da loja"
+                    contentDescription = switchDescription
                 },
             )
         }
