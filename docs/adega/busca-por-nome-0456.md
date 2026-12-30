@@ -139,3 +139,5 @@ Código: `WrittenChoice.kt`; casos: `WrittenChoiceTest.kt`. Vale só nas telas d
 - "Lata" é a lata, não o "Fardo c/ 12 latas". Número sozinho é sempre o número da lista.
 - A quantidade só vai junto quando está colada na embalagem ("2 fardos gelados"). Se o número também está num rótulo, há dois números, é igual ao número da linha ou passa do estoque, o robô pergunta.
 - "Não", "ou" e parecidos na frase: repete a pergunta.
+- Palavra de nome na frase: só vale para a tela se for o nome inteiro deste produto e de mais nenhum, ou se a busca só achar ele. "Água com gás" na tela da "Água sem gás" é outro pedido.
+- "3 latas" nunca vira três fardos de latas, e pergunta ("tem 2 fardos?") ou mensagem repetida não soma no carrinho.
