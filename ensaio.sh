@@ -13,7 +13,8 @@ toca() { NOME="$1"; B=$(tela | grep -o "text=\"$NOME\"[^>]*bounds=\"[^\"]*\"" | 
 abre() { sh monkey -p $P -c android.intent.category.LAUNCHER 1 > /dev/null 2>&1; sleep "${1:-12}"; }
 versao() { sh dumpsys package $P | grep -m1 versionName | tr -d ' '; }
 sql() { sh "sqlite3 $BANCO '$1'"; }
-copia() { for t in $TABELAS; do echo "# $t"; sql "select * from $t order by id"; done; }
+# bairros por coluna: a 0.4.54 acrescenta isPickup no fim da linha, conferida a parte.
+copia() { for t in $TABELAS; do echo "# $t"; C="*"; [ "$t" = neighborhoods ] && C="id,name,deliveryFeeCents,sortOrder,active"; sql "select $C from $t order by id"; done; }
 conta() { for t in $TABELAS; do echo -n "$t=$(sql "select count(*) from $t" | tail -1) "; done; echo; }
 confere() { if [ "$2" = "$3" ]; then echo "CERTO $1: $2"; else echo "ERRADO $1: veio '$2', esperado '$3'"; RUIM=1; fi; }
 tem() { T=$(textos); if echo "$T" | grep -qF "$2"; then echo "CERTO $1: aparece '$2'"; else echo "ERRADO $1: falta '$2'"; RUIM=1; echo "$T" | head -40; fi; }
@@ -50,6 +51,8 @@ sh am force-stop $P; sleep 2
 confere "linhas do banco" "$(conta)" "$ANTES"
 copia > saida/depois.txt
 if [ -s saida/antes.txt ] && cmp -s saida/antes.txt saida/depois.txt; then echo "CERTO conteudo identico: $(wc -l < saida/antes.txt) linhas"; else echo "ERRADO conteudo mudou"; diff saida/antes.txt saida/depois.txt | head -20; RUIM=1; fi
+confere "banco na versao 6" "$(sql 'pragma user_version')" 6
+confere "bairros antigos continuam entrega" "$(sql 'select count(*) from neighborhoods where isPickup <> 0')" 0
 confere "banco integro" "$(sql 'pragma integrity_check')" ok
 confere "travamentos" "$(a logcat -d -b crash | grep -c "$P")" 0
 confere "congelamentos" "$(a logcat -d | grep -c "ANR in $P")" 0
