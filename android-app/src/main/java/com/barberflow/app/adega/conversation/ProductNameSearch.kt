@@ -68,5 +68,6 @@ fun searchProductByName(
         ignoredWords = ADEGA_IGNORED_WORDS,
         detailWords = ADEGA_DETAIL_WORDS + (labelWords(labelsByProduct.values.flatten()) - names),
         equivalents = ADEGA_EQUIVALENTS,
+        sizeWords = ADEGA_DETAIL_WORDS,
     )
 }

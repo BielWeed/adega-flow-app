@@ -59,13 +59,16 @@ private enum class Level { NO, DOUBT, CLOSE, KIN, STRONG }
  * Procura [text] em [entries]. [ignoredWords] são palavras ou expressões de apoio ("quero", "por favor"); [detailWords] são
  * embalagem e tamanho, que ajudam a escolher mas não atrapalham quando não estão no nome; [equivalents] são grupos de palavras
  * ou expressões que o app declara iguais.
- */
+ *
+ * [sizeWords] é lista FIXA de tamanho e embalagem, nunca palavras tiradas do catálogo: "açúcar" de uma embalagem "Sem açúcar" viraria
+ * tamanho, e "sem álcool/açúcar" acharia a bebida que contém açúcar. */
 fun findByName(
     text: String,
     entries: List<NameEntry>,
     ignoredWords: Set<String> = emptySet(),
     detailWords: Set<String> = emptySet(),
     equivalents: List<Set<String>> = emptyList(),
+    sizeWords: Set<String> = emptySet(),
 ): NameMatch {
     val synonyms = Synonyms(equivalents)
     val query = synonyms.apply(recognizedTokens(text, ignoredWords))
@@ -81,9 +84,9 @@ fun findByName(
     // "Sem X" filtra antes de tudo: sem nenhum item escrito assim, nada mais serve (alergia, álcool).
     val allowed = items.filter { item -> without.all(item::saysWithout) }
     if (allowed.isEmpty() || (words.isEmpty() && without.isEmpty())) return NameMatch.None
-    val details = detailWords.flatMap(::tokens).toSet()
+    val sizes = sizeWords.flatMap(::tokens).toSet()
     // "Sem gás 500 ml": o tamanho não é nome de nada, quem decide é o "sem".
-    val onlySize = without.isNotEmpty() && words.all { it in details || it.all(Char::isDigit) }
+    val onlySize = without.isNotEmpty() && words.all { it in sizes || it.all(Char::isDigit) }
     if (words.isEmpty() || onlySize) return single(allowed) ?: NameMatch.Related(allowed.map { it.entry.id })
     // Com "sem", palavra que só está na descrição não vale: "sem glúten/lactose" acharia o bolo que "contém lactose".
     val found = Search(allowed, joinSplitWords(words, items), detailWords, namesOnly = without.isNotEmpty()).run()

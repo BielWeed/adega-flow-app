@@ -109,7 +109,7 @@ internal fun searchByName(state: OrderConversationState, input: OrderInput, ctx:
     if (choosing && query.isEmpty() && recognizedQuery(input.text).isNotEmpty()) return askAgain(state, ctx)
     val words = query.split(' ')
     // "Lata", "2 geladas", "quero 2" aqui falam do produto da tela; fora daqui, quantidade sem nome não é busca: o "2" acharia a Coca de "2 L".
-    if (choosing && words.all { it in ADEGA_DETAIL_WORDS || it in SMALL_AMOUNTS || it.all(Char::isDigit) }) return askAgain(state, ctx)
+    if (choosing && query.isNotEmpty() && words.all { it in ADEGA_DETAIL_WORDS || it in SMALL_AMOUNTS || it.all(Char::isDigit) }) return askAgain(state, ctx)
     if (words.any { it in SMALL_AMOUNTS } && words.all { it in SMALL_AMOUNTS || it in COUNTED_PACKAGES }) return null
     val categoryId = SEARCH_PREFIX + query
     if (query.isEmpty() || (state.step == OrderStep.PRODUCT && state.categoryId == categoryId)) return null

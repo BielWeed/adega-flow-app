@@ -185,6 +185,34 @@ class ProductSearchTurnTest {
     }
 
     @Test
+    fun `text without words is still an error on the packaging and temperature screens`() {
+        var state = openTemperatures(menu, fx.context(), "p-heineken", "v-heineken-fardo").next
+        for (text in listOf("???", "...")) state = reply(state, text).next
+        assertEquals(OrderStep.TEMPERATURE, state.step)
+        assertEquals(2, state.invalidCount)
+        assertEquals(OrderStep.HANDOFF, reply(state, "???").next.step)
+    }
+
+    /** "Açúcar" está numa embalagem de outro produto, e nem por isso é tamanho. */
+    @Test
+    fun `two things to avoid never offer a product that has one of them`() {
+        val malt = Product(id = "p-malz", categoryId = "cat-refris", name = "Malzbier", description = "Sem álcool, contém açúcar", isAlcoholic = false, temperatureApplies = false)
+        val soda = Product(id = "p-guarana", categoryId = "cat-refris", name = "Guaraná", isAlcoholic = false, temperatureApplies = false)
+        val ctx = fx.context(
+            catalog = fx.catalog.copy(
+                products = fx.catalog.products + malt + soda,
+                variants = fx.catalog.variants + ProductVariant("v-malz", "p-malz", "Lata 350 ml", 500L, null) +
+                    ProductVariant("v-guarana", "p-guarana", "Sem açúcar 350 ml", 500L, null),
+            ),
+        )
+        for (text in listOf("sem álcool/açúcar", "sem álcool açúcar", "sem álcool + açúcar", "sem álcool e açúcar")) {
+            val shown = reply(menu, text, ctx)
+            assertTrue(text, "prod:p-malz" !in shown.next.menu)
+            assertTrue(text, shown.next.selectedProductId == null)
+        }
+    }
+
+    @Test
     fun `packaging text and greetings do not hide the product`() {
         val water = Product(id = "p-agua", categoryId = "cat-refris", name = "Água mineral", isAlcoholic = false, temperatureApplies = false)
         val catalog = fx.catalog.copy(
