@@ -495,7 +495,7 @@ class OrderStateMachineTest {
         val ctx = AdegaTestFixture.context()
         val s0 = startState().copy(step = OrderStep.MAIN_MENU)
 
-        val d1 = machine.handle(s0, OrderInput("bom dia"), ctx) as OrderDecision.Reply
+        val d1 = machine.handle(s0, OrderInput("77"), ctx) as OrderDecision.Reply
         assertEquals(OrderStep.MAIN_MENU, d1.next.step)
         assertEquals(1, d1.next.invalidCount)
         assertTrue(d1.unrecognizedInput)
@@ -1698,7 +1698,7 @@ class OrderStateMachineTest {
         // Conversa continua automática no próximo turno (não ficou silenciada em HANDOFF)
         // (Agora a conversa fica no menu principal, então um texto solto repete o menu como "não entendi" em vez de
         // recomeçar do zero; o 3 e o 4 do menu valem de verdade, e o terceiro texto solto segue indo para a loja.)
-        val nextTurn = machine.handle(decision.next, OrderInput("Oi"), ctxEmpty) as OrderDecision.Reply
+        val nextTurn = machine.handle(decision.next, OrderInput("77"), ctxEmpty) as OrderDecision.Reply
         assertEquals(OrderStep.MAIN_MENU, nextTurn.next.step)
         assertEquals(1, nextTurn.next.invalidCount)
         val repeated = nextTurn.reply as OrderReply.InvalidInput

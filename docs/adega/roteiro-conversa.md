@@ -305,7 +305,15 @@ Em `MAIN_MENU`, `CATEGORY`, `PRODUCT`, `VARIANT` e `CART`, o que não é número
 - em falta: `Estamos sem *X* agora.` e a mesma categoria; não achou: `Não achei esse produto por aqui.` e a tela em que ele estava (do menu, as categorias)
 - bebida alcoólica: `Esse produto é só para maiores de 18 anos.` ou `A gente não vende bebida alcoólica neste horário.`
 
-Buscas seguidas sem escolher número param em 9 (não achar conta 2), como proteção contra outro robô. Saudação continua sendo "não entendi".
+Buscas seguidas sem escolher número param em 9 (não achar conta 2), como proteção contra outro robô. 
+#### Cumprimento, "obrigado" e "tá aí?" (0.4.61)
+Mensagem que é só conversa curta (`SmallTalk.kt`, lista fechada de frases, sem semelhança) nunca é produto, nome, endereço nem confirmação. Vale em todos os passos:
+- responde uma linha (`*Oi!* Estou por aqui.`, `Por nada!` ou `Até mais!`) e repete a tela em que a conversa está; carrinho, endereço e contagem de erros não mudam. No menu, "opa" mostra só o menu, que já começa com "Oi".
+- pesa como busca sem número: depois de 4 seguidas a conversa para, contra outro robô.
+- junto de um pedido ("opa, tem skol?"), só o cumprimento sai e o resto é procurado. Se sobra um número ou um "sim", o texto vale inteiro, como antes: decidir continua exato.
+- produto cadastrado com esse nome ("Opa Bier", "Café Bom Dia") ganha do cumprimento.
+- "ok" e "beleza" continuam em `ClearYes.kt`; endereço que contém a palavra ("Rua Boa Noite, 120") fica inteiro; "obrigado" logo depois do endereço não é colado nele.
+- a primeira mensagem que já diz o produto abre ele direto; na dúvida, o menu. Carrinho abandonado: o aviso de recomeço vem antes.
 
 #### `cart_summary` (tela `CART` — fundida com "mais alguma coisa?")
 - **Com emojis:**

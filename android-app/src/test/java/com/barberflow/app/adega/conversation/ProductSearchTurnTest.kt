@@ -104,8 +104,8 @@ class ProductSearchTurnTest {
         assertSays(still, "Não achei esse produto", "Heineken Long Neck")
         assertEquals(list.menu, still.next.menu)
         assertFalse(still.menuRebuilt)
-        // Saudação e número fora da lista continuam sendo "não entendi".
-        assertEquals(1, reply(menu, "bom dia").next.invalidCount)
+        // Número fora da lista continua sendo "não entendi"; saudação tem resposta própria (SmallTalkTest).
+        assertEquals(0, reply(menu, "bom dia").next.invalidCount)
         assertEquals(1, reply(menu, "7").next.invalidCount)
         assertEquals(1, reply(menu, "77").next.invalidCount)
         // Número que alguma lista usa nunca é procurado, mesmo com produto que o traz no nome.

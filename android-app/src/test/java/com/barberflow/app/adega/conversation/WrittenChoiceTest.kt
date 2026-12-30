@@ -10,7 +10,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** O cliente escreve a opção ("fardo gelada") na pergunta de embalagem e temperatura (0.4.58). */
+/** O cliente escreve a opção ("fardo gelada") na pergunta de embalagem e temperatura (0.4.59). */
 class WrittenChoiceTest {
     private var keys = 0
     private val machine = OrderStateMachine { "escrita-${++keys}" }

@@ -32,7 +32,7 @@ Pedido do dono (29/12/2026): o cliente escreve o nome do produto ou vê o catál
 - A hora do envio fica em `nextAttemptAt` da linha `SENT` da fila, que não tem próxima tentativa: o banco não muda.
 - O "sim" também passa pelas travas do `1`: preço ou estoque que mudou.
 - "Sim", "lata" ou o mesmo nome nas telas de embalagem e temperatura não escolhem: a pergunta volta. Nome desconhecido ali avisa que não achou e mantém a tela, sem contar erro.
-- Saudação junto do pedido ("boa noite, tem cerveja?") sai da busca.
+- Saudação junto do pedido ("boa noite, tem cerveja?") sai da busca. Sozinha, tem resposta própria desde a 0.4.61 (`roteiro-conversa.md`).
 
 ## Tipo de produto
 O nome da categoria é da loja e pode juntar assuntos ("Refrigerantes e Águas"). As palavras dela, sem "e", "de", "com", são os tipos.
@@ -129,7 +129,7 @@ Casos mandados pelo Rango (na mesma tabela):
 ## Medir
 Respostas até fechar, por nome e por menu, com 1, 3 e 6 itens, cliente novo e conhecido, no mesmo roteiro de `OrderReplyCountTest`.
 
-## Opção escrita na pergunta de embalagem e temperatura (0.4.58)
+## Opção escrita na pergunta de embalagem e temperatura (0.4.59)
 
 Código: `WrittenChoice.kt`; casos: `WrittenChoiceTest.kt`. Vale só nas telas de embalagem e temperatura, e só quando o texto não é um número.
 

@@ -201,13 +201,26 @@ class OrderStateMachine(
 
         // 7. Tempo esgotado (limpa rascunho e zera minorThisSession).
         if (ctx.timedOut) {
-            return handleTimeout(state, ctx)
+            val menu = handleTimeout(state, ctx)
+            // Pedido abandonado: o aviso de que ele recomeçou do zero vem antes de qualquer produto.
+            if (state.cart.isNotEmpty()) return menu
+            val names = ctx.catalog.products.filter { it.active }.map { it.name }
+            return searchFromFirstMessage(menu.next, withoutGreeting(input, splitSmallTalk(input.text, names)), ctx) ?: menu
         }
 
         // A tela do passo atual não chegou: nada do que o cliente mandou escolhe, grava ou conta erro. Comandos, mídia e tempo
         // esgotado já passaram acima; com a loja fechada só os passos que rodam mesmo fechada são reapresentados.
         if (screenLost && (ctx.storeStatus.open || state.step.runsWithStoreClosed())) {
             return representScreen(state, ctx)
+        }
+
+        // Só cumprimento, "obrigado" ou "tchau": nunca é produto, nome, endereço nem confirmação. Responde curto e mostra a tela.
+        val searches = state.step in SEARCH_STEPS
+        val talk = splitSmallTalk(input.text, if (searches) ctx.catalog.products.filter { it.active }.map { it.name } else emptyList())
+        if (talk.kind != null && talk.rest.isEmpty() && state.step.answersAScreen() &&
+            (ctx.storeStatus.open || state.step.runsWithStoreClosed())
+        ) {
+            return handleSmallTalk(state, talk.kind, ctx)
         }
 
         // Confirmação LGPD precisa funcionar mesmo com a loja fechada.
@@ -233,16 +246,17 @@ class OrderStateMachine(
         }
 
         // 9. Passo atual.
+        val named = withoutGreeting(input, talk)
         return when (state.step) {
-            OrderStep.START -> handleStart(state, ctx)
+            OrderStep.START -> handleStart(state, ctx).let { searchFromFirstMessage(it.next, named, ctx) ?: it }
             OrderStep.ASK_NAME -> handleAskName(state, input, ctx)
             OrderStep.ASK_AGE_18 -> handleAskAge18(state, input, ctx)
-            OrderStep.MAIN_MENU -> handleMainMenu(state, input, ctx)
-            OrderStep.CATEGORY -> handleCategory(state, input, ctx)
-            OrderStep.PRODUCT -> handleProduct(state, input, normalized, ctx)
-            OrderStep.VARIANT -> handleVariant(state, input, normalized, ctx)
-            OrderStep.TEMPERATURE -> handleTemperature(state, input, normalized, ctx)
-            OrderStep.CART -> handleCart(state, input, normalized, ctx)
+            OrderStep.MAIN_MENU -> handleMainMenu(state, named, ctx)
+            OrderStep.CATEGORY -> handleCategory(state, named, ctx)
+            OrderStep.PRODUCT -> handleProduct(state, named, normalized, ctx)
+            OrderStep.VARIANT -> handleVariant(state, named, normalized, ctx)
+            OrderStep.TEMPERATURE -> handleTemperature(state, named, normalized, ctx)
+            OrderStep.CART -> handleCart(state, named, normalized, ctx)
             OrderStep.QUANTITY -> handleQuantity(state, input, normalized, ctx)
             OrderStep.RETURNABLE_BOTTLE -> OrderCheckout.handleReturnableBottle(state, input, normalized, ctx)
             OrderStep.REPEAT_ADDRESS -> OrderCheckout.handleRepeatAddress(state, input, ctx)
@@ -253,7 +267,14 @@ class OrderStateMachine(
             OrderStep.PAYMENT -> OrderCheckout.handlePayment(state, input, normalized, ctx, newOrderKey)
             OrderStep.CHANGE -> OrderCheckout.handleChange(state, input, normalized, ctx, newOrderKey)
             OrderStep.REVIEW -> OrderCheckout.handleReview(state, input, ctx, newOrderKey)
-            OrderStep.COMPLETE -> handleComplete(state, ctx)
+            OrderStep.COMPLETE -> handleComplete(state, ctx).let { menu ->
+                when {
+                    talk.kind == null || talk.rest.isNotEmpty() -> searchFromFirstMessage(menu.next, named, ctx) ?: menu
+                    talk.kind != SmallTalkKind.GREETING && menu.reply is OrderReply.MainMenu ->
+                        menu.copy(reply = OrderReply.WithSmallTalk(talk.kind, menu.reply))
+                    else -> menu
+                }
+            }
             OrderStep.LGPD_CONFIRM -> handleLgpdConfirm(state, input, ctx)
             OrderStep.HANDOFF -> OrderDecision.Reply(next = state, reply = null)
         }
@@ -273,6 +294,21 @@ class OrderStateMachine(
         } else {
             state
         }
+
+    /**
+     * Mesma tela de agora, sem escolher, gravar nem contar erro. Pesa como busca sem número: outro robô que só cumprimenta
+     * também tem de parar.
+     */
+    private fun handleSmallTalk(state: OrderConversationState, kind: SmallTalkKind, ctx: OrderTurnContext): OrderDecision.Reply {
+        val weight = state.softErrorCount + 2
+        if (weight > MAX_SEARCH_WEIGHT) return loopBreaker(state, ctx)
+        val shown = statusCurrentScreen(state, ctx)
+        if (shown.next.step == OrderStep.HANDOFF) return shown
+        return shown.copy(
+            next = shown.next.copy(invalidCount = state.invalidCount, softErrorCount = weight, mediaCount = 0),
+            reply = shown.reply?.let { OrderReply.WithSmallTalk(kind, it) },
+        )
+    }
 
     private fun handleStatus(state: OrderConversationState, ctx: OrderTurnContext): OrderDecision.Reply {
         val openOrders = openOrdersNewestFirst(ctx.openOrders)
@@ -2771,10 +2807,17 @@ internal fun OrderReply.showsWhatToAnswer(step: OrderStep): Boolean = when (this
     is OrderReply.AskChange, is OrderReply.ChangeTooLow, is OrderReply.ChangeInvalid, is OrderReply.Review,
     is OrderReply.PriceChangedConfirm, is OrderReply.StockShortageConfirm, is OrderReply.OrderConfirmed,
     is OrderReply.StoreClosed, is OrderReply.AlcoholCutoffMidOrder, is OrderReply.OpenOrdersLimit,
-    is OrderReply.WithOpenOrderNotice, is OrderReply.WithSearchNotice, is OrderReply.OrderStatusNoneClosed,
+    is OrderReply.WithOpenOrderNotice, is OrderReply.WithSearchNotice, is OrderReply.WithSmallTalk,
+    is OrderReply.OrderStatusNoneClosed,
     is OrderReply.LgpdConfirm,
     is OrderReply.LgpdDeleted, is OrderReply.LgpdKept, is OrderReply.HandoffHuman, is OrderReply.LoopBreakerHandoff -> true
 }
+
+/** Passos em que o texto do cliente pode ser um nome de produto (ou uma opção dele). */
+private val SEARCH_STEPS = setOf(
+    OrderStep.START, OrderStep.COMPLETE, OrderStep.MAIN_MENU, OrderStep.CATEGORY, OrderStep.PRODUCT, OrderStep.VARIANT,
+    OrderStep.TEMPERATURE, OrderStep.CART,
+)
 
 /** Passos que respondem mesmo com a loja fechada: o APAGAR e o cadastro. */
 internal fun OrderStep.runsWithStoreClosed(): Boolean =

@@ -165,6 +165,23 @@ internal fun askAgain(state: OrderConversationState, ctx: OrderTurnContext): Ord
     return shown.copy(next = shown.next.copy(invalidCount = state.invalidCount, softErrorCount = weight, mediaCount = 0))
 }
 
+/** O que a busca procura: sem o cumprimento, a não ser que sobre um número ou um "sim", que só valem escritos sozinhos. */
+internal fun withoutGreeting(input: OrderInput, talk: SmallTalk): OrderInput =
+    if (talk.kind == null || talk.rest.isEmpty() || parseMenuNumber(talk.rest) != null || isClearYes(talk.rest)) {
+        input
+    } else {
+        input.copy(text = talk.rest)
+    }
+
+/** Primeira mensagem que já diz o produto ("opa, tem skol?"): abre ele direto. `null` = segue o menu de sempre. */
+internal fun searchFromFirstMessage(menu: OrderConversationState, input: OrderInput, ctx: OrderTurnContext): OrderDecision.Reply? {
+    if (menu.step != OrderStep.MAIN_MENU || parseMenuNumber(input.text) != null) return null
+    val search = ProductSearch(withoutSmallTalk(recognizedProductQuery(input.text), ctx), ctx, includeAlcohol = true)
+    // Na dúvida, o menu: a primeira mensagem pode não ser para o robô.
+    if (search.found.isEmpty() || search.match is NameMatch.Maybe) return null
+    return searchByName(menu, input, ctx)
+}
+
 private fun searchScreen(
     state: OrderConversationState,
     ctx: OrderTurnContext,

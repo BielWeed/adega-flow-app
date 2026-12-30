@@ -353,6 +353,17 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
             joinBlocks(searchNoticeText(reply.notice), if (listOnly) options(reply.inner) else format(reply.inner))
         }
 
+        is OrderReply.WithSmallTalk -> when (reply.inner) {
+            // Já começam com "Oi": outra linha repetiria o cumprimento.
+            is OrderReply.AskName -> format(reply.inner)
+            is OrderReply.MainMenu -> if (reply.kind == SmallTalkKind.GREETING) {
+                format(reply.inner)
+            } else {
+                joinBlocks(smallTalkText(reply.kind), "Se quiser mais alguma coisa, é só escolher:", options(reply.inner))
+            }
+            else -> joinBlocks(smallTalkText(reply.kind), format(reply.inner))
+        }
+
         is OrderReply.OrderStatusReply -> formatOrderStatus(reply)
 
         OrderReply.OrderStatusNone -> joinBlocks(
@@ -651,6 +662,7 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
         is OrderReply.OpenOrdersLimit -> OPEN_ORDERS_LIMIT_OPTIONS
         is OrderReply.WithOpenOrderNotice -> options(reply.inner)
         is OrderReply.WithSearchNotice -> options(reply.inner)
+        is OrderReply.WithSmallTalk -> options(reply.inner)
 
         is OrderReply.OrderStatusReply -> statusHint(reply)
         OrderReply.OrderStatusNone -> MAIN_MENU_OPTIONS
@@ -1169,6 +1181,12 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
         } else {
             truncateWithEllipsis("${items.size} itens", maxChars)
         }
+    }
+
+    private fun smallTalkText(kind: SmallTalkKind): String = when (kind) {
+        SmallTalkKind.GREETING -> "*Oi!* Estou por aqui.${suffix(" 🍻")}"
+        SmallTalkKind.THANKS -> "Por nada!${suffix(" 🍻")}"
+        SmallTalkKind.GOODBYE -> "Até mais!${suffix(" 🍻")}"
     }
 
     private fun searchNoticeText(notice: SearchNotice): String = when (notice) {

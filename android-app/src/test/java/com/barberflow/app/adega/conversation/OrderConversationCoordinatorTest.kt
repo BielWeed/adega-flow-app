@@ -450,6 +450,20 @@ class OrderConversationCoordinatorTest {
         assertNull(db.dao().outboxMessage("reply:addr-2"))
     }
 
+    @Test
+    fun `thanks right after the address is not part of it`() = runBlocking<Unit> {
+        seedClient()
+        val coord = coordinator()
+        advanceToAddressText(coord)
+        coord.process(turn("Rua B, 45", eventId = "addr-1"), preservePendingPrompt = true)
+
+        for ((index, text) in listOf("obrigado", "boa noite", "opa", "portão azul").withIndex()) {
+            coord.process(turn(text, eventId = "more-$index", now = baseNow + 1_000L * (index + 1)), preservePendingPrompt = true)
+        }
+
+        assertEquals("Rua B, 45, portão azul", requireNotNull(RoomOrderSessionStore(db).load(chat)).state.address)
+    }
+
     /** A dona ligou "É retirada na loja" enquanto o cliente digitava a rua: nada do que ele mandar vira endereço. */
     @Test
     fun `burst after the option became pickup is never joined to the address`() = runBlocking<Unit> {

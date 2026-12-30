@@ -369,6 +369,9 @@ sealed interface OrderReply {
     /** Tela aberta por um nome de produto escrito pelo cliente, com a pergunta ou o aviso da busca no topo. */
     data class WithSearchNotice(val notice: SearchNotice, val inner: OrderReply) : OrderReply
 
+    /** O cliente só cumprimentou, agradeceu ou se despediu: uma linha curta de volta e a tela em que a conversa está. */
+    data class WithSmallTalk(val kind: SmallTalkKind, val inner: OrderReply) : OrderReply
+
     /** Resposta ao comando STATUS com pedido encontrado (`order_status`). */
     data class OrderStatusReply(
         val orderNumber: Int,

@@ -349,6 +349,7 @@ private fun parseMoneyTokenToCents(token: String): Long? {
  * termos típicos de pedido/cardápio, votos de festa e o começo de quem já diz o que quer, para não gravar uma frase como nome.
  */
 internal fun parseOrderClientName(text: String): String? {
+    if (isSmallTalk(text)) return null
     val parsed = parseClientName(text) ?: return null
     val normalized = trimStartToFirstLetter(normalizeCommand(parsed))
     if (ADEGA_REJECTED_NAME_PREFIXES.any { prefix ->

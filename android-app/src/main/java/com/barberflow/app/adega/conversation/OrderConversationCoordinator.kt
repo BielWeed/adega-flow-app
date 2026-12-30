@@ -305,7 +305,8 @@ class OrderConversationCoordinator(
                 val addition = stripIgnoredNameProbeCodePoints(turn.body)
                     .replace(SEARCH_WHITESPACE, " ")
                     .trimUnicodeSpaces()
-                if (addition.isNotEmpty()) {
+                // "Rua X, 10" e em seguida "obrigado": não faz parte do endereço.
+                if (addition.isNotEmpty() && !isSmallTalk(addition)) {
                     val mergedAddress = takeCodePointsSafe("${state.address}, $addition", OrderRules.MAX_TEXT_CHARS)
                     runner.saveSession(
                         conversationId = turn.conversationId,
