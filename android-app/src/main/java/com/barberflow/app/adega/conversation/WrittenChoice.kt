@@ -89,7 +89,8 @@ private fun size(number: String, unit: String): String? = UNITS[unit]?.let { (ba
     "#" + BigDecimal(number.replace(',', '.')).multiply(BigDecimal(factor)).stripTrailingZeros().toPlainString() + base
 }
 
-private fun bare(number: String): String = "n" + (number.toBigDecimalOrNull()?.stripTrailingZeros()?.toPlainString() ?: number)
+/** "0,0" e "0.0" são o mesmo número. */
+private fun bare(number: String): String = "n" + (number.replace(',', '.').toBigDecimalOrNull()?.stripTrailingZeros()?.toPlainString() ?: number)
 
 /** As palavras de uma opção. "Sem gás" vira "sem:gas", para "com gás" nunca achar a sem gás, nem o contrário. */
 private class OptionWords(label: String, temperature: Temperature) {
@@ -178,7 +179,7 @@ internal fun matchWrittenOption(
     val known = options.flatMap { it.all }.toSet()
     val labelNumbers = options.flatMap { it.numbers }.toSet()
     val ownName = signature(productName)
-    val names = otherNames.flatMap(::words).map(::canonical).toSet()
+    val names = otherNames.flatMap(::words).map { if (isNumber(it)) bare(it) else canonical(it) }.toSet()
     val optionWords = PACKAGE_WORDS + TEMPERATURE_WORDS + "long" +
         otherLabels.flatMap(::words).filterNot { isNumber(it) || it in FILLERS || it == WITHOUT }.map(::canonical).filterNot { it in names }
 
@@ -208,6 +209,8 @@ internal fun matchWrittenOption(
                 val sized = next?.let { size(word, it) }
                 val number = word.toIntOrNull()
                 val leading = wanted.isEmpty() && quantity == null && list.getOrNull(i - 1) !in setOf("com", "c", "de")
+                // "Heineken 0,0 geladas" e "8 anos": número zero, quebrado ou depois do nome é do nome, nunca quantidade.
+                val amount = number != null && number >= 1 && nameWords.isEmpty()
                 val after = list.drop(i + 1).firstOrNull { it !in FILLERS }
                 when {
                     sized != null -> {
@@ -215,15 +218,15 @@ internal fun matchWrittenOption(
                         i++
                     }
                     // "2 fardos gelados": quantidade. Se o número também está num rótulo ("12 latas" e "Fardo c/ 12"), pode ser um ou outro.
-                    leading && number != null && after != null && canonical(after) in PACKAGE_WORDS ->
+                    leading && number != null && number >= 1 && after != null && canonical(after) in PACKAGE_WORDS ->
                         if (bare(word) in labelNumbers) unclearNumber = true else {
-                            quantity = number.takeIf { it >= 1 }
+                            quantity = number
                             counted = canonical(after)
                         }
                     // "12 geladas" pode ser doze unidades: a quantidade é perguntada depois.
-                    leading && after in PLURAL_TEMPERATURES -> extraNumber = true
-                    leading && number != null && number <= MAX_SMALL_NUMBER && bare(word) !in known -> extraNumber = true
-                    bare(word) !in known && (word in names || bare(word) in ownName) -> nameWords += bare(word)
+                    leading && amount && after in PLURAL_TEMPERATURES -> extraNumber = true
+                    leading && amount && number!! <= MAX_SMALL_NUMBER && bare(word) !in known -> extraNumber = true
+                    bare(word) !in known && (nameWords.isNotEmpty() || bare(word) in names || bare(word) in ownName) -> nameWords += bare(word)
                     else -> wanted += bare(word)
                 }
             }
@@ -252,15 +255,16 @@ internal fun matchWrittenOption(
         (word.length >= MIN_SLIP_LETTERS && ownName.any { it.length >= MIN_SLIP_LETTERS && oneSlip(word, it) })
     if (!nameWords.all(::ofThisName)) return WrittenMatch.NotAboutOptions
     // As palavras do nome sozinhas e o texto inteiro: em "2 fardos de coca" o 2 acharia a "Coca 2 L".
-    if (!fullName && !(onlyThisProduct(nameWords.joinToString(" ") { it.replace(':', ' ') }) && onlyThisProduct(text))) return WrittenMatch.NotAboutOptions
+    if (!fullName && !(onlyThisProduct(nameWords.joinToString(" ") { if (NAME_NUMBER.matches(it)) it.drop(1) else it.replace(':', ' ') }) && onlyThisProduct(text))) return WrittenMatch.NotAboutOptions
     if (doubt) return WrittenMatch.Options(emptyList())
     val matching = options.indices.filter { options[it].all.containsAll(wanted) }
     // Com nome no texto e nenhuma opção assim ("skol latão"), pode ser outro produto: quem responde é a busca.
     if (matching.isEmpty() && nameWords.isNotEmpty()) return WrittenMatch.NotAboutOptions
     // "Lata gelada" é a lata, não o fardo de latas; já "12 latas" pode ser qualquer um dos dois.
     val direct = matching.filter { options[it].packaging in wanted }
-    // "3 latas" onde só há fardo de latas: nem a opção é certa.
-    if (quantity != null && direct.isEmpty()) return WrittenMatch.Options(emptyList())
+    // "Lata gelada" ou "3 latas" onde só há fardo de latas: nem a opção é certa.
+    val onlyInside = !unclearNumber && direct.isEmpty() && wanted.any { it in PACKAGE_WORDS } && wanted.none(NAME_NUMBER::matches)
+    if (direct.isEmpty() && (quantity != null || onlyInside)) return WrittenMatch.Options(emptyList())
     // Só vai junto a quantidade sem dúvida: um número só, nome inteiro ou nenhum, e sem jeito de pergunta ("tem 2 fardos?").
     val clear = !unclearNumber && !extraNumber && fullName && '?' !in text && list.none { it in ASKING } && direct.all { options[it].counts(counted) }
     return WrittenMatch.Options(if (unclearNumber || direct.isEmpty()) matching else direct, quantity.takeIf { clear })
@@ -268,6 +272,9 @@ internal fun matchWrittenOption(
 
 private val ASKING = setOf("um", "uma", "tem")
 private const val MIN_SLIP_LETTERS = 5
+
+/** Número já normalizado por [bare]. */
+private val NAME_NUMBER = Regex("n\\d.*")
 
 private fun signature(name: String): Set<String> = OptionWords(name, Temperature.NONE).all
 

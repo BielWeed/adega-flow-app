@@ -221,6 +221,29 @@ class WrittenChoiceTest {
     }
 
     @Test
+    fun `a number that belongs to a name is never dropped`() {
+        val beer = menuOf("Heineken|Long neck;Fardo com 12", "Heineken 0.0|Long neck;Fardo com 12")
+        val onlyBeer = menuOf("Heineken|Long neck;Fardo com 12", "Skol|Unidade")
+        val whisky = menuOf("Ballantines 12 anos|Garrafa 1 L;Garrafa 750 ml", "Skol|Unidade")
+        for (zero in listOf("0.0", "0,0")) for (text in listOf("heineken $zero geladas", "2 heineken $zero geladas", "heineken $zero gelada")) {
+            assertFalse(text, reply(ask("p0", beer), text, beer).next.let { it.step == OrderStep.QUANTITY && it.selectedProductId == "p0" })
+            assertEquals(text, OrderStep.VARIANT, reply(ask("p0", onlyBeer), text, onlyBeer).next.step)
+        }
+        assertEquals("p1", reply(ask("p0", beer), "heineken 0,0 geladas", beer).next.selectedProductId)
+        for (text in listOf("ballantines 8 anos natural", "ballantines 8 anos 750ml natural", "ballantines 8 anos naturais")) {
+            assertEquals(text, OrderStep.VARIANT, reply(ask("p0", whisky), text, whisky).next.step)
+        }
+        assertEquals(OrderStep.QUANTITY, reply(ask("p0", whisky), "ballantines 12 anos 750ml natural", whisky).next.step)
+        assertEquals(5, reply(ask("p0", onlyBeer), "heineken 5 fardos gelados", onlyBeer).next.cart.single().quantity)
+    }
+
+    @Test
+    fun `a can is not the pack of cans`() {
+        val packs = menuOf("Skol|Garrafa 600 ml;Fardo c/ 12 latas")
+        assertEquals(OrderStep.VARIANT, reply(ask("p0", packs), "lata gelada", packs).next.step)
+    }
+
+    @Test
     fun `half a case or two packs in the label still ask how many`() {
         for ((label, text) in listOf(
             "Meia caixa" to "5 caixas geladas", "Meio fardo" to "5 fardos gelados", "2 fardos com 12" to "5 fardos gelados",
