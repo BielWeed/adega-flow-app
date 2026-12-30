@@ -199,6 +199,46 @@ class WrittenChoiceTest {
     }
 
     @Test
+    fun `a version the store does not have never becomes the one on the screen`() {
+        val absent = listOf(
+            "Coca-Cola" to listOf("coca zero", "coca diet", "coca light", "coca cola zero"),
+            "Heineken" to listOf("heineken zero", "heineken sem alcool", "heineken 0.0"),
+            "Água sem gás" to listOf("água com gás", "agua tonica"),
+            "Água com gás" to listOf("água sem gás"),
+            "Vinho Tinto Suave" to listOf("vinho branco", "vinho tinto seco"),
+        )
+        for ((name, others) in absent) {
+            val ctx = menuOf("Skol|Unidade", "$name|Garrafa 500 ml;Fardo com 6")
+            for (other in others) for (text in listOf("fardo de $other gelado", "$other fardo gelado", "5 fardos de $other gelados")) {
+                val next = reply(ask("p1", ctx), text, ctx).next
+                assertTrue("[$name] $text", next.step != OrderStep.QUANTITY && next.cart.isEmpty())
+            }
+        }
+        for ((name, text) in listOf("Coca-Cola" to "fardo de coca gelado", "Heineken" to "fardo heinekem gelado")) {
+            val ctx = menuOf("Skol|Unidade", "$name|Garrafa 500 ml;Fardo com 6")
+            assertEquals(text, OrderStep.QUANTITY, reply(ask("p1", ctx), text, ctx).next.step)
+        }
+    }
+
+    @Test
+    fun `half a case or two packs in the label still ask how many`() {
+        for ((label, text) in listOf(
+            "Meia caixa" to "5 caixas geladas", "Meio fardo" to "5 fardos gelados", "2 fardos com 12" to "5 fardos gelados",
+            "Kit 2 fardos" to "5 fardos gelados", "Fardo duplo" to "5 fardos gelados",
+        )) {
+            val ctx = menuOf("Skol|Lata;$label")
+            assertTrue(label, reply(ask("p0", ctx), text, ctx).next.cart.isEmpty())
+        }
+        for ((label, text) in listOf(
+            "Fardo com 12" to "5 fardos gelados", "Fardo c/ 12 latas" to "5 fardos gelados", "Caixa com 24" to "5 caixas geladas",
+            "Long neck cx 24" to "5 caixas geladas", "Fardo com 12" to "3 fardos gelados",
+        )) {
+            val ctx = menuOf("Skol|Lata;$label")
+            assertEquals(label, text.first().digitToInt(), reply(ask("p0", ctx), text, ctx).next.cart.single().quantity)
+        }
+    }
+
+    @Test
     fun `cans are never counted as packs of cans`() {
         for (label in listOf("Fd 12 latas", "Pct 12 latas", "Engradado 12 latas", "Lata 350 ml (fardo c/ 12)", "12 latas", "Kit latas")) {
             val ctx = menuOf("Skol|Garrafa 600 ml;$label")
