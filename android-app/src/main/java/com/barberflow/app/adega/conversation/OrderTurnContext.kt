@@ -39,7 +39,8 @@ data class OrderTurnContext(
     /**
      * true quando o passo é REVIEW e o resumo da chave atual (`reviewOutboxId`) NÃO consta como
      * SENT/UNCERTAIN na outbox (cancelado, falhou, ainda pendente ou estado antigo sem id). Aí o "1"
-     * reabre o resumo em vez de gravar: o pedido só nasce de um resumo que saiu para o cliente.
+     * reabre o resumo em vez de gravar: o pedido só nasce de um resumo que saiu para o cliente. Também é true
+     * quando, depois do resumo, o cliente mandou algo que ficou sem resposta.
      */
     val reviewUndelivered: Boolean = false,
     /**

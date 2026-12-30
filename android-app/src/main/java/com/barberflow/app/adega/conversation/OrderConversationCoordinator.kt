@@ -15,6 +15,7 @@ import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.ConversationPreferencesEntity
 import com.barberflow.app.data.InboundEventEntity
 import com.barberflow.app.data.OutboxEntity
+import com.barberflow.app.data.OUTBOX_LEFT_BEHIND
 import com.barberflow.app.data.mayHaveArrived
 import com.barberflow.app.messaging.FUTURE_GENERATION_TOLERANCE_MS
 import com.barberflow.app.messaging.InboundConversationCoordinator
@@ -365,12 +366,16 @@ class OrderConversationCoordinator(
         val answersReview = lastReceived != null && lastReceived.state == "SENT" &&
             lastReceived.id == stored?.state?.reviewOutboxId &&
             lastReceived.nextAttemptAt > 0L && turn.sentAt >= lastReceived.nextAttemptAt
-        // Depois do resumo o cliente mandou outra coisa ("tira uma cerveja") e a resposta dela não saiu, ou só saiu depois de
-        // ele escrever esta: nem o "ok" nem o 1 fecham o pedido sem a mudança. O resumo volta, e o próximo confirma.
-        val latest = dao.outboxForConversation(turn.conversationId, OUTBOX_HISTORY_LIMIT).firstOrNull()
-        val unansweredSinceReview = stored?.state?.step == OrderStep.REVIEW && latest != null &&
-            latest.id != stored.state.reviewOutboxId && latest.id.startsWith(REPLY_ID_PREFIX) &&
-            (!latest.mayHaveArrived() || (latest.state == "SENT" && turn.sentAt < latest.nextAttemptAt))
+        // Depois do resumo o cliente mandou outra coisa ("tira uma cerveja") e ela ficou sem resposta, ou a resposta só saiu depois
+        // de ele escrever esta: nem o "ok" nem o 1 fecham o pedido sem a mudança. O resumo volta, e o próximo confirma.
+        // A confirmação de outro pedido, ainda na fila, não responde a mudança nenhuma.
+        val latest = dao.outboxForConversation(turn.conversationId, OUTBOX_HISTORY_LIMIT)
+            .firstOrNull { it.id.startsWith(REPLY_ID_PREFIX) && !it.deduplicationKey.startsWith(CONFIRMATION_DEDUP_PREFIX) }
+        val unansweredSinceReview = stored?.state?.step == OrderStep.REVIEW && latest != null && when {
+            latest.state == "SENT" && latest.nextAttemptAt == OUTBOX_LEFT_BEHIND -> true
+            latest.id == stored.state.reviewOutboxId -> false
+            else -> !latest.mayHaveArrived() || (latest.state == "SENT" && turn.sentAt < latest.nextAttemptAt)
+        }
         // Aviso "loja fechada" só silencia a conversa se a mensagem dele SAIU; senão o próximo turno repete o aviso.
         val closedNoticeDelivered = stored != null &&
             stored.state.closedNoticeOutboxId.let { id ->

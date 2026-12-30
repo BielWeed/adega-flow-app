@@ -29,6 +29,9 @@ data class InboundEventEntity(@PrimaryKey val eventKey: String, val receivedAt: 
  */
 const val OUTBOX_ACKNOWLEDGED_UNCERTAIN: Long = -1L
 
+/** `nextAttemptAt` da linha que saiu e depois da qual o cliente mandou algo que o robô viu e não respondeu. */
+const val OUTBOX_LEFT_BEHIND: Long = -2L
+
 /** Cliente ainda ligado à conversa já foi anonimizado pelo APAGAR. */
 private const val CLIENT_ANONYMIZED_FOR_OUTBOX_SQL =
     "EXISTS (SELECT 1 FROM messaging_bindings b JOIN clients c ON c.id = b.clientId " +
@@ -269,6 +272,9 @@ interface AppDao {
     @Query("UPDATE outbox SET state=:state, body=$CLEAR_BODY_ON_FINISH_SQL WHERE id=:id AND state='UNCERTAIN'") suspend fun finishOutbox(id: String, state: String)
     /** Linha que saiu não tem próxima tentativa: a coluna passa a guardar a hora do envio (0 = versão antiga, não se sabe). */
     @Query("UPDATE outbox SET nextAttemptAt=:at WHERE id=:id AND state='SENT'") suspend fun recordOutboxSentAt(id: String, at: Long)
+    /** O cliente escreveu em [writtenAt] algo que ficou sem resposta: confirmar depois disso não vale para o que saiu antes. */
+    @Query("UPDATE outbox SET nextAttemptAt=$OUTBOX_LEFT_BEHIND WHERE conversationId=:id AND state='SENT' AND nextAttemptAt BETWEEN 0 AND :writtenAt")
+    suspend fun leaveOutboxBehind(id: String, writtenAt: Long)
     @Query("UPDATE outbox SET state='FAILED', nextAttemptAt=$OUTBOX_ACKNOWLEDGED_UNCERTAIN, body=$CLEAR_BODY_ON_CANCEL_SQL WHERE state='UNCERTAIN'")
     suspend fun acknowledgeUncertainOutbox(): Int
 }
