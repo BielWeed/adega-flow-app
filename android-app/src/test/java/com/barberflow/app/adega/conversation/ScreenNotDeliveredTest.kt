@@ -756,7 +756,7 @@ class ScreenNotDeliveredTest {
         clockMs += 31 * 60_000L
         val expired = turn(late, "2")
         assertEquals(OrderStep.MAIN_MENU, state(late).step)
-        assertTrue(expired.reply.orEmpty(), expired.reply.orEmpty().contains("recomeçamos"))
+        assertTrue(expired.reply.orEmpty(), expired.reply.orEmpty().contains("começamos do início"))
 
         val closed = newChat()
         say(closed, "Oi")
