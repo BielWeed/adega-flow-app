@@ -128,3 +128,14 @@ Casos mandados pelo Rango (na mesma tabela):
 
 ## Medir
 Respostas até fechar, por nome e por menu, com 1, 3 e 6 itens, cliente novo e conhecido, no mesmo roteiro de `OrderReplyCountTest`.
+
+## Opção escrita na pergunta de embalagem e temperatura (0.4.58)
+
+Código: `WrittenChoice.kt`; casos: `WrittenChoiceTest.kt`. Vale só nas telas de embalagem e temperatura, e só quando o texto não é um número.
+
+- As palavras são comparadas apenas com as opções do produto da tela. Todas têm de combinar com a opção.
+- Sobrou uma: segue para a quantidade, e a tela diz qual foi entendida. Sobrou mais de uma: mostra só essas. Nenhuma: repete a lista.
+- Palavra de embalagem, tamanho ou temperatura nunca troca de produto, nem com uma letra errada. Escrever o nome de outro produto continua sendo uma busca.
+- "Lata" é a lata, não o "Fardo c/ 12 latas". Número sozinho é sempre o número da lista.
+- A quantidade só vai junto quando está colada na embalagem ("2 fardos gelados"). Se o número também está num rótulo, há dois números, é igual ao número da linha ou passa do estoque, o robô pergunta.
+- "Não", "ou" e parecidos na frase: repete a pergunta.

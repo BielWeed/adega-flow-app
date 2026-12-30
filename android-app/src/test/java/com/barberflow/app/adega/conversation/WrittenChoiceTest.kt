@@ -1,0 +1,211 @@
+package com.barberflow.app.adega.conversation
+
+import com.barberflow.app.adega.domain.CatalogSnapshot
+import com.barberflow.app.adega.domain.Category
+import com.barberflow.app.adega.domain.Product
+import com.barberflow.app.adega.domain.ProductVariant
+import com.barberflow.app.adega.domain.Temperature
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** O cliente escreve a opção ("fardo gelada") na pergunta de embalagem e temperatura (0.4.58). */
+class WrittenChoiceTest {
+    private var keys = 0
+    private val machine = OrderStateMachine { "escrita-${++keys}" }
+    private val formatter = OrderReplyFormatter(withEmojis = false)
+    private val menu = OrderConversationState(step = OrderStep.MAIN_MENU, orderKey = "k")
+
+    private val categories = listOf(Category("c1", "Cervejas", sortOrder = 1), Category("c2", "Refrigerantes e Águas", sortOrder = 2))
+    private val products = listOf(
+        Product("spaten", "c1", "Spaten", isAlcoholic = true, temperatureApplies = true, sortOrder = 1),
+        Product("skol", "c1", "Skol", isAlcoholic = true, temperatureApplies = true, sortOrder = 2),
+        Product("coca", "c2", "Coca-Cola", temperatureApplies = true, sortOrder = 1),
+        Product("agua", "c2", "Água mineral", temperatureApplies = false, sortOrder = 2),
+        Product("gelo", "c2", "Gelo", temperatureApplies = false, sortOrder = 3),
+    )
+    private val spatenUnit = ProductVariant("s1", "spaten", "Unidade", 500L, 600L, sortOrder = 1)
+    private val spatenPack = ProductVariant("s2", "spaten", "Fardo com 12", 5400L, 6000L, sortOrder = 2)
+    private val variants = listOf(
+        spatenUnit,
+        spatenPack,
+        ProductVariant("k1", "skol", "Lata 350 ml", 400L, 450L, sortOrder = 1),
+        ProductVariant("k2", "skol", "Latão 473 ml", 500L, 550L, sortOrder = 2),
+        ProductVariant("k3", "skol", "Fardo c/ 12 latas", 4500L, 5000L, sortOrder = 3),
+        ProductVariant("c1", "coca", "Lata 350 ml", 500L, 550L, sortOrder = 1),
+        ProductVariant("c2", "coca", "2 L", 1100L, 1200L, sortOrder = 2),
+        ProductVariant("a1", "agua", "Sem gás 500 ml", 300L, null, sortOrder = 1),
+        ProductVariant("a2", "agua", "Com gás 500 ml", 350L, null, sortOrder = 2),
+        ProductVariant("g1", "gelo", "5 kg", 1000L, null),
+    )
+
+    private fun ctx(variants: List<ProductVariant> = this.variants) =
+        AdegaTestFixture.context(catalog = CatalogSnapshot(categories, products, variants))
+
+    private fun ask(productId: String, ctx: OrderTurnContext = ctx()) = openVariants(menu, ctx, productId, page = 0).next
+
+    private fun reply(state: OrderConversationState, text: String, ctx: OrderTurnContext = ctx()) =
+        machine.handle(state, OrderInput(text), ctx) as OrderDecision.Reply
+
+    private fun said(decision: OrderDecision.Reply) = formatter.format(decision.reply!!)
+
+    private fun assertChosen(product: String, text: String, variant: String, temperature: Temperature) {
+        val answer = reply(ask(product), text)
+        assertEquals("$text\n${said(answer)}", OrderStep.QUANTITY, answer.next.step)
+        assertEquals(text, listOf(product, variant, temperature.name), answer.next.run { listOf(selectedProductId, selectedVariantId, selectedTemperature?.name) })
+        assertTrue(text, answer.next.cart.isEmpty())
+    }
+
+    private fun assertRepeats(state: OrderConversationState, text: String) {
+        val answer = reply(state, text)
+        assertEquals("$text\n${said(answer)}", state.menu, answer.next.menu)
+        assertEquals(text, listOf(state.step, state.selectedProductId), answer.next.run { listOf(step, selectedProductId) })
+        assertTrue(text, answer.next.cart.isEmpty())
+    }
+
+    @Test
+    fun `one option left goes to the quantity and says which one was understood`() {
+        for (text in listOf("fardo gelada", "Fardo gelado", "fardos gelados", "12 gelada", "fardo com 12 gelada", "quero o fardo gelado", "spaten fardo gelada", "fardo gelda", "gelada, fardo")) {
+            assertChosen("spaten", text, "s2", Temperature.COLD)
+        }
+        for (text in listOf("unidade natural", "uma unidade natural", "un natural")) assertChosen("spaten", text, "s1", Temperature.NATURAL)
+        for (text in listOf("lata gelada", "latinha gelada", "350 gelada", "350ml gelado", "lata 350 ml gelada")) assertChosen("skol", text, "k1", Temperature.COLD)
+        assertChosen("skol", "latão natural", "k2", Temperature.NATURAL)
+        for (text in listOf("2 litros gelada", "2l gelada", "2 L gelada")) assertChosen("coca", text, "c2", Temperature.COLD)
+        assertChosen("agua", "sem gás", "a1", Temperature.NONE)
+        assertChosen("agua", "água com gás", "a2", Temperature.NONE)
+
+        val answer = said(reply(ask("spaten"), "fardo gelada"))
+        assertTrue(answer, "Spaten · Fardo com 12 · Gelada" in answer && "60,00" in answer)
+    }
+
+    @Test
+    fun `more than one left shows only those and the numbers follow the new list`() {
+        val packs = reply(ask("spaten"), "fardo")
+        val text = said(packs)
+        assertTrue(text, "Fardo com 12" in text && "Unidade" !in text)
+        assertEquals(3, packs.next.menu.size)
+        assertTrue("número digitado antes de ver a lista nova não escolhe", packs.menuRebuilt)
+        assertEquals("s2", reply(packs.next, "2").next.selectedVariantId)
+        assertEquals(Temperature.COLD, reply(packs.next, "gelada").next.selectedTemperature)
+        // A lista curta não prende: "unidade" ainda é opção da Spaten.
+        assertEquals(Temperature.COLD, reply(packs.next, "unidade gelada").next.selectedTemperature)
+
+        val cold = reply(ask("spaten"), "gelada").next
+        assertEquals(listOf("s1", "s2"), cold.menu.dropLast(1).map { it.split("|")[1] })
+        // Doze unidades ou o fardo com 12? Pergunta.
+        assertEquals(cold.menu, reply(ask("spaten"), "12 geladas").next.menu)
+    }
+
+    @Test
+    fun `nothing that matches repeats the list and never changes the product`() {
+        for (text in listOf("lata gelada", "caixa", "fardo com 24", "600 gelada", "não quero gelada", "gelada ou natural", "gelada e natural", "unidade e fardo", "opção 2 gelada", "fardo sem")) {
+            assertRepeats(ask("spaten"), text)
+        }
+        for (text in listOf("3 litros", "com gás", "sem gás", "frado gelado", "unidade")) assertRepeats(ask("coca"), text)
+        // "2 geladas" já virou Coca de 2 L uma vez.
+        for (text in listOf("2 geladas", "quero 2 geladas", "2 gelada", "duas geladas")) {
+            val answer = reply(ask("coca"), text)
+            assertEquals(text, listOf("coca" to null, 3), listOf(answer.next.selectedProductId to answer.next.selectedVariantId, answer.next.menu.size))
+        }
+    }
+
+    @Test
+    fun `the number alone is still the number of the list`() {
+        val list = ask("spaten")
+        assertEquals("s2", reply(list, "3").next.selectedVariantId)
+        for (text in listOf("12", "9")) assertRepeats(list, text)
+    }
+
+    @Test
+    fun `a clear quantity with the package goes along and any doubt asks`() {
+        val added = reply(ask("spaten"), "2 fardos gelados")
+        assertEquals(OrderStep.CART, added.next.step)
+        assertEquals(listOf("s2", Temperature.COLD, 2), added.next.cart.single().run { listOf(variantId, temperature, quantity) })
+        assertTrue(said(added), "Anotado: 2x" in said(added))
+        assertEquals(3, reply(ask("spaten"), "três unidades geladas").next.cart.single().quantity)
+
+        // "12 latas": doze latas ou o fardo de 12? Mostra os dois.
+        val twelve = reply(ask("skol"), "12 latas geladas").next
+        assertEquals(listOf("k1", "k3"), twelve.menu.dropLast(1).map { it.split("|")[1] })
+        assertTrue(twelve.cart.isEmpty())
+
+        // "2 latas" onde só há fardo de latas não são 2 fardos, e dois números deixam dúvida.
+        val onlyPacks = ctx(variants.filter { it.id != "k1" })
+        for (text in listOf("2 latas geladas", "2 3 fardos gelados")) assertTrue(text, reply(ask("skol", onlyPacks), text, onlyPacks).next.cart.isEmpty())
+
+        // Sem embalagem, com o número num rótulo, copiado da linha da lista, ou acima do estoque: pergunta.
+        assertChosen("skol", "12 latões gelados", "k2", Temperature.COLD)
+        val coldUnitLine = ask("spaten").menu.indexOfFirst { it == "offer:spaten|s2|COLD" } + 1
+        assertChosen("spaten", "$coldUnitLine fardo gelada", "s2", Temperature.COLD)
+        val few = ctx(variants.map { if (it.id == "s2") it.copy(stockCount = 1) else it })
+        val asked = reply(ask("spaten", few), "2 fardos gelados", few)
+        assertEquals(OrderStep.QUANTITY, asked.next.step)
+        assertTrue(asked.next.cart.isEmpty())
+    }
+
+    @Test
+    fun `only what is for sale now can be written`() {
+        val noColdPack = ctx(variants.map { if (it.id == "s2") it.copy(coldInStock = false) else it })
+        val answer = reply(ask("spaten", noColdPack), "fardo gelada", noColdPack)
+        assertEquals(OrderStep.VARIANT, answer.next.step)
+        assertEquals(ask("spaten", noColdPack).menu, answer.next.menu)
+    }
+
+    @Test
+    fun `another product written here is still a search`() {
+        for (text in listOf("skol", "skol gelada", "quero skol lata")) assertEquals(text, "skol", reply(ask("spaten"), text).next.selectedProductId)
+        assertEquals("agua", reply(ask("coca"), "água com gás").next.selectedProductId)
+        assertEquals("gelo", reply(ask("spaten"), "gelo").next.menu.first().removePrefix("prod:"))
+    }
+
+    @Test
+    fun `temperature screen understands the option in a sentence`() {
+        val screen = openTemperatures(menu, ctx(), "spaten", "s2").next
+        for (text in listOf("quero gelada", "bem gelada", "fardo gelado", "geladas")) {
+            assertEquals(text, Temperature.COLD, reply(screen, text).next.selectedTemperature)
+        }
+        assertRepeats(screen, "unidade gelada")
+    }
+
+    /** Toda opção de rótulos comuns, escrita de vários jeitos: nunca outro produto, outra temperatura ou outra embalagem. */
+    @Test
+    fun `every way of writing an option reaches that option or asks`() {
+        val labels = listOf("Lata 350 ml", "Latão 473 ml", "Lata 269 ml", "Long Neck 330 ml", "Garrafa 600 ml", "Litrão 1 L", "2 L", "Unidade", "Fardo com 12", "Fardo c/ 12 latas", "Caixa com 24", "Pack 6 un", "Fardo 18 latas 350 ml")
+        val verbs = listOf("", "quero ", "quero uma ", "me vê ", "pode ser ", "spaten ")
+        var checked = 0
+        var reached = 0
+        for (a in labels) for (b in labels) {
+            if (a == b) continue
+            val ctx = ctx(listOf(spatenUnit.copy(id = "x", label = a), spatenPack.copy(id = "y", label = b)) + variants.filter { it.productId != "spaten" })
+            val screen = ask("spaten", ctx)
+            val short = a.split(" ").first().takeIf { it.first().isLetter() && it != b.split(" ").first() }
+            for ((word, wanted) in listOf("gelada" to Temperature.COLD, "gelado" to Temperature.COLD, "natural" to Temperature.NATURAL)) {
+                for (label in listOfNotNull(a, a.uppercase(), short)) for (verb in verbs) for (text in listOf("$verb$label $word", "$verb$label, $word")) {
+                    val next = reply(screen, text, ctx).next
+                    val where = "[$a | $b] $text -> ${next.step} ${next.selectedVariantId} ${next.selectedTemperature}"
+                    checked++
+                    assertEquals(where, "spaten", next.selectedProductId)
+                    assertTrue(where, next.cart.isEmpty())
+                    if (next.step == OrderStep.QUANTITY) {
+                        reached++
+                        assertEquals(where, "x" to wanted, next.selectedVariantId to next.selectedTemperature)
+                    } else {
+                        assertTrue(where, next.menu.any { it == "offer:spaten|x|${wanted.name}" })
+                    }
+                }
+            }
+        }
+        assertTrue("$reached de $checked", reached > checked * 9 / 10)
+    }
+
+    @Test
+    fun `another robot writing words also stops`() {
+        var state = ask("spaten")
+        var turns = 0
+        while (state.step == OrderStep.VARIANT && turns++ < 30) state = reply(state, if (turns % 2 == 0) "fardo" else "unidade").next
+        assertEquals(OrderStep.HANDOFF, state.step)
+        assertFalse("parou tarde demais: $turns", turns > 10)
+    }
+}

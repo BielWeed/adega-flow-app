@@ -33,7 +33,7 @@ private const val CLOSED_NOTICE_WINDOW_MS: Long = 60L * 60_000L
 private const val STATUS_MAX_ORDERS_SHOWN = 5
 
 /** Token de menu da opção numerada de voltar nas etapas de produto, embalagem e temperatura. */
-private const val BACK_TOKEN = "back"
+internal const val BACK_TOKEN = "back"
 
 /**
  * Máquina de estados pura da conversa de pedido da adega.
@@ -987,7 +987,9 @@ class OrderStateMachine(
 
     /** O que não é opção da tela pode ser o nome de um produto. */
     private fun nameOrInvalid(state: OrderConversationState, input: OrderInput, ctx: OrderTurnContext): OrderDecision.Reply =
-        searchByName(state, input, ctx) ?: invalidForCurrentStep(state, ctx)
+        chooseByWords(state, input, ctx) { next, quantity -> handleQuantity(next, OrderInput("$quantity"), "$quantity", ctx) }
+            ?: searchByName(state, input, ctx)
+            ?: invalidForCurrentStep(state, ctx)
 
     private fun handleCategory(
         state: OrderConversationState,
@@ -2982,7 +2984,7 @@ private fun listIsStale(
 internal fun currentPromptOptions(state: OrderConversationState, ctx: OrderTurnContext): String =
     OrderReplyFormatter(ctx.withEmojis).options(promptForStep(state, ctx))
 
-private fun promptForStep(state: OrderConversationState, ctx: OrderTurnContext): OrderReply = when (state.step) {
+internal fun promptForStep(state: OrderConversationState, ctx: OrderTurnContext): OrderReply = when (state.step) {
     OrderStep.START -> when {
         !ctx.customer.nameConfirmed -> OrderReply.AskName(storeDisplayName(ctx.settings))
         ctx.customer.age18ConfirmedAt == null && !state.minorThisSession -> OrderReply.AskAge18(ctx.customer.name)

@@ -135,7 +135,7 @@ class ProductSearchTurnTest {
                 assertEquals(screen.menu, state.menu)
                 assertEquals(0, state.invalidCount)
             }
-            for (word in listOf("sim", "lata", ownName)) {
+            for (word in listOf("sim", "caixa", ownName)) {
                 val same = reply(screen, word, ctx)
                 assertEquals(word, screen.step, same.next.step)
                 assertEquals(word, screen.menu, same.next.menu)
@@ -147,15 +147,15 @@ class ProductSearchTurnTest {
     @Test
     fun `cold or natural can be written with the word of the option`() {
         val screen = openTemperatures(menu, fx.context(), "p-heineken", "v-heineken-fardo").next
-        for ((word, wanted) in listOf("gelada" to Temperature.COLD, "Gelada!" to Temperature.COLD, "natural" to Temperature.NATURAL)) {
+        for ((word, wanted) in listOf("gelada" to Temperature.COLD, "Gelada!" to Temperature.COLD, "natural" to Temperature.NATURAL, "quero gelada" to Temperature.COLD)) {
             val chosen = reply(screen, word).next
             assertEquals(word, OrderStep.QUANTITY, chosen.step)
             assertEquals(word, wanted, chosen.selectedTemperature)
         }
-        for (word in listOf("quero gelada", "gelada ou natural", "12")) {
+        for (word in listOf("gelada ou natural", "não quero gelada", "12")) {
             assertEquals(word, OrderStep.TEMPERATURE, reply(screen, word).next.step)
         }
-        assertEquals(0, reply(screen, "quero gelada").next.invalidCount)
+        assertEquals(0, reply(screen, "gelada ou natural").next.invalidCount)
     }
 
     @Test
@@ -171,7 +171,9 @@ class ProductSearchTurnTest {
         val temperature = openTemperatures(menu, ctx, "p-heineken", "v-heineken-fardo").next
         for (text in amounts) {
             val onScreen = reply(temperature, text, ctx).next
-            assertEquals(text, OrderStep.TEMPERATURE, onScreen.step)
+            // "Geladas" escolhe a gelada, e a quantidade ainda é perguntada.
+            assertEquals(text, if ("geladas" in text) OrderStep.QUANTITY else OrderStep.TEMPERATURE, onScreen.step)
+            assertTrue(text, onScreen.cart.isEmpty())
             assertEquals(text, "p-heineken", onScreen.selectedProductId)
             assertEquals(text, 0, onScreen.invalidCount)
             val onMenu = reply(menu, text, ctx).next

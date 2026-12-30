@@ -13,7 +13,7 @@ import com.barberflow.app.adega.domain.Product
 private const val SEARCH_PREFIX = "busca:"
 
 /** Buscas seguidas sem o cliente escolher número: não achar pesa 2, achar pesa 1. Passou disso, é provável outro robô. */
-private const val MAX_SEARCH_WEIGHT = 8
+internal const val MAX_SEARCH_WEIGHT = 8
 
 /** As listas vão até 12 (nove itens, "Ver mais", "Ver anteriores" e voltar): até aí é opção errada; depois pode ser marca ("51"). */
 private const val MIN_BRAND_NUMBER = 13
@@ -152,7 +152,7 @@ private fun withoutSmallTalk(query: String, ctx: OrderTurnContext): String {
  * "Sim", "lata", "quero gelada" ou o mesmo nome na tela de embalagem ou temperatura: não escolhe pelo cliente nem é erro; a pergunta volta.
  * Conta como busca sem número.
  */
-private fun askAgain(state: OrderConversationState, ctx: OrderTurnContext): OrderDecision.Reply {
+internal fun askAgain(state: OrderConversationState, ctx: OrderTurnContext): OrderDecision.Reply {
     val weight = state.softErrorCount + 2
     if (weight > MAX_SEARCH_WEIGHT) return loopBreaker(state, ctx)
     val shown = sameScreen(state, ctx)
