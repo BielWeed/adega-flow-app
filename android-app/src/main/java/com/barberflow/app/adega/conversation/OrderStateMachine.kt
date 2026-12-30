@@ -221,7 +221,12 @@ class OrderStateMachine(
         val names = if (state.step in SEARCH_STEPS) registeredNames(ctx) else emptyList()
         val talk = splitSmallTalk(input.text, names)
         val only = smallTalkOnly(input.text, names, yesCounts = state.step in STEPS_WITHOUT_YES)
-        val finishing = state.step == OrderStep.CART && finishesCart(input.text)
+        val named = withoutGreeting(input, talk)
+        // "Só isso", "fechar pedido" com itens no carrinho e outra tela aberta: volta ao carrinho, onde se finaliza.
+        if (state.step in STEPS_BESIDE_THE_CART && state.cart.isNotEmpty() && ctx.storeStatus.open && isCloseOrder(named.text)) {
+            return closedByText(state, ctx) { openCart(state, state.cart, ctx, feedback = "").asRebuiltMenu() }
+        }
+        val finishing = state.step == OrderStep.CART && finishesCart(input.text, names)
         if (only != null && !finishing && state.step.answersAScreen() && (ctx.storeStatus.open || state.step.runsWithStoreClosed())) {
             return handleSmallTalk(state, only, ctx)
         }
@@ -249,11 +254,6 @@ class OrderStateMachine(
         }
 
         // 9. Passo atual.
-        val named = withoutGreeting(input, talk)
-        // "Só isso", "fechar pedido" com itens no carrinho e outra tela aberta: volta ao carrinho, onde se finaliza.
-        if (state.step in STEPS_BESIDE_THE_CART && state.cart.isNotEmpty() && isCloseOrder(named.text)) {
-            return openCart(state, state.cart, ctx, feedback = "").asRebuiltMenu()
-        }
         return when (state.step) {
             OrderStep.START -> handleStart(state, ctx).let { searchFromFirstMessage(it.next, named, ctx) ?: it }
             OrderStep.ASK_NAME -> handleAskName(state, input, ctx)
@@ -319,6 +319,22 @@ class OrderStateMachine(
             next = shown.next.copy(invalidCount = state.invalidCount, softErrorCount = weight, mediaCount = 0),
             reply = shown.reply?.let { OrderReply.WithSmallTalk(kind, it) },
         )
+    }
+
+    /**
+     * Fechou escrevendo, mas a tela seguinte ainda é o carrinho (falta para o mínimo, por exemplo): não zera os contadores e pesa como
+     * conversa curta, senão outro robô que repete a frase nunca para. Só o número zera.
+     */
+    private fun closedByText(
+        state: OrderConversationState,
+        ctx: OrderTurnContext,
+        close: () -> OrderDecision.Reply,
+    ): OrderDecision.Reply {
+        val closed = close()
+        if (closed.next.step != OrderStep.CART) return closed
+        val weight = state.softErrorCount + 2
+        if (weight > MAX_SEARCH_WEIGHT) return loopBreaker(state, ctx)
+        return closed.copy(next = closed.next.copy(invalidCount = state.invalidCount, softErrorCount = weight))
     }
 
     private fun handleStatus(state: OrderConversationState, ctx: OrderTurnContext): OrderDecision.Reply {
@@ -1487,7 +1503,10 @@ class OrderStateMachine(
         if (textCommand == "anteriores" && "prev" in state.menu) {
             return openCart(state, state.cart, ctx, feedback = "", page = (state.page - 1).coerceAtLeast(0)).asPageChangeFrom(state)
         }
-        val choice = if (finishesCart(input.text)) 1 else parseMenuNumber(input.text) ?: return nameOrInvalid(state, input, ctx)
+        if (finishesCart(input.text, registeredNames(ctx))) {
+            return closedByText(state, ctx) { handleCart(state, input.copy(text = "1"), "1", ctx) }
+        }
+        val choice = parseMenuNumber(input.text) ?: return nameOrInvalid(state, input, ctx)
         return when {
             choice == 1 -> {
                 if (state.cart.isEmpty()) {

@@ -203,6 +203,42 @@ class SmallTalkTest {
         }
     }
 
+    /** Outro robô repetindo, ou alternando, as frases que fecham o carrinho: a conversa sempre para e chama a loja. */
+    @Test
+    fun repeatingClosingWordsAlwaysReachesTheStore() {
+        val words = listOf("não", "não, obrigado", "pronto", "só isso", "fechar pedido", "opa", "valeu", "brahma", "cerveja", "xyzabc")
+        val belowMinimum = ctx.copy(settings = ctx.settings.copy(minOrderCents = 900_000L))
+        val withItems = steps.getValue("carrinho").first
+        val starts = listOf("carrinho" to withItems) +
+            listOf("categoria", "produto", "opção", "quantidade").map { it to steps.getValue(it).first.copy(cart = withItems.cart) }
+        for (context in listOf(belowMinimum, ctx)) for ((name, start) in starts) for (first in words) for (second in words) {
+            var state = start
+            var answers = 0
+            while (state.step != OrderStep.HANDOFF && answers < 40) {
+                state = reply(state, if (answers % 2 == 0) first else second, context).next
+                answers++
+            }
+            assertTrue("$name, mínimo ${context.settings.minOrderCents}: $first / $second", answers <= 12)
+        }
+    }
+
+    @Test
+    fun closingWordsBesideTheCartGoBackToIt() {
+        val withItems = steps.getValue("carrinho").first
+        for (name in listOf("categoria", "produto", "opção", "quantidade")) for (text in listOf("só isso", "fechar pedido", "ok, só isso")) {
+            val back = reply(steps.getValue(name).first.copy(cart = withItems.cart), text)
+            assertEquals("$name: $text", OrderStep.CART, back.next.step)
+            assertEquals("$name: $text", withItems.cart, back.next.cart)
+        }
+    }
+
+    @Test
+    fun aProductNamedLikeAClosingWordIsStillTheProduct() {
+        val named = twoSizes.copy(products = twoSizes.products.map { if (it.id == "p-brahma") it.copy(name = "Pronto") else it })
+        val context = fixture.context(catalog = named)
+        assertEquals("p-brahma", reply(steps.getValue("carrinho").first, "pronto", context).next.selectedProductId)
+    }
+
     @Test
     fun commandAfterAGreetingIsTheSameCommand() {
         for ((name, step) in steps) for ((text, command) in listOf(
