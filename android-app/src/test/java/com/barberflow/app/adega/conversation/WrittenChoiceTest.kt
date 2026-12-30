@@ -255,6 +255,24 @@ class WrittenChoiceTest {
     }
 
     @Test
+    fun `a number that is both in a label and in a name follows the name written`() {
+        val labels = "Garrafa 750 ml;Caixa com 12"
+        val both = menuOf("Ballantines|$labels", "Ballantines 12 anos|$labels", "Skol|Lata 350 ml;Fardo com 12", "Coca-Cola 2 L|Garrafa")
+        for (text in listOf("2 caixas de ballantines 12 naturais", "caixa de ballantines 12 natural", "caixa de balantines 12 natural")) {
+            val next = reply(ask("p0", both), text, both).next
+            assertTrue(text, next.cart.isEmpty() && next.selectedProductId != "p0")
+        }
+        val eight = menuOf("Ballantines 8 anos|$labels", "Skol|Lata")
+        for (text in listOf("caixa de ballantines 12 anos natural", "ballantines 12 anos caixa natural")) {
+            val next = reply(ask("p0", eight), text, eight).next
+            assertTrue(text, next.cart.isEmpty() && next.step != OrderStep.QUANTITY)
+        }
+        assertEquals(2, reply(ask("p1", both), "2 garrafas de ballantines 12 anos naturais", both).next.cart.single().quantity)
+        assertEquals(2, reply(ask("p2", both), "skol 2 latas geladas", both).next.cart.single().quantity)
+        assertEquals(5, reply(ask("p2", both), "skol 5 fd gelados", both).next.cart.single().quantity)
+    }
+
+    @Test
     fun `labels with two package words are understood`() {
         for ((label, text) in listOf("Garrafa long neck 330 ml" to "long neck gelada", "Lata latão 473 ml" to "latão gelado", "Garrafa litrão 1 L" to "litrão gelado")) {
             val ctx = menuOf("Skol|$label;Barril 5 L")

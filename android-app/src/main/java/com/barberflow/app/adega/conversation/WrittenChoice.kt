@@ -52,6 +52,9 @@ private val BUNDLES = setOf("fardo", "engradado", "caixa", "pack", "pacote")
 private val PLAIN_WORDS = setOf("long", "neck", "retornavel", "descartavel")
 private val PLURAL_TEMPERATURES = setOf("geladas", "gelados", "geladinhas", "geladinhos", "frias", "frios", "naturais", "quentes")
 
+private val SHORT_PACKAGES = setOf("cx", "un", "und", "unid", "fd", "pct")
+private val AGE_WORDS = setOf("ano", "anos")
+
 private val WRITTEN_NUMBERS = listOf("dois", "tres", "quatro", "cinco", "seis", "sete", "oito", "nove", "dez", "onze", "doze")
     .mapIndexed { i, word -> word to i + 2 }.toMap() + ("duas" to 2)
 
@@ -194,6 +197,11 @@ internal fun matchWrittenOption(
         .map { WRITTEN_NUMBERS[it]?.toString() ?: it }
     val wanted = LinkedHashSet<String>()
     val nameWords = LinkedHashSet<String>()
+    val signatures = otherNames.map(::signature) + listOf(ownName)
+
+    /** Algum produto tem no nome este número e tudo o que já foi escrito de nome? */
+    fun inSameName(number: String) = signatures.any { name -> number in name && nameWords.all { word -> name.any { sameWord(word, it) } } }
+
     var doubt = false
     var unclearNumber = false
     var counted: String? = null
@@ -212,11 +220,12 @@ internal fun matchWrittenOption(
                 // "Heineken 0,0 geladas" e "8 anos": número zero, quebrado ou depois do nome é do nome, nunca quantidade.
                 val amount = number != null && number >= 1 && nameWords.isEmpty()
                 val after = list.drop(i + 1).firstOrNull { it !in FILLERS }
-                // Antes de ser quantidade: é do nome? "Ballantines 12 garrafa" e "51 garrafa" pedem um produto; "heineken 5 fardos" conta.
-                val inSomeName = bare(word) in names || bare(word) in ownName
-                val plural = after?.endsWith("s") == true
-                val partOfName = leading && number != null && number > 1 && !(bare(word) in known && (plural || !inSomeName)) &&
-                    if (nameWords.isEmpty()) inSomeName && !plural && number > MAX_SMALL_NUMBER else inSomeName || !plural
+                // Antes de ser quantidade ou rótulo: é do nome? "Ballantines 12" e "51 garrafa" pedem um produto; "skol 5 fardos" conta.
+                val several = after != null && (after.endsWith("s") || after in SHORT_PACKAGES)
+                val partOfName = next in AGE_WORDS || when {
+                    nameWords.isNotEmpty() -> inSameName(bare(word)) || (leading && number != null && number > 1 && !several && bare(word) !in known)
+                    else -> leading && number != null && number > MAX_SMALL_NUMBER && !several && (bare(word) in names || bare(word) in ownName)
+                }
                 when {
                     sized != null -> {
                         wanted += sized
@@ -257,8 +266,7 @@ internal fun matchWrittenOption(
             otherNames.map(::signature).none { it.size >= ownName.size && written.containsAll(it) }
         )
     // A busca tolera palavra que não conhece; aqui não: "coca zero" sem Coca Zero no cardápio não é a Coca-Cola da tela.
-    fun ofThisName(word: String) = word in ownName ||
-        (word.length >= MIN_SLIP_LETTERS && ownName.any { it.length >= MIN_SLIP_LETTERS && oneSlip(word, it) })
+    fun ofThisName(word: String) = ownName.any { sameWord(word, it) }
     if (!nameWords.all(::ofThisName)) return WrittenMatch.NotAboutOptions
     // As palavras do nome sozinhas e o texto inteiro: em "2 fardos de coca" o 2 acharia a "Coca 2 L".
     if (!fullName && !(onlyThisProduct(nameWords.joinToString(" ") { if (NAME_NUMBER.matches(it)) it.drop(1) else it.replace(':', ' ') }) && onlyThisProduct(text))) return WrittenMatch.NotAboutOptions
@@ -283,6 +291,8 @@ private const val MIN_SLIP_LETTERS = 5
 private val NAME_NUMBER = Regex("n\\d.*")
 
 private fun signature(name: String): Set<String> = OptionWords(name, Temperature.NONE).all
+
+private fun sameWord(a: String, b: String) = a == b || (a.length >= MIN_SLIP_LETTERS && b.length >= MIN_SLIP_LETTERS && oneSlip(a, b))
 
 /** Uma letra a mais, a menos, trocada ou fora do lugar ("gelda", "frado"). */
 private fun oneSlip(a: String, b: String): Boolean {

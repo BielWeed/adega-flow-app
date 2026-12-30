@@ -282,6 +282,10 @@ class OperationalMessageProcessor(
             .filter { !it.own && routable(it) && it.eventKey !in answerableKeys }
             .map { "reply:${it.eventKey}" }
             .toSet()
+        // Mensagem antiga demais para responder ("tira uma cerveja" que chegou atrasada): o "1" de agora não confirma por cima dela.
+        batch.events.filter { !it.own && routable(it) && it.eventKey !in answerableKeys && !isEventSeen(it.eventKey) }
+            .maxOfOrNull { it.timestamp }
+            ?.let { if (snapshotCurrent()) db.dao().leaveOutboxBehind(batch.identityHash, it) }
         val batchKeys = batch.events.mapTo(HashSet()) { it.eventKey }
         val oldestAnsweredClient = if (blindActive) {
             answerableEvents.filter { !it.own && routable(it) }.minOfOrNull { it.timestamp }
@@ -959,6 +963,7 @@ class OperationalMessageProcessor(
                 newInbound = true
             }
         }
+        if (newInbound) dao.leaveOutboxBehind(ctx.batch.identityHash, Long.MAX_VALUE)
         return if (newInbound) {
             TransactionOutcome.Silent(
                 "Conversa bloqueada; o robô não responde",
@@ -1099,6 +1104,7 @@ class OperationalMessageProcessor(
                 }
             }
         }
+        if (newInbound) dao.leaveOutboxBehind(ctx.batch.identityHash, Long.MAX_VALUE)
         if (initialBinding != null) {
             when {
                 duplicateLinkedClient -> ctx.bindings.pause(ctx.batch.identityHash, now = 0L)
@@ -1187,9 +1193,7 @@ class OperationalMessageProcessor(
         val suppressedKeys = suppressedEvents.mapTo(HashSet()) { it.eventKey }
         if (suppressedKeys.isNotEmpty()) {
             if (!snapshotCurrent()) throw StaleBatchException()
-            for (event in suppressedEvents) {
-                dao.insertEvent(InboundEventEntity(event.eventKey, ctx.currentTime))
-            }
+            claimUnanswered(ctx, suppressedEvents)
             val suppressedOutboxIds = suppressedKeys.mapTo(HashSet()) { "reply:$it" }
             val cancelledRows = mutableListOf<OutboxEntity>()
             for (row in dao.pendingConfirmations(ctx.batch.identityHash)) {
@@ -1337,6 +1341,13 @@ class OperationalMessageProcessor(
         )
     }
 
+    /** O robô viu [events] e não vai responder: ficam gravadas, e a confirmação que vier depois não vale para o que já tinha saído. */
+    private suspend fun claimUnanswered(ctx: ContinueTxContext, events: List<OperationalEvent>) {
+        val dao = db.dao()
+        val fresh = events.filter { dao.insertEvent(InboundEventEntity(it.eventKey, ctx.currentTime)) != -1L }
+        if (fresh.any { !it.own && routable(it) }) dao.leaveOutboxBehind(ctx.batch.identityHash, Long.MAX_VALUE)
+    }
+
     private suspend fun claimRepeatsInTx(repeatedInbound: List<OperationalEvent>, currentTime: Long) {
         if (repeatedInbound.isEmpty()) return
         if (!snapshotCurrent()) throw StaleBatchException()
@@ -1355,9 +1366,7 @@ class OperationalMessageProcessor(
         if (!snapshotCurrent()) throw StaleBatchException()
         val dao = db.dao()
         dao.cancelPendingOutbox(ctx.batch.identityHash)
-        for (event in classified.eligibleInbound) {
-            dao.insertEvent(InboundEventEntity(event.eventKey, ctx.currentTime))
-        }
+        claimUnanswered(ctx, classified.eligibleInbound)
         claimRepeatsInTx(classified.repeatedInbound, ctx.currentTime)
         dao.saveMessagingBinding(
             initialBinding.copy(
@@ -1701,9 +1710,7 @@ class OperationalMessageProcessor(
         if ((waitingPlan != null && !waitingNeedsAction) || isLegacyHumanStep(initialSession)) {
             if (!snapshotCurrent()) throw StaleBatchException()
             cancelAllPendingInTx(ctx.batch.identityHash, collectors)
-            for (event in classified.eligibleInbound) {
-                dao.insertEvent(InboundEventEntity(event.eventKey, ctx.currentTime))
-            }
+            claimUnanswered(ctx, classified.eligibleInbound)
             claimRepeatsInTx(classified.repeatedInbound, ctx.currentTime)
             dao.saveMessagingBinding(
                 initialBinding.copy(
@@ -1731,7 +1738,7 @@ class OperationalMessageProcessor(
                 if (!snapshotCurrent()) throw StaleBatchException()
                 pauseForConversationQuota(initialBinding, ctx.currentTime)
                 cancelAllPendingInTx(ctx.batch.identityHash, collectors)
-                for (event in ctx.events) dao.insertEvent(InboundEventEntity(event.eventKey, ctx.currentTime))
+                claimUnanswered(ctx, ctx.events)
                 return EligibleInboundPrep(
                     earlyOutcome = TransactionOutcome.ConversationQuotaPaused(quota, initialBinding.automationSince),
                 )
@@ -1739,7 +1746,7 @@ class OperationalMessageProcessor(
             OperationalQuotaResult.GLOBAL_HOURLY_LIMIT -> {
                 if (!snapshotCurrent()) throw StaleBatchException()
                 cancelAllPendingInTx(ctx.batch.identityHash, collectors)
-                for (event in ctx.events) dao.insertEvent(InboundEventEntity(event.eventKey, ctx.currentTime))
+                claimUnanswered(ctx, ctx.events)
                 return EligibleInboundPrep(earlyOutcome = TransactionOutcome.GlobalQuotaPaused)
             }
             OperationalQuotaResult.REJECTED ->
