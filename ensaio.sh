@@ -54,6 +54,12 @@ if [ -s saida/antes.txt ] && cmp -s saida/antes.txt saida/depois.txt; then echo 
 confere "banco na versao 6" "$(sql 'pragma user_version')" 6
 confere "a retirada continua marcada, so nela" "$(sql 'select id from neighborhoods where isPickup <> 0')" ens-n2
 confere "banco integro" "$(sql 'pragma integrity_check')" ok
+echo "== conversa com o robo de teste, loja aberta (20h30 em Sao Paulo)"
+sh settings put global auto_time 0; sh date 123023302026 > /dev/null
+fala() { toca "Digite sua mensagem"; sh input text "$1"; sleep 2; sh input keyevent 4; sleep 2; toca "Enviar"; sleep 3; }
+abre 12; toca "Adega"; for i in 1 2 3 4 5 6; do sh input swipe 540 1700 540 500 300; sleep 1; done
+toca "Testar o robô"; fala Oi; tem "robo cumprimenta" "te chamar"; fala Lucas; fala 1; foto 5-robo-menu
+fala "heineken%s0,0"; foto 6-robo-busca; tem "robo procura 0,0" "Heineken"; textos | head -40
 confere "travamentos" "$(a logcat -d -b crash | grep -c "$P")" 0
 confere "congelamentos" "$(a logcat -d | grep -c "ANR in $P")" 0
 [ $RUIM = 0 ] && echo "ENSAIO PASSOU" || echo "ENSAIO COM ERRO"
