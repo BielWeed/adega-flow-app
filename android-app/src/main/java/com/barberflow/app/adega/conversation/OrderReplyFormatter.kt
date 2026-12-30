@@ -25,6 +25,16 @@ private val MENU_LINE_BREAKS = Regex("[\r\n]+")
 internal const val PRIVACY_NOTICE =
     "Usamos seu nome e endereço só para entregar seus pedidos. Para excluir seus dados, responda *APAGAR*."
 
+private const val MENU_WELCOME = "Que bom te ver por aqui."
+private const val MENU_AFTER_THANKS = "Se quiser mais alguma coisa, é só escolher:"
+
+/** O menu principal sem nenhum outro recado (pedido em andamento, conversa que recomeçou, mídia): outra resposta pode sair no lugar dele. */
+internal fun isPlainMenu(body: String): Boolean {
+    val blocks = body.split("\n\n")
+    // Qualquer recado posto antes empurra a saudação para o segundo bloco.
+    return "*Ver produtos*" in body && (MENU_WELCOME in blocks.first() || blocks.getOrNull(1) == MENU_AFTER_THANKS)
+}
+
 /**
  * Formata cada [OrderReply] nos textos exatos do roteiro da adega, nos dois estilos
  * suportados (com emojis decorativos ou sem emojis decorativos, sempre preservando `0️⃣..🔟`).
@@ -86,7 +96,7 @@ class OrderReplyFormatter(private val withEmojis: Boolean, catalog: CatalogSnaps
             val intro = if (reply.expired) {
                 "${prefix("👋 ")}*Oi de novo, $safeName!* Faz um tempinho que a gente não se fala, então começamos do início."
             } else {
-                "${prefix("👋 ")}*Oi, $safeName!* Que bom te ver por aqui."
+                "${prefix("👋 ")}*Oi, $safeName!* $MENU_WELCOME"
             }
             joinBlocks(intro, "O que você deseja?", options(reply))
         }
@@ -373,7 +383,7 @@ class OrderReplyFormatter(private val withEmojis: Boolean, catalog: CatalogSnaps
             is OrderReply.MainMenu -> if (reply.kind == SmallTalkKind.GREETING) {
                 format(reply.inner)
             } else {
-                joinBlocks(smallTalkText(reply.kind), "Se quiser mais alguma coisa, é só escolher:", options(reply.inner))
+                joinBlocks(smallTalkText(reply.kind), MENU_AFTER_THANKS, options(reply.inner))
             }
             else -> joinBlocks(smallTalkText(reply.kind), format(reply.inner))
         }

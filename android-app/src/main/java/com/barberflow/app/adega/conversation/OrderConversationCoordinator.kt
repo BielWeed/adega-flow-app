@@ -275,9 +275,16 @@ class OrderConversationCoordinator(
             screen = Screen.REACHED
         }
 
+        // "Oi" e logo "tem skol?": o pedido passa na frente do menu que ainda não saiu. Só quando o texto diz um produto do cardápio e
+        // a fila é o menu puro; o resto da rajada ("tudo bem?") continua recebendo um menu só.
+        val requestOverMenu = pendingPrompt != null && stored != null && turn.mediaKind == MediaKind.TEXT && screen != Screen.LOST &&
+            stored.state.step == OrderStep.MAIN_MENU && isPlainMenu(pendingPrompt.body) && runner.storeOpen(turn.now) &&
+            runner.requestsAProduct(turn.clientId, turn.body, turn.now)
+        if (requestOverMenu) screen = Screen.REACHED
+
         // f. Prompt pendente preservado durante rajadas antes do envio. Tela que não vai mais sair segue para a máquina,
         // que a reapresenta.
-        if (pendingPrompt != null && stored != null && turn.mediaKind == MediaKind.TEXT && screen != Screen.LOST) {
+        if (pendingPrompt != null && stored != null && !requestOverMenu && turn.mediaKind == MediaKind.TEXT && screen != Screen.LOST) {
             val state = stored.state
             val normalized = normalizeCommand(turn.body)
 
@@ -489,7 +496,9 @@ class OrderConversationCoordinator(
             // cancelada acima) e traz o que o cliente precisa para responder: aí é ela que leva a tela, como a anterior.
             stored != null && screenIdentity(stored.state) == screenIdentity(outcome.state) -> {
                 val before = stored.state.screenOutboxId
-                val replaced = listOf(typedAheadScreens, heldScreens).firstOrNull { before != null && before in it }
+                val replaced = if (false) typedAheadScreens else {
+                    listOf(typedAheadScreens, heldScreens).firstOrNull { before != null && before in it }
+                }
                 // Mesmo sem levar a tela, ela conta como deste lote: o número que ela sugere pode vir na mesma rajada.
                 if (outboxId != null) replaced?.add(outboxId)
                 val carries = replaced != null && outboxId != null && outcome.showsWhatToAnswer

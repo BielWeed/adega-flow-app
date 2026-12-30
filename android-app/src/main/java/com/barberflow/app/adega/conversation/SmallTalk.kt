@@ -190,7 +190,10 @@ private fun plainWords(text: String): List<String> = WORD.findAll(text).map { pl
 private fun List<String>.has(phrase: List<String>): Boolean = windowed(phrase.size).any { it == phrase }
 
 /** Não confirmam nada (ClearYes.kt), mas também não são nome nem endereço. */
-private val AGREES = phrases("ta bom", "ta certo", "ta ok", "ta", "entendi", "entendido", "perfeito", "combinado", "pronto").toSet()
+private val AGREES = phrases(
+    "ta bom", "ta certo", "ta ok", "ta", "entendi", "entendido", "perfeito", "combinado", "pronto",
+    "nada", "nada nao", "quero nada", "nao quero nada",
+).toSet()
 private fun agrees(text: String): Boolean = isClearYes(text) || isCloseOrder(text) || plainWords(text) in AGREES
 
 /**
