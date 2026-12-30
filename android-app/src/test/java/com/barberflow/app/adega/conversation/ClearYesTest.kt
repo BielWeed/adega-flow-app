@@ -14,7 +14,7 @@ class ClearYesTest {
     private val fx = AdegaTestFixture
     private val cart = listOf(toCartLine(fx.catalog.offer("p-heineken", "v-heineken-fardo", Temperature.COLD)!!, quantity = 1))
     private val customer = fx.confirmedCustomer(savedAddress = "Rua das Acácias, 450", savedNeighborhoodId = "nb-centro")
-    private val ctx = fx.context(customer = customer)
+    private val ctx = fx.context(customer = customer).copy(answersReview = true)
 
     private fun send(state: OrderConversationState, text: String, context: OrderTurnContext = ctx) =
         machine.handle(state, OrderInput(text), context)
@@ -68,6 +68,21 @@ class ClearYesTest {
         val again = send(atReview(), "sim", ctx.copy(reviewUndelivered = true))
         assertTrue(again is OrderDecision.Reply)
         assertEquals(OrderStep.REVIEW, (again as OrderDecision.Reply).next.step)
+    }
+
+    @Test
+    fun `a yes that may answer another message shows the summary again and the number still confirms`() {
+        val review = atReview()
+        val other = ctx.copy(answersReview = false)
+        val again = send(review, "ok", other) as OrderDecision.Reply
+        assertEquals(OrderStep.REVIEW, again.next.step)
+        assertTrue(again.reply is OrderReply.Review)
+        assertTrue(send(again.next, "ok") is OrderDecision.PlaceOrder)
+        assertTrue(send(review, "1", other) is OrderDecision.PlaceOrder)
+        // Outro robô mandando "ok" sem parar não gira para sempre.
+        var state = review
+        repeat(3) { state = (send(state, "ok", other) as OrderDecision.Reply).next }
+        assertEquals(OrderStep.HANDOFF, state.step)
     }
 
     @Test

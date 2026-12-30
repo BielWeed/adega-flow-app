@@ -69,9 +69,9 @@ class ProductSearchTurnTest {
         val found = reply(menu, "quero uma brahma bem gelada", ctx)
         assertEquals(OrderStep.PRODUCT, reply(menu, "brahma").next.step)
         assertEquals(OrderStep.VARIANT, found.next.step)
-        assertSays(found, "*Brahma*?", "Lata 350 ml")
-        // Mandar o mesmo nome de novo não é escolha; mandar outro nome troca o produto.
-        assertEquals(1, reply(found.next, "brahma", ctx).next.invalidCount)
+        assertSays(found, "*Brahma*", "Lata 350 ml")
+        // Mandar o mesmo nome de novo não é escolha: a pergunta volta. Mandar outro nome troca o produto.
+        assertEquals(found.next.menu, reply(found.next, "brahma", ctx).next.menu)
         assertEquals("p-carvao", (reply(found.next, "carvão", ctx).next.menu.first()).removePrefix("prod:"))
         assertEquals(OrderStep.VARIANT, reply(found.next, "xpto", ctx).next.step)
     }
@@ -109,6 +109,55 @@ class ProductSearchTurnTest {
         assertEquals(1, reply(menu, "7").next.invalidCount)
         assertEquals(1, reply(menu, "77").next.invalidCount)
         assertEquals(OrderStep.CATEGORY, reply(menu, "quero ver os produtos").next.step)
+    }
+
+    @Test
+    fun `names keep working where only packaging or temperature is missing`() {
+        // Uma embalagem, gelada e natural.
+        val bigger = fx.catalog.copy(variants = fx.catalog.variants + ProductVariant("v-brahma-lata", "p-brahma", "Lata 350 ml", 399L, 449L))
+        val ctx = fx.context(catalog = bigger)
+        val temperature = openTemperatures(menu, ctx, "p-heineken", "v-heineken-fardo").next
+        val variants = openVariants(menu, ctx, productId = "p-brahma", page = 0).next
+        assertEquals(OrderStep.TEMPERATURE, temperature.step)
+        assertEquals(OrderStep.VARIANT, variants.step)
+        for (screen in listOf(temperature, variants)) {
+            val ownName = if (screen === temperature) "unidade" else "brahma"
+            assertEquals("p-carvao", reply(screen, "carvão", ctx).next.menu.first().removePrefix("prod:"))
+            var state = screen
+            for (word in listOf("itaipava", "amstel", "antartica")) {
+                val unknown = reply(state, word, ctx)
+                assertSays(unknown, "Não achei esse produto")
+                state = unknown.next
+                assertEquals(screen.step, state.step)
+                assertEquals(screen.menu, state.menu)
+                assertEquals(0, state.invalidCount)
+            }
+            for (word in listOf("sim", "lata", ownName)) {
+                val same = reply(screen, word, ctx)
+                assertEquals(word, screen.step, same.next.step)
+                assertEquals(word, screen.menu, same.next.menu)
+                assertEquals(word, 0, same.next.invalidCount)
+            }
+        }
+    }
+
+    @Test
+    fun `packaging text and greetings do not hide the product`() {
+        val water = Product(id = "p-agua", categoryId = "cat-refris", name = "Água mineral", isAlcoholic = false, temperatureApplies = false)
+        val catalog = fx.catalog.copy(
+            products = fx.catalog.products + water,
+            variants = fx.catalog.variants + ProductVariant("v-sem", "p-agua", "Sem gás 500 ml", 300L, null) +
+                ProductVariant("v-com", "p-agua", "Com gás 500 ml", 350L, null),
+        )
+        val ctx = fx.context(catalog = catalog)
+        val still = reply(menu, "água sem gás", ctx)
+        assertEquals("p-agua", still.next.selectedProductId)
+        assertSays(still, "Sem gás 500 ml", "Com gás 500 ml")
+        // "Com gás" é só embalagem: a água tônica continua na lista.
+        assertEquals(setOf("prod:p-agua", "prod:p-tonica", "back"), reply(menu, "água com gás", ctx).next.menu.toSet())
+        assertSays(reply(menu, "boa noite, tem cerveja?", fx.context(storeStatus = fx.cutoffStatus)), "não vende bebida alcoólica neste horário")
+        val noCoal = withProducts { if (it.id == "p-carvao") it.copy(inStock = false) else it }
+        assertSays(reply(menu, "boa noite, tem carvão?", noCoal), "Estamos sem *Carvão* agora.")
     }
 
     @Test

@@ -160,6 +160,7 @@ class OrderTurnRunner(
         closedNoticeDelivered: Boolean = false,
         screenUndelivered: Boolean = false,
         privacyNoticeUndelivered: Boolean = false,
+        answersReview: Boolean = false,
     ): OrderTurnOutcome {
         val currentState = stored?.state ?: OrderConversationState(orderKey = newOrderKey())
         val timedOut = stored != null && (now - stored.updatedAt) > timeoutMinutes.toLong() * 60_000L
@@ -174,6 +175,7 @@ class OrderTurnRunner(
             closedNoticeDelivered = closedNoticeDelivered,
             screenUndelivered = screenUndelivered,
             privacyNoticeUndelivered = privacyNoticeUndelivered,
+            answersReview = answersReview,
         )
 
         val decision = machine.handle(currentState, input, ctx)
@@ -317,6 +319,7 @@ class OrderTurnRunner(
         closedNoticeDelivered: Boolean = false,
         screenUndelivered: Boolean = false,
         privacyNoticeUndelivered: Boolean = false,
+        answersReview: Boolean = false,
     ): OrderTurnContext {
         val catalogSnapshot = catalog.snapshot()
         val settings = store.settings()
@@ -347,6 +350,7 @@ class OrderTurnRunner(
             closedNoticeDelivered = closedNoticeDelivered,
             screenUndelivered = screenUndelivered,
             privacyNoticeUndelivered = privacyNoticeUndelivered,
+            answersReview = answersReview,
             withEmojis = withEmojis,
         )
     }

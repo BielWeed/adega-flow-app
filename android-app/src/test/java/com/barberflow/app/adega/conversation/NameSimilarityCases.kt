@@ -459,6 +459,17 @@ object NameSimilarityCases {
         // Nome de pessoa (Salão e Barber): outro gênero acha, mas pergunta; o igual vence.
         one("adriana", ExpectedNameMatch.Clear("Adriano", exact = false), dish("Adriano"), dish("Fernanda")),
         one("adriana", ExpectedNameMatch.Clear("Adriana", exact = true), dish("Adriano"), dish("Adriana")),
+        one("branca", ExpectedNameMatch.Several(listOf("Cachaça branca", "Vinho branco")), dish("Cachaça branca"), dish("Vinho branco")),
+        // Alergia: "e", "ou" e vírgula continuam negando; na dúvida, não acha.
+        one("sem glúten e lactose", ExpectedNameMatch.None, dish("Bolo", "Sem glúten, contém lactose")),
+        one("bolo sem glúten, lactose", ExpectedNameMatch.None, dish("Bolo", "Sem glúten, contém lactose")),
+        one("sem glúten nem lactose", ExpectedNameMatch.Clear("Torta"), dish("Bolo", "Sem glúten"), dish("Torta", "Sem glúten, sem lactose")),
+        one("sem leite de vaca e ovo", ExpectedNameMatch.None, dish("Bolo", "sem leite, leva ovo")),
+        one("bolo sem glúten e quero coca", ExpectedNameMatch.MaybeContaining("Bolo"), dish("Bolo", "Sem glúten"), dish("Coca", "sem gelo")),
+        // "Sem" na categoria vale para os itens dela, mas só quando ela é toda assim.
+        one("cerveja sem álcool", ExpectedNameMatch.Clear("Heineken 0.0"), dish("Heineken 0.0", group = "Cervejas sem álcool"), dish("Skol", group = "Cervejas")),
+        one("cerveja sem álcool", ExpectedNameMatch.None, dish("Skol", group = "Cervejas com e sem álcool")),
+        one("skol sem álcool", ExpectedNameMatch.None, dish("Skol", group = "Cervejas e bebidas sem álcool")),
         one("coca", ExpectedNameMatch.None, dish("Cocada")),
         one("pastel", ExpectedNameMatch.None, dish("Pasta ao molho")),
         one("bolo", ExpectedNameMatch.None, dish("Bolonhesa")),

@@ -1357,8 +1357,16 @@ internal object OrderCheckout {
         ctx: OrderTurnContext,
         newOrderKey: () -> String,
     ): OrderDecision {
+        val yes = isClearYes(input.text)
+        // "Ok" que pode ser resposta a outra mensagem: mostra o resumo de novo, e o próximo "ok" confirma.
+        if (yes && !ctx.answersReview) {
+            val errors = state.invalidCount + 1
+            if (errors >= 3) return invalidForCurrentStep(state, ctx)
+            val again = openReview(state, ctx, newOrderKey)
+            return if (again.next.step == OrderStep.REVIEW) again.copy(next = again.next.copy(invalidCount = errors)) else again
+        }
         // Um "sim" claro vale o 1: passa pelas mesmas travas (resumo que ainda não saiu, preço ou estoque que mudou).
-        return when (if (isClearYes(input.text)) 1 else parseMenuNumber(input.text)) {
+        return when (if (yes) 1 else parseMenuNumber(input.text)) {
             1 -> if (ctx.reviewUndelivered) {
                 openReview(state, ctx, newOrderKey)
             } else {

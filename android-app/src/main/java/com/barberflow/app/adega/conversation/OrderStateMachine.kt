@@ -1196,8 +1196,8 @@ class OrderStateMachine(
         if (isBackCommand(normalized)) {
             return backFromTemperature(state, productId, includeAlcohol, ctx)
         }
-        val choice = parseMenuNumber(input.text) ?: return invalidForCurrentStep(state, ctx)
-        val token = state.menu.getOrNull(choice - 1) ?: return invalidForCurrentStep(state, ctx)
+        val choice = parseMenuNumber(input.text) ?: return nameOrInvalid(state, input, ctx)
+        val token = state.menu.getOrNull(choice - 1) ?: return nameOrInvalid(state, input, ctx)
         if (token == BACK_TOKEN) {
             return backFromTemperature(state, productId, includeAlcohol, ctx)
         }

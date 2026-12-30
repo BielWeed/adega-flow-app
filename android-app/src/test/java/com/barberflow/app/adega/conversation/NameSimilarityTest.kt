@@ -217,11 +217,10 @@ class NameSimilarityTest {
                 temperatureApplies = false,
             ),
         )
-        val packagingLabels = listOf(
-            "350 ml (fardo c/ 12)",
-            "Long Neck 330 ml",
-            "2 L + Gelo de Coco",
-            "5 kg",
+        val packagingLabels = mapOf(
+            "p-stella" to listOf("350 ml (fardo c/ 12)", "Long Neck 330 ml"),
+            "p-red-label" to listOf("2 L + Gelo de Coco"),
+            "p-carvao" to listOf("5 kg"),
         )
 
         // Ignora estoque/ativo/álcool e embalagem que não faz parte do nome.

@@ -25,11 +25,14 @@ Pedido do dono (29/12/2026): o cliente escreve o nome do produto ou vê o catál
 - O carrinho nunca muda por causa de uma busca.
 
 ## Procurar é flexível, decidir é exato (regra do dono, 29/12)
-- Procura (menu, categorias, produtos, embalagens, carrinho): aceita erro de escrita, parecido e relacionado.
+- Procura (menu, categorias, produtos, embalagens, temperatura, carrinho): aceita erro de escrita, parecido e relacionado.
 - Decisão (18 anos, quantidade, entrega ou retirada, casco, pagamento, troco, apagar dados): só o número ou a palavra exata que já valia. A comparação de nomes não é chamada nessas telas (`ClearYesTest`).
 - Exceção: no resumo do pedido e no "é esse?" de um produto só, um "sim" claro vale o `1`. Lista fechada em `ClearYes.kt` (sim, ok, confirmo, pode, beleza, 👍 e erros óbvios de "confirmar"), só quando é a mensagem inteira. "Pode ser", "ok, mas...", "sim?" e "sim, só troca a cerveja" repetem as opções.
-- O "sim" passa pelas mesmas travas do `1`: resumo que ainda não saiu, preço ou estoque que mudou.
-- "Sim" para "é esse?" com várias embalagens não escolhe: a pergunta volta.
+- **O "sim" só confirma o que o cliente acabou de receber.** O resumo tem de ser a última mensagem que saiu (contando status, "não entendi", resposta a áudio e o "Avisar cliente" da loja), e a resposta tem de ser mais nova que o envio dele. Fora disso o resumo aparece de novo e o próximo "ok" confirma; três seguidos encerram, contra outro robô. O `1` não muda.
+- A hora do envio fica em `nextAttemptAt` da linha `SENT` da fila, que não tem próxima tentativa: o banco não muda.
+- O "sim" também passa pelas travas do `1`: preço ou estoque que mudou.
+- "Sim", "lata" ou o mesmo nome nas telas de embalagem e temperatura não escolhem: a pergunta volta. Nome desconhecido ali avisa que não achou e mantém a tela, sem contar erro.
+- Saudação junto do pedido ("boa noite, tem cerveja?") sai da busca.
 
 ## Tipo de produto
 O nome da categoria é da loja e pode juntar assuntos ("Refrigerantes e Águas"). As palavras dela, sem "e", "de", "com", são os tipos.
@@ -91,6 +94,9 @@ Rango, Barber e Salão vão copiar a comparação (pedido do dono, 29/12).
 - Erro de escrita só vale para nome e tipo, nunca para `extraTexts`.
 - Com várias palavras, o item precisa ter todas. Se nenhum tiver todas, cai em `Maybe` com os que têm a primeira, nunca em certeza.
 - **"Sem X" é uma expressão só.** Só casa com item em que a loja escreveu "sem X" (ou equivalente declarado pelo app). Sem nenhum assim: `None`, mesmo com outras palavras acertando ("cerveja sem álcool" nunca cai na lista de todas as cervejas; "sem glúten" nunca é deduzido). "sem" nunca é palavra de apoio, e "sem X" não aceita erro de escrita em aproximação com outra palavra.
+- **"Sem X e Y" nega os dois** ("ou", "nem" e vírgula também). Na dúvida nega, porque pode ser alergia: melhor não achar do que oferecer errado.
+- "Sem X" escrito na embalagem ("Sem gás 500 ml") ou na categoria ("Cervejas sem álcool") vale como escrito pela loja. Categoria de vários assuntos ou "com e sem álcool" não garante nada.
+- Outro gênero acha junto ("vegetariana" traz o hambúrguer vegetariano). Só um nome escrito inteiro tira o outro ("Adriana" não traz Adriano).
 - **Negação.** Num texto, a palavra não conta se antes dela, no mesmo trecho (até ponto, vírgula, ponto e vírgula, parêntese, "mas" ou fim), houver "não", "nem", "nunca", "sem", "exceto" ou "livre de": "não é vegetariano" não é vegetariano, "sem frango" não é frango. Para um pedido "sem X" vale o contrário: precisa haver "sem X" no texto, e "não é sem X" anula. Na dúvida, não casa.
 - Achou pelo nome em alguns e só pela descrição em outros: `Related`, com os do nome primeiro. Nome inteiro igual ao que foi escrito continua `Clear`.
 - Ordem quando mais de uma regra serve: nome exato, tipo, relacionado, dúvida.

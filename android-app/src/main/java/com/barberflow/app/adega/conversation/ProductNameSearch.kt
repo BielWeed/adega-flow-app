@@ -45,22 +45,26 @@ private fun labelWords(texts: Collection<String>): Set<String> =
     texts.flatMap { recognizedQuery(it).split(' ') }.toSet() - LABEL_CONNECTORS
 
 /**
- * Adaptador da Adega para [findByName]: nome, categoria e descrição do produto. Quem chama filtra antes o que não pode ser
+ * Adaptador da Adega para [findByName]: nome, categoria, embalagens ("Sem gás 500 ml") e descrição do produto. Quem chama filtra antes o que não pode ser
  * oferecido (idade, horário) e decide depois o que está em falta.
  */
 fun searchProductByName(
     text: String,
     products: List<Product>,
     categories: List<Category>,
-    packagingLabels: List<String> = emptyList(),
+    labelsByProduct: Map<String, List<String>> = emptyMap(),
 ): NameMatch {
     // "2 L + Gelo de Coco" é embalagem de um combo, mas "gelo" e "coco" são produtos: continuam valendo como nome.
     val groups = categories.associate { it.id to it.name }
+    val names = labelWords(products.map { it.name } + groups.values)
+    fun labelTexts(id: String) = labelsByProduct[id].orEmpty().map { label ->
+        recognizedQuery(label).split(' ').filterNot { it in names }.joinToString(" ")
+    }
     return findByName(
         text = text,
-        entries = products.map { NameEntry(it.id, it.name, groups[it.categoryId].orEmpty(), listOf(it.description)) },
+        entries = products.map { NameEntry(it.id, it.name, groups[it.categoryId].orEmpty(), labelTexts(it.id) + it.description) },
         ignoredWords = ADEGA_IGNORED_WORDS,
-        detailWords = ADEGA_DETAIL_WORDS + (labelWords(packagingLabels) - labelWords(products.map { it.name } + groups.values)),
+        detailWords = ADEGA_DETAIL_WORDS + (labelWords(labelsByProduct.values.flatten()) - names),
         equivalents = ADEGA_EQUIVALENTS,
     )
 }

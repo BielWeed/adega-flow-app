@@ -16,6 +16,8 @@ data class InboundTurn(
     val mediaKind: MediaKind,
     val now: Long,
     val detectedPhone: String? = null,
+    /** Hora em que o cliente mandou a mensagem; [now] é a hora em que ela é processada. */
+    val sentAt: Long = now,
 )
 
 data class InboundTurnResult(

@@ -335,8 +335,10 @@ class MenuRebuildOnInvalidInputTest {
         assertEquals(OrderStep.CART, cart.next.step)
         val empty = cart.next.copy(menu = emptyList())
         val retry = step(empty, "abc", AdegaTestFixture.context())
-        val shown = options(retry)
-        assertFalse("sem categorias guardadas não há 4️⃣ para o número bater: $shown", shown.contains("4️⃣"))
+        // O carrinho é refeito: cada categoria mostrada está guardada, e o número só vale depois de ele sair.
+        val shown = OrderReplyFormatter(withEmojis = true).format(retry.reply!!)
+        assertEquals(shown, retry.next.menu.isNotEmpty(), shown.contains("4️⃣"))
+        assertTrue(retry.menuRebuilt)
     }
 
     // ---------- Mídia e localização no menu desatualizado ----------

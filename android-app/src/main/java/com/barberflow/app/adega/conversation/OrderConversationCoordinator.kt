@@ -21,6 +21,7 @@ import com.barberflow.app.messaging.InboundConversationCoordinator
 import com.barberflow.app.messaging.InboundConversationEngine
 import com.barberflow.app.messaging.InboundTurn
 import com.barberflow.app.messaging.InboundTurnResult
+import com.barberflow.app.messaging.ManualNotifyEcho
 import com.barberflow.app.messaging.MediaKind
 
 private val ADDRESS_EXPLICIT_HOUSE_NUMBER = Regex(
@@ -357,6 +358,13 @@ class OrderConversationCoordinator(
                 id == null || dao.outboxForConversation(turn.conversationId, OUTBOX_HISTORY_LIMIT)
                     .none { it.id == id && it.mayHaveArrived() }
             }
+        // "Sim" escrito só confirma o que o cliente acabou de receber: o resumo tem de ser a última mensagem que saiu (contando
+        // o "Avisar cliente" do dono) e a resposta tem de ser mais nova que ele.
+        val lastReceived = dao.outboxForConversation(turn.conversationId, OUTBOX_HISTORY_LIMIT)
+            .firstOrNull { it.mayHaveArrived() || it.state == ManualNotifyEcho.STATE }
+        val answersReview = lastReceived != null && lastReceived.state == "SENT" &&
+            lastReceived.id == stored?.state?.reviewOutboxId &&
+            lastReceived.nextAttemptAt > 0L && turn.sentAt >= lastReceived.nextAttemptAt
         // Aviso "loja fechada" só silencia a conversa se a mensagem dele SAIU; senão o próximo turno repete o aviso.
         val closedNoticeDelivered = stored != null &&
             stored.state.closedNoticeOutboxId.let { id ->
@@ -389,6 +397,7 @@ class OrderConversationCoordinator(
             closedNoticeDelivered = closedNoticeDelivered,
             screenUndelivered = screen != Screen.REACHED,
             privacyNoticeUndelivered = privacyNoticeUndelivered,
+            answersReview = answersReview,
         )
 
         val reply = outcome.reply?.takeIf { it.isNotBlank() }

@@ -24,6 +24,9 @@ private val SMALL_TALK = setOf(
     "ok", "blz", "beleza", "certo", "sim", "nao", "tchau",
 )
 
+/** Telas do produto já escolhido: falta só a embalagem ou a temperatura. */
+private val CHOICE_STEPS = setOf(OrderStep.VARIANT, OrderStep.TEMPERATURE)
+
 /** Aviso no topo da tela aberta pela busca. */
 sealed interface SearchNotice {
     /** Achou um produto; [exact] falso = estava escrito diferente. */
@@ -66,7 +69,7 @@ private class ProductSearch(query: String, ctx: OrderTurnContext, includeAlcohol
         val offers = catalog.offers(includeAlcohol = true).groupBy { it.product.id }
         val active = catalog.products.filter { it.active && catalog.category(it.categoryId)?.active == true }.associateBy { it.id }
         val ordered = offers.keys.mapNotNull(active::get) + active.values.filter { it.id !in offers }
-        val labels = catalog.variants.filter { it.active }.map { it.label }
+        val labels = catalog.variants.filter { it.active }.groupBy({ it.productId }, { it.label })
         val result = searchProductByName(query, ordered, catalog.categories, labels)
         val ids = when (result) {
             is NameMatch.Clear -> listOf(result.id)
@@ -88,23 +91,25 @@ private class ProductSearch(query: String, ctx: OrderTurnContext, includeAlcohol
  * produto (saudação, número de opção, texto longo, link, a mesma busca de novo): vale o "não entendi" de sempre.
  */
 internal fun searchByName(state: OrderConversationState, input: OrderInput, ctx: OrderTurnContext): OrderDecision.Reply? {
-    if (state.step == OrderStep.VARIANT && isClearYes(input.text)) return askAgain(state, ctx)
+    val choosing = state.step in CHOICE_STEPS
+    if (choosing && isClearYes(input.text)) return askAgain(state, ctx)
     val number = parseMenuNumber(input.text)
     if (number != null && number < MIN_BRAND_NUMBER) return null
-    val query = recognizedProductQuery(input.text)
+    val query = withoutSmallTalk(recognizedProductQuery(input.text), ctx)
     val categoryId = SEARCH_PREFIX + query
     if (query.isEmpty() || (state.step == OrderStep.PRODUCT && state.categoryId == categoryId)) return null
 
     val includeAlcohol = !state.minorThisSession && ctx.storeStatus.alcoholAllowed
     val search = ProductSearch(query, ctx, includeAlcohol)
     val words = query.split(' ')
+    // "Lata", "gelada" aqui falam da embalagem do produto da tela, não de outro produto.
+    if (choosing && words.all { it in ADEGA_DETAIL_WORDS }) return askAgain(state, ctx)
     val wantsCatalog = search.found.isEmpty() && words.all { it in CATALOG_WORDS }
     if (search.found.isEmpty() && !wantsCatalog) {
-        // Na tela de embalagens, nome desconhecido não tira o cliente do produto que ele já escolheu.
-        if (number != null || state.step == OrderStep.VARIANT || words.all { it in SMALL_TALK }) return null
+        if (number != null || words.all { it in SMALL_TALK }) return null
     }
     val onlyId = search.sellable.singleOrNull()?.first()?.product?.id
-    if (state.step == OrderStep.VARIANT && onlyId == state.selectedProductId) return null
+    if (choosing && onlyId != null && onlyId == state.selectedProductId) return askAgain(state, ctx)
 
     val weight = state.softErrorCount + if (search.found.isEmpty()) 2 else 1
     if (weight > MAX_SEARCH_WEIGHT) return loopBreaker(state, ctx)
@@ -123,7 +128,18 @@ internal fun searchByName(state: OrderConversationState, input: OrderInput, ctx:
     ).let { if (it.next.step == state.step && it.next.menu == state.menu) it else it.asRebuiltMenu() }
 }
 
-/** "Sim" para "é esse?" com várias opções: não escolhe pelo cliente nem é erro; a pergunta volta. Conta como busca sem número. */
+/** "Boa noite, tem cerveja?" procura "cerveja". Só saudação fica como está, e palavra que é nome de produto nunca sai. */
+private fun withoutSmallTalk(query: String, ctx: OrderTurnContext): String {
+    val words = query.split(' ')
+    if (words.none { it in SMALL_TALK }) return query
+    val names = ctx.catalog.products.flatMap { recognizedProductQuery(it.name).split(' ') }.toSet()
+    return words.filterNot { it in SMALL_TALK && it != "nao" && it !in names }.joinToString(" ").ifEmpty { query }
+}
+
+/**
+ * "Sim", "lata" ou o mesmo nome na tela de embalagem ou temperatura: não escolhe pelo cliente nem é erro; a pergunta volta.
+ * Conta como busca sem número.
+ */
 private fun askAgain(state: OrderConversationState, ctx: OrderTurnContext): OrderDecision.Reply {
     val weight = state.softErrorCount + 2
     if (weight > MAX_SEARCH_WEIGHT) return loopBreaker(state, ctx)
@@ -165,7 +181,12 @@ private fun searchScreen(
 
         // O que só lembra o texto não autoriza dizer que "está em falta".
         search.found.isEmpty() || maybe -> {
-            val screen = if (state.step == OrderStep.MAIN_MENU) openCategories(state, ctx, page = 0) else sameScreen(state, ctx)
+            val screen = when (state.step) {
+                OrderStep.MAIN_MENU -> openCategories(state, ctx, page = 0)
+                // Refeito, e não repetido: traz o preço de agora e quanto falta para o pedido mínimo.
+                OrderStep.CART -> openCart(state, state.cart, ctx, feedback = "", page = state.page)
+                else -> sameScreen(state, ctx)
+            }
             screen.withNotice(SearchNotice.NotFound)
         }
 
@@ -188,9 +209,9 @@ private fun searchScreen(
 private fun openCatalogOrCart(state: OrderConversationState, ctx: OrderTurnContext): OrderDecision.Reply =
     if (state.cart.isEmpty()) openCategories(state, ctx, page = 0) else openCart(state, state.cart, ctx, feedback = "")
 
-/** Sem nada à venda a tela é o próprio aviso de "sem itens", e o da busca só atrapalha. */
+/** Sem nada à venda a tela é o próprio aviso de "sem itens", e a quantidade pode trazer o de "só temos natural": o da busca só atrapalha. */
 private fun OrderDecision.Reply.withNotice(notice: SearchNotice): OrderDecision.Reply =
-    if (next.step == OrderStep.MAIN_MENU || next.step == OrderStep.HANDOFF) {
+    if (next.step == OrderStep.MAIN_MENU || next.step == OrderStep.HANDOFF || next.step == OrderStep.QUANTITY) {
         this
     } else {
         copy(reply = reply?.let { OrderReply.WithSearchNotice(notice, it) })

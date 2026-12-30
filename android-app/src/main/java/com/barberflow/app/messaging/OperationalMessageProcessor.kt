@@ -1870,6 +1870,7 @@ class OperationalMessageProcessor(
                     mediaKind = event.mediaKind,
                     now = ctx.currentTime,
                     detectedPhone = ctx.batch.detectedPhone,
+                    sentAt = event.timestamp,
                 ),
                 preservePendingPrompt = true,
             )

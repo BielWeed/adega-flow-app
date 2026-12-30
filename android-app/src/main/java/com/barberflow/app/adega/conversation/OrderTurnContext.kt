@@ -43,6 +43,11 @@ data class OrderTurnContext(
      */
     val reviewUndelivered: Boolean = false,
     /**
+     * true quando o resumo é a ÚLTIMA mensagem que saiu para o cliente e ele respondeu depois de ela sair. Só aí um "sim"
+     * escrito confirma o pedido: "ok" também agradece um status, um aviso da loja ou um "não entendi".
+     */
+    val answersReview: Boolean = false,
+    /**
      * true quando o aviso "loja fechada" da janela atual (`closedNoticeOutboxId`) consta como SENT/UNCERTAIN
      * na outbox. Sem isso a máquina não silencia: aviso cancelado pelo próprio turno seguinte (rajada) ou
      * falho deixaria o cliente sem nenhuma mensagem por 60 min.
