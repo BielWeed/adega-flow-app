@@ -89,7 +89,7 @@ fun findByName(
     val onlySize = without.isNotEmpty() && words.all { it in sizes || it.all(Char::isDigit) }
     if (words.isEmpty() || onlySize) return single(allowed) ?: NameMatch.Related(allowed.map { it.entry.id })
     // Com "sem", palavra que só está na descrição não vale: "sem glúten/lactose" acharia o bolo que "contém lactose".
-    val found = Search(allowed, joinSplitWords(words, items), detailWords, namesOnly = without.isNotEmpty()).run()
+    val found = Search(allowed, joinSplitWords(words, items), if (without.isEmpty()) detailWords else sizeWords, namesOnly = without.isNotEmpty()).run()
     return if (found is NameMatch.Type && without.isNotEmpty() && found.ids.size == 1) NameMatch.Clear(found.ids[0]) else found
 }
 
@@ -186,6 +186,9 @@ private class Item(val entry: NameEntry, synonyms: Synonyms) {
             clause[i] == WITHOUT && clause.getOrNull(i + 1)?.let(::family) == family(word) && clause.take(i).none { it in NEGATIONS }
         }
     }
+
+    /** O item cita [word] sem ser num "sem": "contém açúcar". */
+    fun mayContain(word: String): Boolean = !saysWithout(word) && clauses.any { clause -> clause.any { same(it, word) } }
 
     private fun content(list: List<String>) = list.filterNot { it in CONNECTORS }
 
@@ -310,7 +313,11 @@ private class Search(private val items: List<Item>, words: List<String>, detailW
     }
 
     private fun maybe(): NameMatch {
-        val near = hits.filter { hit -> hit.levels.any { it >= Level.CLOSE } || hit.levels.all { it >= Level.DOUBT } }
+        // "Cerveja sem álcool/açúcar": o que não casou pode ser mais uma coisa a evitar, e o item diz que tem.
+        val safe = hits.filterNot { hit ->
+            namesOnly && required.indices.any { hit.levels[it] < Level.CLOSE && hit.item.mayContain(required[it]) }
+        }
+        val near = safe.filter { hit -> hit.levels.any { it >= Level.CLOSE } || hit.levels.all { it >= Level.DOUBT } }
             .sortedByDescending { it.points }.take(MAX_MAYBE)
         return if (near.isEmpty()) NameMatch.None else NameMatch.Maybe(near.map { it.item.entry.id })
     }

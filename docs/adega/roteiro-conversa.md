@@ -1160,6 +1160,8 @@ Loja usada nos exemplos: **Adega do Zé** · estilo com emojis (`PADRAO`) · ped
 > 5️⃣ Petiscos
 >
 > Responda com o *número* da categoria.
+> Ou só escreva o nome do produto.
+> 0️⃣ Menu principal
 Ou só escreva o nome do produto.
 > 0️⃣ Menu principal
 
@@ -1398,6 +1400,7 @@ Ou só escreva o nome do produto.
 > 4️⃣ *Falar com a loja*
 >
 > Responda com o *número* da opção.
+> Ou só escreva o produto que você quer, que a gente verifica.
 
 > **Cliente (22:05):**
 > 2
@@ -1497,6 +1500,7 @@ Ou só escreva o nome do produto.
 > 4️⃣ *Falar com a loja*
 >
 > Responda com o *número* da opção.
+> Ou só escreva o produto que você quer, que a gente verifica.
 
 > **Cliente (22:30):**
 > 1
@@ -1513,6 +1517,8 @@ Ou só escreva o nome do produto.
 > 5️⃣ Petiscos
 >
 > Responda com o *número* da categoria.
+> Ou só escreva o nome do produto.
+> 0️⃣ Menu principal
 Ou só escreva o nome do produto.
 > 0️⃣ Menu principal
 
