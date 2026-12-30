@@ -16,10 +16,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {nome: n320-f10, api: 30, tag: google_apis, w: 640, h: 1136, dpi: 320, fonte: '1.0', botoes: sim}
-          - {nome: n320-f20, api: 30, tag: google_apis, w: 640, h: 1136, dpi: 320, fonte: '2.0', botoes: sim}
-          - {nome: n360-f10, api: 30, tag: google_apis, w: 720, h: 1480, dpi: 320, fonte: '1.0', botoes: sim}
-          - {nome: n360-f20, api: 30, tag: google_apis, w: 720, h: 1480, dpi: 320, fonte: '2.0', botoes: sim}
+          - {nome: antes-360, v: '0.4.56', soma: 52b8fd49d7ffadcb3d1f3e9b49474e8fcf3c87ac3640c10acbb93b3e5c7b8b0e, passo: antes, api: 30, tag: google_apis, w: 720, h: 1480, dpi: 320, fonte: '1.0', botoes: sim}
+          - {nome: depois-360, v: 'telas-0.4.57', soma: d25ba2308f9be22d54e7be60b23f70611484dad47b66730a4523b26bbd5dfaa6, passo: depois, api: 30, tag: google_apis, w: 720, h: 1480, dpi: 320, fonte: '1.0', botoes: sim}
+          - {nome: depois-320, v: 'telas-0.4.57', soma: d25ba2308f9be22d54e7be60b23f70611484dad47b66730a4523b26bbd5dfaa6, passo: depois, api: 30, tag: google_apis, w: 640, h: 1136, dpi: 320, fonte: '2.0', botoes: sim}
     env:
       GH_TOKEN: ${{ github.token }}
       ANDROID_AVD_HOME: /home/runner/avd
@@ -31,8 +30,8 @@ jobs:
       - name: Aplicativo no ar
         run: |
           mkdir -p saida apk
-          gh release download ensaio-0.4.56 -R BielWeed/adega-flow-app --dir apk -p '*.apk'
-          echo "52b8fd49d7ffadcb3d1f3e9b49474e8fcf3c87ac3640c10acbb93b3e5c7b8b0e  apk/android-app-release.apk" | sha256sum -c
+          gh release download ensaio-${{ matrix.v }} -R BielWeed/adega-flow-app --dir apk -p '*.apk'
+          echo "${{ matrix.soma }}  apk/android-app-release.apk" | sha256sum -c
       - name: Celular simulado
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules > /dev/null
@@ -48,7 +47,7 @@ jobs:
           sleep 20
           pgrep -f 'qemu-system|emulator.*-avd adega' > /dev/null || { cat saida/emulador.log; exit 1; }
       - name: Passeio pelas telas
-        run: timeout 1700 python3 passeio.py "${{ matrix.fonte }}" "${{ matrix.botoes }}" 2>&1 | tee saida/passeio.log
+        run: timeout 1700 python3 antesdepois.py "${{ matrix.fonte }}" "${{ matrix.botoes }}" "${{ matrix.passo }}" 2>&1 | tee saida/passeio.log
         shell: bash -eo pipefail {0}
       - if: always()
         uses: actions/upload-artifact@v4
