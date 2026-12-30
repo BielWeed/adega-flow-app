@@ -36,20 +36,25 @@ internal val ADEGA_EQUIVALENTS: List<Set<String>> = listOf(
 )
 
 /** O texto do cliente só com as palavras que a busca usa; vazio quando não há nome a procurar. */
-internal fun recognizedProductQuery(text: String): String = recognizedQuery(ZERO_PERCENT.replace(text, " zero "), ADEGA_IGNORED_WORDS)
+internal fun recognizedProductQuery(text: String): String = recognizedQuery(readZeroPercent(text), ADEGA_IGNORED_WORDS)
 
-/** "Heineken 0,0%" é a cerveja zero. "5,0%" não é, nem "0% açúcar", que fala de outra coisa. */
-private val ZERO_PERCENT = Regex("(?<![\\d.,])0(?![.,]?0?\\s?%?\\s*(de\\s+)?(a[cçCÇ][uúUÚ]car|carbo|calor|lactose|gordura))([.,]0(?!\\d)\\s?%?|\\s?%)", RegexOption.IGNORE_CASE)
+/** "Heineken 0,0%" é a cerveja zero. "5,0%" não é, nem "0% açúcar", "0% glúten" ou "açúcar 0%", que falam de outra coisa. */
+private const val NOT_ALCOHOL = "(a[cçCÇ][uúUÚ]car|sugar|carb|calor|lactose|gordura|gl[uúUÚ]ten|s[oóOÓ]dio)"
+private val ZERO_PERCENT = Regex(
+    "(?<![\\d.,])(?<!$NOT_ALCOHOL[a-z]{0,8}\\s{0,3})0(?![.,]?0?\\s?%?\\s*(de\\s+)?$NOT_ALCOHOL)([.,]0(?!\\d)\\s?%?|\\s?%)",
+    RegexOption.IGNORE_CASE,
+)
+private fun readZeroPercent(text: String): String = ZERO_PERCENT.replace(text, " zero ").replace(Regex(" {2,}"), " ")
 private val ZERO_SUGAR = Regex("\\bzero\\s+(de\\s+)?a[cçCÇ][uúUÚ]car", RegexOption.IGNORE_CASE)
 
 /**
- * A Skol Beats Zero Açúcar tem álcool: não responde a "cerveja zero" nem a "skol zero", só a quem fala em açúcar ou escreve o resto do nome
- * ("skol beats zero").
+ * A Skol Beats Zero Açúcar tem álcool: não responde a "cerveja zero" nem a "skol zero", só a quem fala em açúcar ou escreve o fim do nome
+ * antes do "zero" ("beats zero").
  */
 private fun zeroMeansSugarOnly(product: Product, said: Set<String>): Boolean {
     if (!product.isAlcoholic || said.any { it.startsWith("acucar") }) return false
-    val rest = recognizedQuery(ZERO_SUGAR.replace(product.name, " ")).split(' ').filter { word -> word.none(Char::isDigit) && word !in ADEGA_DETAIL_WORDS }
-    return !said.containsAll(rest)
+    val rest = recognizedQuery(ZERO_SUGAR.replace(product.name, " ")).split(' ').filter { word -> word.none(Char::isDigit) && word !in ADEGA_DETAIL_WORDS && !word.startsWith("cerveja") }
+    return rest.isEmpty() || rest.last() !in said
 }
 
 /** Palavras do rótulo de uma embalagem que não dizem tamanho: ficam de fora. */
@@ -73,12 +78,12 @@ fun searchProductByName(
     val names = labelWords(products.map { it.name } + groups.values)
     fun labelTexts(id: String) = labelsByProduct[id].orEmpty().map { label ->
         // O que vem depois de "sem" fica: "Sem gás 500 ml" não pode virar "sem 500 ml".
-        val words = recognizedQuery(label).split(' ')
+        val words = recognizedQuery(ZERO_PERCENT.replace(label, "$0 zero ")).split(' ')
         words.filterIndexed { i, word -> word !in names || words.getOrNull(i - 1) == "sem" }.joinToString(" ")
     }
     val said = recognizedQuery(text).split(' ').toSet()
     return findByName(
-        text = ZERO_PERCENT.replace(text, " zero "),
+        text = readZeroPercent(text),
         entries = products.map { product ->
             fun read(written: String): String =
                 ZERO_PERCENT.replace(if (zeroMeansSugarOnly(product, said)) ZERO_SUGAR.replace(written, "zeroacucar") else written, "$0 zero ")

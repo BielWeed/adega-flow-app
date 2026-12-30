@@ -114,15 +114,25 @@ class ProductSearchTurnTest {
             assertFalse("$stored $others: $asked -> $said", "Achei: *$beats*" in said || "Achei: *$sub*" in said)
         }
         // "0% açúcar" não é "0,0%": continua sem prova de que não tem álcool.
-        for (sugar in listOf("Skol Beats 0% Açúcar 269 ml", "Skol Beats 0,0% de açúcar 269 ml")) for (asked in asks) {
+        for (sugar in listOf("Skol Beats 0% Açúcar 269 ml", "Skol Beats 0,0% de açúcar 269 ml", "Brahma 0% Glúten", "Michelob 0% carb", "Beats Açúcar 0%", "Cerveja Zero Açúcar 269 ml")) for (asked in asks) {
             val said = text(reply(menu, asked, shop(common + sugar)))
             assertFalse("$sugar: $asked -> $said", "Achei:" in said)
         }
         // A Beats continua achada por quem a pede.
-        for (asked in listOf("skol beats zero açúcar", "skol beats zero", "skol beats", "beats", "beats zero açúcar")) {
+        for (asked in listOf("skol beats zero açúcar", "skol beats zero", "beats zero", "skol beats", "beats", "beats zero açúcar")) {
             val said = text(reply(menu, asked, shop(common + listOf(sub, beats, real))))
             assertTrue("$asked -> $said", "Achei: *$beats*" in said)
         }
+        // "0,0%" escrito só na embalagem, e frase no limite de tamanho.
+        val packed = fx.context(
+            catalog = CatalogSnapshot(
+                fx.catalog.categories,
+                listOf(Product("h", beers, "Heineken", isAlcoholic = true, sortOrder = 0)),
+                listOf(ProductVariant("h1", "h", "Long neck", 500L, null), ProductVariant("h2", "h", "0,0% long neck", 600L, null)),
+            ),
+        )
+        for (asked in listOf("0,0%", "heineken 0,0%", "heineken zero")) assertTrue(asked, "Achei: *Heineken*" in text(reply(menu, asked, packed)))
+        assertTrue(real in text(reply(menu, "oi, vocês têm heineken 0,0% long neck pra entregar hoje aqui", shop(common + listOf(beats, real)))))
         for (asked in listOf("heineken 0,0%", "heineken 0.0", "heineken zero", "heineken 0")) assertTrue(asked, "Achei: *$real*" in text(reply(menu, asked, shop(common + listOf(sub, beats, real)))))
     }
 
