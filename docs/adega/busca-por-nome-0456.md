@@ -68,5 +68,10 @@ Catálogo do teste: Heineken; Heineken Long Neck; Brahma; Skol; Sol; Stella Arto
 Também não viram tipo: certeza · serviço · veja · cereja · gela · pet · "e" · "de".
 E: "sol" nunca traz Skol como `Clear`; "coco" traz Gelo de coco e nunca Coca-Cola; "corda" e "copo" nunca são `Clear`.
 
+## Dois arquivos
+Rango, Barber e Salão vão copiar a comparação (pedido do dono, 29/12).
+- `NameSimilarity.kt` + `NameSimilarityTest.kt`: só texto e nomes. Acento, plural, erro de escrita, nota de semelhança e o corte entre certeza, dúvida e nada. Recebe as palavras de apoio de quem chama. Não importa nada do app além do pacote; não conhece produto, categoria, embalagem, estoque, preço, carrinho nem bebida.
+- `ProductNameSearch.kt`: o que é da Adega (tipo pela categoria, embalagens, palavras de apoio de bebida), usando o primeiro.
+
 ## Medir
 Respostas até fechar, por nome e por menu, com 1, 3 e 6 itens, cliente novo e conhecido, no mesmo roteiro de `OrderReplyCountTest`.
