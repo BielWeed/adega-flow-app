@@ -130,8 +130,11 @@ private fun repeatWithout(text: String, stops: Set<String>): List<String> {
     return out
 }
 
+/** Na Antarctica Sub Zero o "zero" é a marca, e ela tem álcool: quem pede "cerveja zero" não pode recebê-la. */
+private val SUB_ZERO = Regex("\\bsub[\\s-]*zero\\b")
+
 internal fun tokens(text: String): List<String> =
-    COMBINING_MARKS.replace(Normalizer.normalize(text, Normalizer.Form.NFD), "").lowercase(Locale.ROOT)
+    SUB_ZERO.replace(COMBINING_MARKS.replace(Normalizer.normalize(text, Normalizer.Form.NFD), "").lowercase(Locale.ROOT), "subzero")
         .split(NOT_WORD).filter { it.isNotEmpty() }
 
 private fun replacePhrase(list: List<String>, phrase: List<String>, replacement: String?): List<String> {

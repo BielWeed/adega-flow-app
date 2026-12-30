@@ -14,14 +14,15 @@ internal enum class Extra {
     NOT_SOLD,
 }
 
-/** "Brahma 0.0", "0,0" e "0%" são a Zero, no pedido e no cadastro. "5,0%" não é. */
-private val ZERO_ZERO = Regex("(?<!\\d[.,])\\b0\\s?([.,]\\s?0\\b\\s?%?|%)")
+/** "Brahma 0.0", "0,0", "0%" e "0 álcool" são a Zero, no pedido e no cadastro. "5,0%" não é. */
+private val ZERO_ZERO = Regex("(?<!\\d[.,])\\b0\\s?([.,]\\s?0\\b\\s?%?|%|(?=\\s(de\\s)?([aá]lco|a[cç][uú]car)))", RegexOption.IGNORE_CASE)
 private val WITH = Regex("\\bc/", RegexOption.IGNORE_CASE)
 private val WITHOUT = Regex("\\bs/", RegexOption.IGNORE_CASE)
 
 /** Quem fala disso quase sempre quer sem: "skol 0 álcool", "coca que não tenha açúcar". Nunca se afirma que o produto comum serve. */
 private val AVOIDED = listOf(setOf("alcool", "alcol", "alcoolica", "alcoolico"), setOf("acucar", "acucares", "diabetico", "diabetica", "diabeticos"))
 private val UNITS = setOf("ml", "l", "lt", "litro", "litros", "kg", "g", "gr")
+private val SIZE = Regex("\\b\\d+([.,]\\d+)?\\s?(ml|l|lt|litros?|kg|gr?)\\b", RegexOption.IGNORE_CASE)
 private val CLAUSE = Regex("[,.;:!?()\\n]+")
 
 /** Depois destas palavras o cliente já não está dizendo o nome do produto. */
@@ -80,9 +81,11 @@ private val NEXT_ITEM = setOf("mais", "com", "e") + setOf("um", "uma", "uns", "u
  */
 internal fun extraIn(text: String, products: List<Product>, ctx: OrderTurnContext): Extra {
     val clauses = ZERO_ZERO.replace(text, " zero ").replace(WITH, "com ").replace(WITHOUT, "sem ").replace("+", " mais ").split(CLAUSE).map(::tokens).filter { it.isNotEmpty() }
-    val catalogWords = ctx.catalog.products.filter { it.active }.flatMap { withoutSize(tokens(it.name)) }.toSet() - NOT_A_NAME
+    val catalogWords = ctx.catalog.products.filter { it.active }.flatMap { tokens(withoutSize(it.name)) }.toSet() - NOT_A_NAME
     return products.minOfOrNull { product ->
-        val name = tokens(ZERO_ZERO.replace(product.name, " zero "))
+        val named = ZERO_ZERO.replace(product.name, " zero ")
+        val name = tokens(named)
+        val main = tokens(withoutSize(named)).filterNot { it in NOT_A_NAME }
         val group = tokens(ctx.catalog.category(product.categoryId)?.name.orEmpty())
         // "Fanta uva" com a Uva como opção da Fanta: a loja tem.
         val options = ctx.catalog.variants.filter { it.productId == product.id && it.active }.flatMap { tokens(ZERO_ZERO.replace(it.label, " zero ")) } + tokens(product.description)
@@ -90,7 +93,7 @@ internal fun extraIn(text: String, products: List<Product>, ctx: OrderTurnContex
         if (avoids) return@minOfOrNull Extra.NOT_SOLD
         // "Coca zero" é a "Coca-Cola Sem Açúcar" e "itaipava zero" é a "Itaipava sem álcool": quem diz é o cadastro.
         val zero = (name + options).let { all -> "sugarfree" in all || AVOIDED.any { saysWithout(all, it) } }
-        clauses.flatMap { items(it, name) }.mapNotNull { extraFor(it, name, group, options.toSet() + if (zero) setOf("zero") else emptySet(), catalogWords) }.minOrNull() ?: Extra.NONE
+        clauses.flatMap { items(it, name) }.mapNotNull { extraFor(it, name, main, group, options.toSet() + if (zero) setOf("zero") else emptySet(), catalogWords) }.minOrNull() ?: Extra.NONE
     } ?: Extra.NONE
 }
 
@@ -102,11 +105,11 @@ private fun asksWithout(said: List<String>, avoided: Set<String>): Boolean =
     }
 
 private fun saysWithout(product: List<String>, avoided: Set<String>): Boolean =
-    "zero" in product || product.zipWithNext().any { (a, b) -> a == "sem" && b in avoided }
+    // "Zero açúcar" não diz nada do álcool.
+    product.indices.any { i -> product[i] == "zero" && AVOIDED.none { it != avoided && product.getOrNull(i + 1) in it } } || product.zipWithNext().any { (a, b) -> a == "sem" && b in avoided }
 
-/** O tamanho no cadastro não é nome: "Carvão 3 kg" é o carvão. O número da "Cachaça 51" fica. */
-private fun withoutSize(name: List<String>): List<String> =
-    name.filterIndexed { i, word -> !(word.all(Char::isDigit) && (name.getOrNull(i + 1) in UNITS || name.getOrNull(i + 2) in UNITS && name[i + 1].all(Char::isDigit))) && word !in UNITS }
+/** O tamanho no cadastro não é nome: "Carvão 3 kg" é o carvão. O número da "Cachaça 51 965 ml" fica. */
+private fun withoutSize(name: String): String = SIZE.replace(name, " ")
 
 /** Cada item da frase; o número que faz parte do nome ("Cachaça 51") não separa. */
 private fun items(said: List<String>, name: List<String>): List<List<String>> {
@@ -120,10 +123,9 @@ private fun items(said: List<String>, name: List<String>): List<List<String>> {
 }
 
 /** `null` = este pedaço não fala do produto. */
-private fun extraFor(said: List<String>, name: List<String>, group: List<String>, options: Set<String>, catalogWords: Set<String>): Extra? {
+private fun extraFor(said: List<String>, name: List<String>, main: List<String>, group: List<String>, options: Set<String>, catalogWords: Set<String>): Extra? {
     // "Água com gás" não é a "Água sem gás", a não ser que haja a opção.
     if ("gas" !in options && said.zipWithNext().any { (a, b) -> a == "com" && name.zipWithNext().any { (c, d) -> c == "sem" && d == b } }) return Extra.NOT_SOLD
-    val main = withoutSize(name).filterNot { it in NOT_A_NAME }
     fun names(word: String) = word !in NOT_A_NAME && (main + group).any { sameOrSlip(word, it) && (same(word, it) || word !in catalogWords) }
     fun sold(word: String) = names(word) || options.any { sameOrSlip(word, it) }
     val first = said.indexOfFirst(::names)
@@ -171,7 +173,7 @@ private fun onlyTheFlavor(said: List<String>, name: List<String>): Boolean {
 internal fun wroteTheName(text: String, product: Product): Boolean {
     val said = tokens(text)
     if ("nao" in said || "nem" in said) return false
-    val brand = withoutSize(tokens(product.name)).filterNot { it in NOT_A_NAME || it in KINDS_OF_PRODUCT }.ifEmpty { tokens(product.name) }
+    val brand = tokens(withoutSize(product.name)).filterNot { it in NOT_A_NAME || it in KINDS_OF_PRODUCT }.ifEmpty { tokens(product.name) }
     return brand.any(said::contains) && !onlyTheFlavor(said, brand) && brand.none { part -> part !in said && said.any { it !in NOT_A_NAME && it !in brand && sameOrSlip(it, part) } }
 }
 

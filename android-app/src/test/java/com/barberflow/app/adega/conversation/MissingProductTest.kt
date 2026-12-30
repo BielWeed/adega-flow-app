@@ -305,16 +305,38 @@ class MissingProductTest {
         }
     }
 
+    /** A Sub Zero tem álcool: quem pede zero não pode recebê-la como resposta, com ou sem uma cerveja sem álcool à venda. */
+    @Test
+    fun subZeroIsNotAlcoholFree() {
+        val beers = listOf("Antarctica Sub Zero lata 350 ml", "Skol lata 350 ml", "Antarctica lata 350 ml")
+        for (names in listOf(beers, beers + "Skol Beats Zero Açúcar", beers + "Heineken 0,0% lata 350 ml")) {
+            val shop = fixture.context(catalog = catalogOf(*names.map { it to "ce" }.toTypedArray()), customer = fixture.confirmedCustomer())
+            fun shown(state: OrderConversationState, text: String) =
+                OrderReplyFormatter(true, shop.catalog).format(requireNotNull((machine.handle(state, OrderInput(text), shop) as OrderDecision.Reply).reply))
+            for ((name, state) in screens) {
+                for (text in listOf("cerveja zero álcool", "sou gestante quero cerveja zero álcool", "cerveja com zero álcool", "antarctica zero álcool", "antarctica 0.0", "antarctica zero", "cerveja zero", "antarctica 0 álcool")) {
+                    // Com um "Zero Açúcar" à venda, só "zero" é ambíguo; "zero álcool" não.
+                    if ("Skol Beats Zero Açúcar" in names && "álcool" !in text) continue
+                    val said = shown(state, text)
+                    val offered = Regex("(Achei:|quis dizer|mais próximo que temos é) \\*([^*]+)\\*").find(said)?.groupValues?.get(2)
+                    assertTrue("$name $names: $text -> $said", offered == null || offered.startsWith("Heineken 0,0%"))
+                    if ("antarctica" in text) assertTrue("$name: $text -> $said", "Não achei" in said)
+                }
+                for (text in listOf("antarctica sub zero", "sub zero", "tem subzero?", "2 sub-zero")) assertTrue("$name: $text -> ${shown(state, text)}", "Achei: *Antarctica Sub Zero" in shown(state, text))
+            }
+        }
+    }
+
     @Test
     fun theSizeInTheNameIsNotPartOfIt() {
-        val shop = fixture.context(catalog = catalogOf("Carvão 3 kg" to "ge", "Gelo de coco 200 g" to "ge", "Coca-Cola 1,5 L" to "re", "Skol lata 350 ml" to "ce", "Cachaça 51" to "de"), customer = fixture.confirmedCustomer())
+        val shop = fixture.context(catalog = catalogOf("Carvão 3 kg" to "ge", "Gelo de coco 200 g" to "ge", "Coca-Cola 1,5 L" to "re", "Skol lata 350 ml" to "ce", "Cachaça 51 965 ml" to "de", "Licor 43 700 ml" to "de"), customer = fixture.confirmedCustomer())
         fun shown(state: OrderConversationState, text: String) =
             OrderReplyFormatter(true, shop.catalog).format(requireNotNull((machine.handle(state, OrderInput(text), shop) as OrderDecision.Reply).reply))
         for ((name, state) in screens) {
             for (text in listOf("carvão rapaz", "carvão a pronta entrega", "carvão urgentíssimo", "3 carvão rapaz", "coca rapaz", "skol rapaz", "2 skol rapaz")) {
                 assertFalse("$name: $text -> ${shown(state, text)}", "Não achei" in shown(state, text))
             }
-            for (text in listOf("coca 2 l zero", "coca zero 2 l", "skol 350 ml zero", "cachaça velho barreiro")) {
+            for (text in listOf("coca 2 l zero", "coca zero 2 l", "skol 350 ml zero", "cachaça velho barreiro", "cachaça 29", "licor 41")) {
                 assertFalse("$name: $text -> ${shown(state, text)}", "Achei:" in shown(state, text))
             }
         }
