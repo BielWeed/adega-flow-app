@@ -60,7 +60,7 @@ class OrderStateMachine(
         val back = input.mediaKind == MediaKind.TEXT && isBackCommand(normalizeCommand(input.text))
         val toCart = decision.next.step == OrderStep.CART && state.step != OrderStep.CART && state.step !in STEPS_BESIDE_THE_CART
         if (!back || !toCart || state.softErrorCount <= decision.next.softErrorCount) return decision
-        return decision.copy(next = decision.next.copy(softErrorCount = state.softErrorCount))
+        return decision.copy(next = decision.next.copy(softErrorCount = state.softErrorCount + 1))
     }
 
     private fun withClosedNotice(
@@ -216,7 +216,9 @@ class OrderStateMachine(
             val menu = handleTimeout(state, ctx)
             // Pedido abandonado: o aviso de que ele recomeçou do zero vem antes de qualquer produto.
             if (state.cart.isNotEmpty()) return menu
-            return searchFromFirstMessage(menu.next, withoutGreeting(input, splitSmallTalk(input.text, registeredNames(ctx))), ctx) ?: menu
+            val greeting = splitSmallTalk(input.text, registeredNames(ctx))
+            if (greeting.isAll()) return menu
+            return searchFromFirstMessage(menu.next, withoutGreeting(input, greeting), ctx) ?: menu
         }
 
         // A tela do passo atual não chegou: nada do que o cliente mandou escolhe, grava ou conta erro. Comandos, mídia e tempo
@@ -263,7 +265,7 @@ class OrderStateMachine(
 
         // 9. Passo atual.
         return when (state.step) {
-            OrderStep.START -> handleStart(state, ctx).let { searchFromFirstMessage(it.next, named, ctx) ?: it }
+            OrderStep.START -> handleStart(state, ctx).let { if (talk.isAll()) it else searchFromFirstMessage(it.next, named, ctx) ?: it }
             OrderStep.ASK_NAME -> handleAskName(state, input, ctx)
             OrderStep.ASK_AGE_18 -> handleAskAge18(state, input, ctx)
             OrderStep.MAIN_MENU -> handleMainMenu(state, named, ctx)
@@ -311,8 +313,13 @@ class OrderStateMachine(
         }
 
     /** Tirado o cumprimento, a mensagem pede um produto do cardápio? */
-    internal fun requestsAProduct(text: String, ctx: OrderTurnContext): Boolean =
-        mentionsAProduct(withoutGreeting(OrderInput(text), splitSmallTalk(text, registeredNames(ctx))).text, ctx)
+    internal fun requestsAProduct(text: String, ctx: OrderTurnContext): Boolean {
+        val talk = splitSmallTalk(text, registeredNames(ctx))
+        return !talk.isAll() && asksForAProduct(withoutGreeting(OrderInput(text), talk).text, ctx)
+    }
+
+    /** A mensagem é só cumprimento: "boa noite" não procura a "Antarctica Boa". */
+    private fun SmallTalk.isAll(): Boolean = kind != null && rest.isEmpty()
 
     /** O que está no cadastro ganha do cumprimento: produto, opção ("Tinto Suave") e categoria. */
     private fun registeredNames(ctx: OrderTurnContext): List<String> =
@@ -345,9 +352,13 @@ class OrderStateMachine(
         val closed = close()
         if (closed.next.step == OrderStep.HANDOFF) return closed
         val weight = state.softErrorCount + 2
+        if (closed.next.step != OrderStep.CART) {
+            // Avançou: quem procurou o que a loja não tem e agora fecha não vai para o atendente; só quem já fechou e voltou várias vezes.
+            if (state.softErrorCount > MAX_SEARCH_WEIGHT) return loopBreaker(state, ctx)
+            return closed.copy(next = closed.next.copy(softErrorCount = weight.coerceAtMost(MAX_SEARCH_WEIGHT)))
+        }
         if (weight > MAX_SEARCH_WEIGHT) return loopBreaker(state, ctx)
-        val invalid = if (closed.next.step == OrderStep.CART) state.invalidCount else closed.next.invalidCount
-        return closed.copy(next = closed.next.copy(invalidCount = invalid, softErrorCount = weight))
+        return closed.copy(next = closed.next.copy(invalidCount = state.invalidCount, softErrorCount = weight))
     }
 
     private fun handleStatus(state: OrderConversationState, ctx: OrderTurnContext): OrderDecision.Reply {

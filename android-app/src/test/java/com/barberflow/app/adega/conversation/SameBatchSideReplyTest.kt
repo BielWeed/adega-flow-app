@@ -138,9 +138,9 @@ class SameBatchSideReplyTest {
     private suspend fun client(chat: Chat) = requireNotNull(db.dao().client(chat.clientId))
 
     /** Cliente conhecido (um pedido entregue) com [count] pedidos em andamento, gravados direto na loja. */
-    private suspend fun withOpenOrders(chat: Chat, count: Int) {
+    private suspend fun withOpenOrders(chat: Chat, count: Int, known: Boolean = true) {
         val store = OrderStore(db)
-        for (n in 0..count) {
+        for (n in (if (known) 0 else 1)..count) {
             val created = store.createOrder(
                 draft = OrderDraft(
                     orderKey = "${chat.clientId}-$n",
@@ -196,6 +196,23 @@ class SameBatchSideReplyTest {
     @Test
     fun `greeting and product in two batches with the menu still queued - the product answers`() = runBlocking<Unit> {
         for (greeting in listOf("Oi", "opa")) greetingThenRequest(newChat(), greeting, "tem heineken?", sameBatch = false)
+    }
+
+    @Test
+    fun `request over the queued menu blocked by an open order - the number it suggests works`() = runBlocking<Unit> {
+        // Cliente novo com um pedido em andamento: a resposta é outra tela do mesmo passo, que manda responder 3 ou 4.
+        for (sameBatch in listOf(true, false)) {
+            val chat = newChat()
+            withOpenOrders(chat, 1, known = false)
+            val one = batch()
+            turn(chat, "Oi", on = one)
+            val answer = turn(chat, "tem heineken?", on = if (sameBatch) one else batch())
+            assertTrue(answer.reply.orEmpty(), answer.reply.orEmpty().contains("em andamento"))
+            assertEquals(OrderStep.MAIN_MENU, state(chat).step)
+            finish(requireNotNull(answer.outboxId), "SENT")
+            val status = turn(chat, "3").reply.orEmpty()
+            assertTrue("mesmo lote: $sameBatch: $status", status.contains("#") && !status.contains("Que bom te ver"))
+        }
     }
 
     @Test

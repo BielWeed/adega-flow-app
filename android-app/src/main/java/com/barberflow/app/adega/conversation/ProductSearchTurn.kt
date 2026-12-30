@@ -33,6 +33,8 @@ private val COUNTED_PACKAGES = setOf(
 private val SMALL_AMOUNTS = (1 until MIN_BRAND_NUMBER).map { "$it" }.toSet() +
     setOf("dois", "duas", "tres", "quatro", "cinco", "seis", "sete", "oito", "nove", "dez", "onze", "doze")
 
+private val ASKING = setOf("vou", "querer")
+
 /** Telas do produto já escolhido: falta só a embalagem ou a temperatura. */
 private val CHOICE_STEPS = setOf(OrderStep.VARIANT, OrderStep.TEMPERATURE)
 
@@ -179,13 +181,21 @@ internal fun searchFromFirstMessage(menu: OrderConversationState, input: OrderIn
     return searchByName(menu, input, ctx)
 }
 
-/** Como [namesAProduct], e também "vou querer brahma": só lembra o produto, mas a palavra do nome dele está escrita inteira. */
-internal fun mentionsAProduct(text: String, ctx: OrderTurnContext): Boolean {
-    if (namesAProduct(text, ctx)) return true
+/**
+ * [namesAProduct] para quem escreveu logo depois do "oi": o menu que ainda não saiu só cede a vez a um pedido de verdade. "Vou querer duas
+ * brahma" é; "2 geladas", "fardo" e "a heineken veio quente" não.
+ */
+internal fun asksForAProduct(text: String, ctx: OrderTurnContext): Boolean {
     if (parseMenuNumber(text) != null) return false
-    val query = withoutSmallTalk(recognizedProductQuery(text), ctx)
-    val names = ProductSearch(query, ctx, includeAlcohol = true).found.flatMap { recognizedProductQuery(it.name).split(' ') }.toSet()
-    return query.split(' ').any { it.length >= 4 && it in names && it !in ADEGA_DETAIL_WORDS && it !in SMALL_TALK && it !in CATALOG_WORDS }
+    val words = withoutSmallTalk(recognizedProductQuery(text), ctx).split(' ').filter { it.isNotEmpty() && it !in ASKING && it !in SMALL_AMOUNTS }
+    if (words.all { it in COUNTED_PACKAGES || it in ADEGA_DETAIL_WORDS }) return false
+    val search = ProductSearch(words.joinToString(" "), ctx, includeAlcohol = true)
+    return search.found.isNotEmpty() && when (search.match) {
+        is NameMatch.Maybe -> false
+        // Achou pelo rótulo da embalagem: "200" ou "12" não bastam.
+        is NameMatch.Related -> words.any { it.length >= 4 && it.all(Char::isLetter) && it !in COUNTED_PACKAGES && it !in ADEGA_DETAIL_WORDS }
+        else -> true
+    }
 }
 
 /** O texto diz, sem dúvida, algo que existe no cardápio. Na dúvida, `false`: a mensagem pode não ser para o robô. */

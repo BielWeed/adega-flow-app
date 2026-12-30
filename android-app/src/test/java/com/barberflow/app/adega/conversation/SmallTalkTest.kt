@@ -238,9 +238,10 @@ class SmallTalkTest {
 
     @Test
     fun onlyAProductOfTheMenuGoesAheadOfTheQueuedMenu() {
-        for (text in listOf("brahma", "tem brahma?", "opa, tem brahma?", "me vê duas brahma", "vou querer brahma")) assertTrue(text, machine.requestsAProduct(text, ctx))
+        for (text in listOf("brahma", "tem brahma?", "opa, tem brahma?", "me vê duas brahma", "vou querer brahma", "vou querer duas brahma")) assertTrue(text, machine.requestsAProduct(text, ctx))
         val others = SmallTalkCases.GREETINGS + SmallTalkCases.THANKS + SmallTalkCases.GOODBYES + SmallTalkCases.PRESENCE +
-            listOf("1", "2", "sim", "ok", "não", "nada", "xyzabc", "quanto tempo demora?", "é pra entregar", "")
+            listOf("1", "2", "sim", "ok", "não", "nada", "xyzabc", "quanto tempo demora?", "é pra entregar", "",
+                "quero 2", "2 geladas", "quero 1", "12 fardos", "fardo", "lata", "quero 200", "a brahma veio quente", "a brahma de ontem não chegou")
         assertEquals(emptyList<String>(), others.filter { machine.requestsAProduct(it, ctx) })
     }
 
@@ -261,6 +262,25 @@ class SmallTalkTest {
         assertEquals(OrderStep.NEIGHBORHOOD, closed.step)
         assertEquals(OrderStep.CART, reply(closed, "voltar").next.step)
         assertEquals(0, reply(closed, "1").next.softErrorCount)
+    }
+
+    @Test
+    fun searchingInVainNeverBlocksTheFirstClosing() {
+        val cart = steps.getValue("carrinho").first
+        for (weight in 0..8) for (text in listOf("não", "só isso", "fechar pedido")) {
+            assertEquals("$weight / $text", OrderStep.NEIGHBORHOOD, reply(cart.copy(softErrorCount = weight), text).next.step)
+        }
+    }
+
+    @Test
+    fun aGreetingNeverOpensAProductThatSharesAWord() {
+        val brahma = ctx.catalog.products.first { "Brahma" in it.name }
+        val boa = ctx.copy(catalog = ctx.catalog.copy(products = ctx.catalog.products.map { if (it.id == brahma.id) it.copy(name = "Antarctica Boa") else it }))
+        for (text in listOf("boa noite", "Boa tarde!", "oi, boa noite")) {
+            assertEquals(text, OrderStep.MAIN_MENU, reply(OrderConversationState(orderKey = "k"), text, boa).next.step)
+            assertFalse(text, machine.requestsAProduct(text, boa))
+        }
+        assertTrue(machine.requestsAProduct("tem antarctica boa?", boa))
     }
 
     @Test

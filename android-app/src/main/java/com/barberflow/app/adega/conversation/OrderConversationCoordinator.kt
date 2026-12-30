@@ -496,7 +496,9 @@ class OrderConversationCoordinator(
             // cancelada acima) e traz o que o cliente precisa para responder: aí é ela que leva a tela, como a anterior.
             stored != null && screenIdentity(stored.state) == screenIdentity(outcome.state) -> {
                 val before = stored.state.screenOutboxId
-                val replaced = listOf(typedAheadScreens, heldScreens).firstOrNull { before != null && before in it }
+                val replaced = if (requestOverMenu) typedAheadScreens else {
+                    listOf(typedAheadScreens, heldScreens).firstOrNull { before != null && before in it }
+                }
                 // Mesmo sem levar a tela, ela conta como deste lote: o número que ela sugere pode vir na mesma rajada.
                 if (outboxId != null) replaced?.add(outboxId)
                 val carries = replaced != null && outboxId != null && outcome.showsWhatToAnswer
