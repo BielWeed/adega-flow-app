@@ -19,17 +19,24 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class EraseConfirmationEchoTest : OwnerNoticeHarness() {
-    private fun eraseThenEcho(style: String) = runBlocking<Unit> {
+    private suspend fun erase(style: String): String {
         db.dao().saveConversationPreferences(ConversationPreferencesEntity(stylePresetId = style))
         say(chat, "oi", "APAGAR", "1")
         assertNotNull(db.dao().client("client")?.anonymizedAt)
         val confirmation = fake.sent.last().second
         assertTrue(confirmation, "Seus dados foram apagados deste atendimento." in confirmation)
         assertEquals(style == "PADRAO", confirmation.startsWith("🔒 "))
+        return confirmation
+    }
 
+    private fun onlyTheConfirmationIsKept(style: String) = runBlocking<Unit> {
+        val confirmation = erase(style)
         val rows = db.dao().echoCandidatesForConversation(chat, 100)
         assertEquals("só a confirmação guarda o texto", listOf("", confirmation), rows.map { it.body }.distinct().sorted())
+    }
 
+    private fun eraseThenEcho(style: String) = runBlocking<Unit> {
+        val confirmation = erase(style)
         val at = clock + 60_000L
         processor(now = { at }).process(batch(chat, event("eco", confirmation, time = at, own = true)))
         assertFalse("o robô tomou a própria mensagem por fala da loja", requireNotNull(bindings.get(chat)).paused)
@@ -43,6 +50,10 @@ class EraseConfirmationEchoTest : OwnerNoticeHarness() {
     @Test fun `with emojis the robot recognizes its own erase confirmation`() = eraseThenEcho("PADRAO")
 
     @Test fun `without emojis the robot recognizes its own erase confirmation`() = eraseThenEcho("ENXUTO")
+
+    @Test fun `with emojis only the erase confirmation keeps its text`() = onlyTheConfirmationIsKept("PADRAO")
+
+    @Test fun `without emojis only the erase confirmation keeps its text`() = onlyTheConfirmationIsKept("ENXUTO")
 
     /** O texto fixo só vale no começo: conversa que o cite no meio continua sendo apagada. */
     @Test fun `only the fixed text at the start survives the erase`() = runBlocking<Unit> {
