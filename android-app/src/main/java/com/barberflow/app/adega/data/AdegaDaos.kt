@@ -7,7 +7,7 @@ import androidx.room.Query
 import androidx.room.Update
 import androidx.room.Upsert
 import com.barberflow.app.data.ClientEntity
-import com.barberflow.app.data.ERASE_CONFIRMATION_PREFIX_SQL
+import com.barberflow.app.data.ERASE_CONFIRMATION_SQL
 import kotlinx.coroutines.flow.Flow
 
 /**
@@ -472,7 +472,7 @@ interface AdegaCustomerDao {
         "UPDATE outbox SET body = '' " +
             "WHERE conversationId = :conversationId " +
             "AND state IN ('SENT', 'FAILED', 'CANCELLED', 'MANUAL_NOTIFY') AND body != '' " +
-            "AND body NOT LIKE '$ERASE_CONFIRMATION_PREFIX_SQL' " +
+            "AND NOT $ERASE_CONFIRMATION_SQL " +
             "AND $EXCLUSIVE_CONVERSATION_GUARD_SQL",
     )
     suspend fun clearFinishedOutboxBodiesForExclusiveConversation(conversationId: String, clientId: String): Int

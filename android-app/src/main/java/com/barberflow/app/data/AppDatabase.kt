@@ -37,16 +37,19 @@ private const val CLIENT_ANONYMIZED_FOR_OUTBOX_SQL =
     "EXISTS (SELECT 1 FROM messaging_bindings b JOIN clients c ON c.id = b.clientId " +
         "WHERE b.conversationId = outbox.conversationId AND c.anonymizedAt IS NOT NULL)"
 
-/** Preserva apenas o texto fixo de confirmação do próprio APAGAR (para reconhecimento de eco). */
-internal const val ERASE_CONFIRMATION_PREFIX_SQL = "Seus dados foram apagados deste atendimento.%"
+/**
+ * Preserva apenas o texto fixo de confirmação do próprio APAGAR (para reconhecimento de eco). Até a posição 3 porque, com
+ * emojis, a resposta começa com um cadeado e um espaço.
+ */
+internal const val ERASE_CONFIRMATION_SQL = "(instr(body, 'Seus dados foram apagados deste atendimento.') BETWEEN 1 AND 3)"
 
 private const val CLEAR_BODY_ON_CANCEL_SQL =
-    "CASE WHEN body != '' AND body NOT LIKE '$ERASE_CONFIRMATION_PREFIX_SQL' " +
+    "CASE WHEN body != '' AND NOT $ERASE_CONFIRMATION_SQL " +
         "AND $CLIENT_ANONYMIZED_FOR_OUTBOX_SQL THEN '' ELSE body END"
 
 private const val CLEAR_BODY_ON_FINISH_SQL =
     "CASE WHEN :state IN ('SENT', 'FAILED', 'CANCELLED', 'MANUAL_NOTIFY') " +
-        "AND body != '' AND body NOT LIKE '$ERASE_CONFIRMATION_PREFIX_SQL' " +
+        "AND body != '' AND NOT $ERASE_CONFIRMATION_SQL " +
         "AND $CLIENT_ANONYMIZED_FOR_OUTBOX_SQL THEN '' ELSE body END"
 
 @Entity(
@@ -246,7 +249,7 @@ interface AppDao {
     @Query(
         "UPDATE outbox SET body='' WHERE conversationId=:id " +
             "AND state IN ('SENT', 'FAILED', 'CANCELLED', 'MANUAL_NOTIFY', 'UNCERTAIN') " +
-            "AND body != '' AND body NOT LIKE '$ERASE_CONFIRMATION_PREFIX_SQL'",
+            "AND body != '' AND NOT $ERASE_CONFIRMATION_SQL",
     )
     suspend fun clearAnonymizedOutboxBodiesForConversation(id: String): Int
     @Query("UPDATE outbox SET nextAttemptAt=0 WHERE id=:id AND state='PENDING'") suspend fun resetPendingOutboxBackoff(id: String): Int
