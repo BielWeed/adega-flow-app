@@ -320,13 +320,16 @@ private class Search(private val items: List<Item>, words: List<String>, detailW
         val near = safe.filter { hit -> hit.levels.any { it >= Level.CLOSE } || hit.levels.all { it >= Level.DOUBT } }
             .sortedByDescending { it.points }
         if (near.isEmpty()) return NameMatch.None
-        // Falta uma palavra em todos: parecido é quem divide mais do nome. Carvão só divide a categoria ("Gelo e Carvão") com "gelo de uva".
-        val most = near.maxOf(::namedWords)
-        val alike = if (near.any { !lacks(it) }) near else near.filter { namedWords(it) == most }
+        // Falta uma palavra em todos: sai quem só repete parte do que outro já tem no nome (Red Label para "red bull melancia"). Em "vodka
+        // smirnoff e gelo", o gelo tem o que a vodka não tem, e fica.
+        val named = near.associateWith(::namedWords)
+        val alike = if (near.any { !lacks(it) }) near else near.filter { hit ->
+            named.values.none { it.size > named.getValue(hit).size && it.containsAll(named.getValue(hit)) }
+        }
         return NameMatch.Maybe(alike.take(MAX_MAYBE).map { it.item.entry.id })
     }
 
-    private fun namedWords(hit: Hit): Int = required.indices.count { maxOf(hit.mainLevels[it], hit.sideLevels[it]) >= Level.CLOSE }
+    private fun namedWords(hit: Hit): Set<Int> = required.indices.filter { maxOf(hit.mainLevels[it], hit.sideLevels[it]) >= Level.CLOSE }.toSet()
 
     /** Palavra escrita certa em outro produto não é erro de escrita deste: "coco" (Gelo de coco) não é "coca". */
     private fun lacks(hit: Hit): Boolean = required.withIndex().any { (i, word) ->
@@ -343,7 +346,7 @@ private fun List<String>.best(word: String): Level {
     return maxOf(alone, zipWithNext { a, b -> level(word, a + b) }.maxOrNull() ?: Level.NO)
 }
 
-private fun same(a: String, b: String): Boolean = family(a) == family(b)
+internal fun same(a: String, b: String): Boolean = family(a) == family(b)
 
 private fun level(word: String, target: String): Level {
     if (same(word, target)) return if (singular(word) == singular(target)) Level.STRONG else Level.KIN

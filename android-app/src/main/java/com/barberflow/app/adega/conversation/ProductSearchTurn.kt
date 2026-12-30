@@ -137,7 +137,8 @@ internal fun searchByName(state: OrderConversationState, input: OrderInput, ctx:
         if (number != null || words.all { it in SMALL_TALK }) return null
     }
     val onlyId = search.sellable.singleOrNull()?.first()?.product?.id
-    if (choosing && onlyId != null && onlyId == state.selectedProductId) return askAgain(state, ctx)
+    // O mesmo produto de novo: a pergunta volta. "Brahma zero" na tela da Brahma é outro pedido.
+    if (choosing && onlyId != null && onlyId == state.selectedProductId && extraIn(input.text, search, ctx) == Extra.NONE) return askAgain(state, ctx)
 
     val weight = state.softErrorCount + if (search.found.isEmpty()) 2 else 1
     if (weight > MAX_SEARCH_WEIGHT) return loopBreaker(state, ctx)
@@ -217,6 +218,10 @@ internal fun namesAProduct(text: String, ctx: OrderTurnContext): Boolean {
     return search.found.isNotEmpty() && search.match !is NameMatch.Maybe
 }
 
+/** Só quando a busca ficou em dúvida: quem casou inteiro não tem nada sobrando. */
+private fun extraIn(text: String, search: ProductSearch, ctx: OrderTurnContext): Extra =
+    if (search.match is NameMatch.Maybe) extraIn(text, search.sellable.map { it.first().product }, ctx) else Extra.NONE
+
 private fun searchScreen(
     state: OrderConversationState,
     ctx: OrderTurnContext,
@@ -226,13 +231,13 @@ private fun searchScreen(
     text: String,
 ): OrderDecision.Reply {
     val maybe = search.match is NameMatch.Maybe
-    val extra = if (maybe) extraIn(text, search.sellable.map { it.first().product }, ctx) else Extra.NONE
+    val extra = extraIn(text, search, ctx)
     val only = search.sellable.singleOrNull()
     return when {
         wantsCatalog -> openCatalogOrCart(state, ctx)
         only != null -> {
             val product = only.first().product
-            val exact = !maybe && (search.match as? NameMatch.Clear)?.exact != false
+            val exact = if (maybe) wroteTheName(text, product) else (search.match as? NameMatch.Clear)?.exact != false
             // Uma opção só iria direto para a quantidade: a lista de um item é a pergunta "é esse?".
             val screen = if (only.size == 1) {
                 openProducts(state, ctx, categoryId = categoryId, page = 0)

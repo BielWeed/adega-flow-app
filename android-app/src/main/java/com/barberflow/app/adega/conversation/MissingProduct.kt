@@ -7,20 +7,22 @@ internal enum class Extra {
     /** Nada, ou só conversa: "skol pro jogo de hoje". */
     NONE,
 
-    /** O nome inteiro do produto e uma palavra colada nele que ninguém conhece. */
+    /** A marca certa e uma palavra colada nela que ninguém conhece. */
     UNKNOWN,
 
     /** Marca, sabor ou versão que a loja não tem: "suco de uva", "vodka absolut", "brahma zero". */
     NOT_SOLD,
 }
 
+/** "Brahma 0.0" e "0,0" são a Zero. */
+private val ZERO_ZERO = Regex("\\b0\\s?[.,%]\\s?0\\b")
 private val CLAUSE = Regex("[,.;:!?()\\n]+")
 
 /** Depois destas palavras o cliente já não está dizendo o nome do produto. */
 private val NAME_ENDS = setOf(
     "e", "ou", "pra", "pro", "pras", "pros", "para", "p", "que", "q", "porque", "pq", "se", "por", "em", "no", "na", "nos", "nas", "ate", "antes", "depois",
     "ta", "tao", "esta", "estao", "ja", "hoje", "agora", "amanha", "aqui", "ai", "la", "por", "quanto", "qual", "eh", "entao", "ainda", "urgente", "logo",
-    "nesse", "nessa", "neste", "nesta", "desse", "dessa", "daqui", "comigo", "mesmo", "tem", "vai", "sai", "custa", "faz", "vem", "meu", "minha",
+    "nesse", "nessa", "neste", "nesta", "desse", "dessa", "daqui", "comigo", "mesmo", "tem", "vai", "sai", "voces", "vcs", "voce", "vc", "entrega", "entregam", "custa", "faz", "vem", "meu", "minha",
 )
 
 /** No meio do nome, mas não são nome: "skol bem gelada", "vodka mais barata". */
@@ -30,52 +32,93 @@ private val NOT_A_NAME = setOf(
     "grandes", "pequeno", "pequena", "pequenas", "pequenos", "normal", "comum", "boa", "bom", "moco", "moca", "amigo", "amiga", "chefe", "mano", "vcs",
     "sem", "outra", "outro", "duzia", "duas", "dois", "tres", "quatro", "cinco", "seis", "sete", "oito", "nove", "dez", "onze", "doze", "vinte", "meia",
     "obrigado", "obrigada", "obg", "valeu", "vlw", "blz", "beleza", "ok", "oi", "ola", "opa", "dia", "tarde", "noite", "viu", "ne", "sim", "nao",
-    "preco", "valor", "foto", "litrao", "resto", "cerveja", "bebida",
+    "preco", "valor", "foto", "litrao", "resto", "bebida", "lacrada", "lacrado", "media", "medio", "solto", "solta", "maco", "maior", "menor", "nova",
+    "novo", "gostoso", "gostosa", "crocante", "fresquinho", "fresquinha", "muito", "demais", "tambem", "tbm", "tb", "rapido", "rapidao", "pfvr", "please", "parca", "geladao", "estupidamente", "barril",
 ) + (ADEGA_IGNORED_WORDS + ADEGA_DETAIL_WORDS).flatMap(::tokens)
 
 /** Sabor, cor e versão: colados no nome inteiro de um produto, pedem outro ("brahma duplo malte", "coca-cola cherry"). */
 private val VERSIONS = setOf(
-    "zero", "light", "diet", "duplo", "dupla", "malte", "puro", "cherry", "gt", "ice", "lager", "ipa", "pilsen", "weiss", "trigo", "escura", "preta",
+    "gas", "zero", "light", "diet", "duplo", "dupla", "malte", "puro", "cherry", "gt", "ice", "lager", "ipa", "pilsen", "weiss", "trigo", "escura", "preta",
     "black", "gold", "ultra", "premium", "artesanal", "integral", "branco", "branca", "tinto", "rose", "seco", "suave", "doce", "frisante", "mentolado",
     "menta", "mentol", "uva", "maracuja", "melancia", "morango", "abacaxi", "pessego", "tropical", "manga", "limao", "laranja", "coco", "acai", "gengibre",
     "kiwi", "cereja", "melao", "goiaba", "caju", "acerola", "maca", "pera", "framboesa", "tangerina", "baunilha", "caramelo", "mel", "canela", "frutas",
-    "cebola", "churrasco", "queijo", "bacon", "pimenta",
+    "cebola", "queijo", "bacon", "pimenta",
 )
+
+/** Dizem o que é, não qual: sozinhas deixam a marca em aberto ("vodka absolut"). "Stella parceiro" já disse a marca. */
+private val KINDS_OF_PRODUCT = setOf(
+    "suco", "vinho", "vodka", "vodca", "gin", "gim", "whisky", "whiskey", "uisque", "cachaca", "pinga", "cerveja", "breja", "chopp", "chope", "refrigerante",
+    "refri", "energetico", "agua", "batata", "salgadinho", "cigarro", "gelo", "licor", "rum", "tequila", "conhaque", "espumante", "champanhe", "guarana",
+    "isotonico", "cha", "chocolate", "amendoim", "drink",
+)
+
+/** Começam outro item: "2 skol 3 brahma", "coca + gelo", "heineken com gelo". */
+private val NEXT_ITEM = setOf("mais", "com", "e") + setOf("um", "uma", "uns", "umas", "dois", "duas", "tres", "quatro", "cinco", "seis", "sete", "oito", "nove", "dez", "doze")
 
 /**
  * O que [text] pede além de [products], os parecidos que a busca achou. Decide pela POSIÇÃO: vale o que vem colado depois do nome ("suco de
  * uva"), até a frase mudar de assunto ("skol pro jogo de hoje"). Um só que baste ao pedido já é [Extra.NONE].
  */
 internal fun extraIn(text: String, products: List<Product>, ctx: OrderTurnContext): Extra {
-    val clauses = text.split(CLAUSE).map(::tokens).filter { it.isNotEmpty() }
+    val clauses = ZERO_ZERO.replace(text, " zero ").replace("+", " mais ").split(CLAUSE).map(::tokens).filter { it.isNotEmpty() }
     val catalogWords = ctx.catalog.products.filter { it.active }.flatMap { tokens(it.name) }.toSet() - NOT_A_NAME
     return products.minOfOrNull { product ->
-        val group = ctx.catalog.category(product.categoryId)?.name.orEmpty()
-        clauses.maxOf { extraFor(it, tokens(product.name), tokens(group), catalogWords) }
+        val name = tokens(product.name)
+        val group = tokens(ctx.catalog.category(product.categoryId)?.name.orEmpty())
+        // "Fanta uva" com a Uva como opção da Fanta: a loja tem.
+        val options = ctx.catalog.variants.filter { it.productId == product.id && it.active }.flatMap { tokens(it.label) } + tokens(product.description)
+        clauses.flatMap { items(it, name) }.mapNotNull { extraFor(it, name, group, options.toSet(), catalogWords) }.minOrNull() ?: Extra.NONE
     } ?: Extra.NONE
 }
 
-private fun extraFor(said: List<String>, name: List<String>, group: List<String>, catalogWords: Set<String>): Extra {
+/** Cada item da frase; o número que faz parte do nome ("Cachaça 51") não separa. */
+private fun items(said: List<String>, name: List<String>): List<List<String>> {
+    val items = mutableListOf(mutableListOf<String>())
+    for ((i, word) in said.withIndex()) {
+        // "Água com gás" é um item só.
+        val opposite = word == "com" && (said.getOrNull(i + 1) == "gas" || name.zipWithNext().any { (a, b) -> a == "sem" && b == said.getOrNull(i + 1) })
+        if (!opposite && word !in name && (word in NEXT_ITEM || word.all(Char::isDigit))) items += mutableListOf<String>() else items.last() += word
+    }
+    return items.filter { it.isNotEmpty() }
+}
+
+/** `null` = este pedaço não fala do produto. */
+private fun extraFor(said: List<String>, name: List<String>, group: List<String>, options: Set<String>, catalogWords: Set<String>): Extra? {
+    // "Água com gás" não é a "Água sem gás", a não ser que haja a opção.
+    if ("gas" !in options && said.zipWithNext().any { (a, b) -> a == "com" && name.zipWithNext().any { (c, d) -> c == "sem" && d == b } }) return Extra.NOT_SOLD
     val main = name.filterNot { it in NOT_A_NAME }
     fun names(word: String) = word !in NOT_A_NAME && (main + group).any { sameOrSlip(word, it) && (word == it || word !in catalogWords) }
+    fun sold(word: String) = names(word) || options.any { sameOrSlip(word, it) }
     val first = said.indexOfFirst(::names)
-    if (first < 0) return Extra.NONE
+    if (first < 0) return null
     // "Coca zero" achou a Heineken Zero: a palavra de outro produto, antes, é o que foi pedido.
-    val before = said.take(first).takeLastWhile { it !in NAME_ENDS }.any { it in catalogWords }
-    // "Água com gás" não é a "Água sem gás".
-    val opposite = said.zipWithNext().any { (a, b) -> a == "com" && name.zipWithNext().any { (c, d) -> c == "sem" && d == b } }
+    val before = said.take(first).takeLastWhile { it !in NAME_ENDS }.filterNot(::sold)
+    if (before.any { it in catalogWords || it in VERSIONS }) return Extra.NOT_SOLD
     val after = said.drop(first).takeWhile { it !in NAME_ENDS }
-    val others = after.filterNot { names(it) || it in NOT_A_NAME || it.all(Char::isDigit) }
-    // "Malzbier da brahma": a marca é a certa, o produto não.
-    val ofTheBrand = first >= 2 && said[first - 1] in setOf("da", "do") && said[first - 2].let { it !in NOT_A_NAME && it !in NAME_ENDS && it.none(Char::isDigit) }
-    if (!before && !opposite && others.isEmpty()) return if (ofTheBrand) Extra.UNKNOWN else Extra.NONE
-    val whole = main.all { part -> after.any { sameOrSlip(it, part) } }
-    return if (before || opposite || !whole || others.any { it in VERSIONS || it in catalogWords }) Extra.NOT_SOLD else Extra.UNKNOWN
+    val others = after.filterNot { sold(it) || it in NOT_A_NAME || it.any(Char::isDigit) || it.startsWith("gelad") || isAddress(it) }
+    return when {
+        others.any { it in VERSIONS } -> Extra.NOT_SOLD
+        others.any { it !in catalogWords } -> if (after.any { names(it) && it !in KINDS_OF_PRODUCT && it !in group }) Extra.UNKNOWN else Extra.NOT_SOLD
+        // "Skol brahma heineken": as outras palavras são outros produtos da loja.
+        others.isNotEmpty() -> Extra.NONE
+        // "Malzbier da brahma": a marca é a certa, o produto não.
+        first >= 2 && said[first - 1] in setOf("da", "do") && said[first - 2].let { it !in NOT_A_NAME && it !in NAME_ENDS } -> Extra.UNKNOWN
+        // "Absolut vodka", "malzbier brahma": a mensagem começa pelo nome que ninguém conhece.
+        before.size == first && first > 0 && before.none { it in NOT_A_NAME || isAsking(it) || isAddress(it) || it.any(Char::isDigit) } -> Extra.UNKNOWN
+        else -> Extra.NONE
+    }
+}
+
+/** O cliente escreveu a marca certa, com conversa em volta: "quanto custa a brahma" não é erro de escrita. */
+internal fun wroteTheName(text: String, product: Product): Boolean {
+    val said = tokens(text)
+    val brand = tokens(product.name).filterNot { it in NOT_A_NAME || it in KINDS_OF_PRODUCT }.ifEmpty { tokens(product.name) }
+    return brand.any(said::contains) && brand.none { part -> part !in said && said.any { it !in NOT_A_NAME && it !in brand && sameOrSlip(it, part) } }
 }
 
 /** "Cila" é "cola" e "bramha" é "brahma". Uma letra; duas só em palavra comprida. */
 private fun sameOrSlip(word: String, target: String): Boolean {
     val shorter = minOf(word.length, target.length)
     val limit = if (shorter >= 6) 2 else if (shorter >= 3) 1 else 0
-    return word == target || word.trimEnd('s') == target.trimEnd('s') || (limit > 0 && editDistance(word, target, limit) <= limit)
+    return same(word, target) || ADEGA_EQUIVALENTS.any { word in it && target in it } || (limit > 0 && editDistance(word, target, limit) <= limit)
 }

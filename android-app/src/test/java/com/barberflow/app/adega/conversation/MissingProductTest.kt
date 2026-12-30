@@ -32,7 +32,7 @@ class MissingProductTest {
     )
 
     private companion object {
-        val WHOLE = setOf("Coca-Cola", "Brahma", "Budweiser")
+        val BRANDS = setOf("Coca-Cola", "Brahma", "Budweiser", "Fanta Laranja", "Monster Mango")
     }
 
     private fun reply(state: OrderConversationState, text: String) = machine.handle(state, OrderInput(text), ctx) as OrderDecision.Reply
@@ -61,8 +61,8 @@ class MissingProductTest {
             val text = ask.format("$known $other")
             val shown = formatter.format(requireNotNull(reply(state, text).reply))
             val label = "$name: $text -> $shown"
-            // Nome inteiro e uma palavra que ninguém conhece ("brahma pringles"): diz só que é o mais próximo.
-            assertTrue(label, shown.startsWith("😕 Não achei") || (product in WHOLE && shown.startsWith("🤔 O mais próximo que temos é")))
+            // Marca certa e uma palavra que ninguém conhece ("brahma pringles"): diz só que é o mais próximo.
+            assertTrue(label, shown.startsWith("😕 Não achei") || (product in BRANDS && shown.startsWith("🤔 O mais próximo que temos é")))
             assertFalse(label, "quis dizer" in shown || "Achei:" in shown)
             assertTrue(label, product in shown)
             assertFalse(label, known == "gelo de" && "Carvão — " in shown)
@@ -103,10 +103,10 @@ class MissingProductTest {
 
     private val praises = listOf(
         "a heineken estava ótima", "adorei a skol", "essa brahma é boa demais", "que delícia de suco de laranja", "a coca veio bem gelada, parabéns",
-        "amei o gelo de coco", "o vinho tinto suave é maravilhoso", "heineken top demais", "muito boa a corona", "gostei da vodka smirnoff",
+        "amei o gelo de coco", "o vinho tinto suave é maravilhoso", "essa heineken é top demais", "muito boa a corona", "gostei da vodka smirnoff",
         "melhor heineken da cidade", "obrigado, adorei a brahma", "que cerveja boa essa corona", "essa skol beats senses é viciante", "esse guaraná antarctica é o melhor",
     )
-    private val reports = listOf("a skol chegou rapidinho", "a heineken veio quente", "não gostei da brahma", "a corona estava boa mas veio quente", "o carvão acendeu super rápido", "o motoboy entregou o red bull", "o guaraná antarctica deu dor de barriga", "faltou uma stella artois", "veio budweiser no lugar da corona", "a cachaça 51 vazou na sacola")
+    private val reports = listOf("a skol chegou rapidinho", "a heineken veio quente", "não gostei da brahma", "a corona estava boa mas veio quente", "o carvão acendeu super rápido", "o motoboy entregou o red bull", "o guaraná antarctica deu dor de barriga", "a cachaça 51 vazou na sacola")
 
     @Test
     fun praiseIsAnsweredAndNothingIsOffered() {
@@ -120,6 +120,91 @@ class MissingProductTest {
             assertEquals(text, OrderStep.MAIN_MENU, reply(start, text).next.step)
             assertFalse(text, machine.requestsAProduct(text, ctx))
         }
+    }
+
+    /** Na dúvida é pedido. Cada produto, em cada jeito de pedir, em cada tela: nunca "não achei", nunca elogio, e o produto aparece. */
+    @Test
+    fun anOrderIsNeverSwallowedNorDenied() {
+        val known = listOf(
+            "skol" to "Skol", "brahma" to "Brahma", "stella" to "Stella Artois", "smirnoff" to "Vodka Smirnoff", "red label" to "Whisky Red Label",
+            "cachaça 51" to "Cachaça 51", "coca" to "Coca-Cola", "red bull" to "Red Bull", "carvão" to "Carvão", "ruffles" to "Batata Ruffles queijo",
+        )
+        val ways = listOf(
+            "%s parceiro", "%s irmão", "me vê uma %s patrão", "%s rapidão", "%s please", "%s voces entregam", "muito boa noite, %s", "muito bom dia, %s", "top demais, %s",
+            "que bom, %s então", "que bom que tá aberto, %s", "gostei, me dá %s", "adorei, me passa %s", "adoro %s, me envia", "ótimo, %s", "perfeita, %s", "%s no ponto",
+            "faltou %s", "o pessoal chegou aqui, %s", "a galera chegou, %s", "aqui é o joão que foi aí ontem, %s", "me deu vontade de tomar %s", "então ficou %s",
+            "o churrasco começou, %s", "minha esposa preferiu %s", "minha mãe aprovou, %s", "o gelo derreteu, me arruma %s", "gostei da outra vez, manda %s",
+        )
+        for ((name, state) in screens) for ((said, product) in known) for (way in ways) {
+            val text = way.format(said)
+            val shown = formatter.format(requireNotNull(reply(state, text).reply))
+            assertFalse("$name: $text -> $shown", "Não achei" in shown || "Que bom que gostou" in shown || "não entendi.*" in shown)
+            assertTrue("$name: $text -> $shown", product in shown)
+        }
+        for ((said, product) in known) for (hello in listOf("opa véio, %s", "fala véio, %s", "e aí véio, %s", "oi veio, %s", "top demais, %s")) {
+            assertTrue(hello.format(said), product in formatter.format(reply(start, hello.format(said)).reply!!))
+        }
+        for (hello in listOf("opa véio, brahma", "fala véio, corona", "oi véio, carvão")) assertTrue(hello, machine.requestsAProduct(hello, ctx))
+    }
+
+    @Test
+    fun severalProductsInOneOrderAreNotMissing() {
+        val pairs = listOf("Brahma" to "brahma", "Vodka Smirnoff" to "smirnoff", "Red Bull" to "red bull", "Carvão" to "carvão", "Stella Artois" to "stella")
+        for ((name, state) in screens) for ((one, a) in pairs) for ((two, b) in pairs) if (one != two) {
+            for (way in listOf("2 %s 1 %s", "%s + %s", "%s mais %s", "%s com %s", "%s e %s", "%s %s", "uma %s duas %s")) {
+                val text = way.format(a, b)
+                val shown = formatter.format(requireNotNull(reply(state, text).reply))
+                assertFalse("$name: $text -> $shown", "Não achei" in shown)
+                assertTrue("$name: $text -> $shown", one in shown && two in shown)
+            }
+        }
+    }
+
+    @Test
+    fun aFlavorSoldAsAnOptionIsNotMissing() {
+        val options = mapOf(
+            "Fanta" to listOf("Laranja lata", "Uva lata"), "Suco Del Valle" to listOf("Uva 1 L", "Pêssego 1 L"), "Vinho Pérgola" to listOf("Tinto Suave 1 L", "Branco Seco 1 L"),
+            "Água mineral" to listOf("Sem gás 500 ml", "Com gás 500 ml"), "Batata Ruffles" to listOf("Queijo", "Cebola"), "Cigarro Marlboro" to listOf("Vermelho", "Gold"),
+            "Coca-Cola" to listOf("Lata", "Zero lata"),
+        )
+        val products = options.keys.mapIndexed { i, name -> Product("p$i", if (i == 2) "de" else "re", name, isAlcoholic = i == 2, sortOrder = i) }
+        val variants = options.values.flatMapIndexed { i, labels -> labels.mapIndexed { n, label -> ProductVariant("v$i-$n", "p$i", label, 500L, null, sortOrder = n) } }
+        val flavors = fixture.context(catalog = catalog.copy(products = products, variants = variants), customer = fixture.confirmedCustomer())
+        val shows = OrderReplyFormatter(true, flavors.catalog)
+        fun shown(text: String) = shows.format((machine.handle(menu, OrderInput(text), flavors) as OrderDecision.Reply).reply!!)
+        for (text in listOf(
+            "suco de uva geladinho", "água sem gás irmão", "água com gás", "fanta laranja irmão", "fanta uva parceiro", "vinho tinto suave parceiro", "batata ruffles queijo grande", "vinho tinto suave gostoso", "vinho muito bom",
+            "maço de marlboro vermelho", "coca zero",
+        )) assertFalse("$text -> ${shown(text)}", "Não achei" in shown(text))
+        for (text in listOf("fanta maracujá", "suco de melancia", "vinho rosé")) assertTrue("$text -> ${shown(text)}", shown(text).startsWith("😕 Não achei exatamente"))
+    }
+
+    @Test
+    fun askedInOtherWordsForWhatIsNotSold() {
+        for (text in listOf("brahma 0.0", "corona 0,0", "duplo malte brahma", "cerveja amstel", "cerveja artesanal")) {
+            for ((name, state) in screens) assertTrue("$name: $text", formatter.format(reply(state, text).reply!!).startsWith("😕 Não achei exatamente"))
+        }
+        for (text in listOf("absolut vodka", "malzbier brahma")) assertTrue(text, "O mais próximo que temos" in formatter.format(reply(menu, text).reply!!))
+        // Na tela da embalagem, outro sabor ou versão também é outro pedido; o mesmo nome repete a pergunta.
+        val brahma = reply(menu, "brahma").next
+        assertEquals(OrderStep.VARIANT, brahma.step)
+        assertTrue(formatter.format(reply(brahma, "brahma zero").reply!!).startsWith("😕 Não achei exatamente"))
+        assertFalse("Não achei" in formatter.format(reply(brahma, "brahma também").reply!!))
+        val juice = reply(menu, "suco de uva").next
+        assertTrue(formatter.format(reply(juice, "suco de maracujá").reply!!).startsWith("😕 Não achei exatamente"))
+    }
+
+    @Test
+    fun didYouMeanIsOnlyForASlip() {
+        for (text in listOf("quanto custa a brahma", "vou querer brahma", "coca também", "coca 350ml pra hoje", "red label uisque barato", "queria um suco de laranja pro café")) {
+            val shown = formatter.format(reply(menu, text).reply!!)
+            assertTrue("$text -> $shown", shown.startsWith("✅ Achei: "))
+        }
+    }
+
+    @Test
+    fun closingAfterAPraiseIsNotAPraise() {
+        for (text in listOf("muito bom, só isso", "gostei, finalizar")) assertFalse(text, "Que bom que gostou" in formatter.format(reply(cart, text).reply!!))
     }
 
     @Test
