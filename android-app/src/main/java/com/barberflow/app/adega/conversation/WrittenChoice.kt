@@ -212,11 +212,17 @@ internal fun matchWrittenOption(
                 // "Heineken 0,0 geladas" e "8 anos": número zero, quebrado ou depois do nome é do nome, nunca quantidade.
                 val amount = number != null && number >= 1 && nameWords.isEmpty()
                 val after = list.drop(i + 1).firstOrNull { it !in FILLERS }
+                // Antes de ser quantidade: é do nome? "Ballantines 12 garrafa" e "51 garrafa" pedem um produto; "heineken 5 fardos" conta.
+                val inSomeName = bare(word) in names || bare(word) in ownName
+                val plural = after?.endsWith("s") == true
+                val partOfName = leading && number != null && number > 1 && !(bare(word) in known && (plural || !inSomeName)) &&
+                    if (nameWords.isEmpty()) inSomeName && !plural && number > MAX_SMALL_NUMBER else inSomeName || !plural
                 when {
                     sized != null -> {
                         wanted += sized
                         i++
                     }
+                    partOfName -> nameWords += bare(word)
                     // "2 fardos gelados": quantidade. Se o número também está num rótulo ("12 latas" e "Fardo c/ 12"), pode ser um ou outro.
                     leading && number != null && number >= 1 && after != null && canonical(after) in PACKAGE_WORDS ->
                         if (bare(word) in labelNumbers) unclearNumber = true else {
@@ -263,7 +269,7 @@ internal fun matchWrittenOption(
     // "Lata gelada" é a lata, não o fardo de latas; já "12 latas" pode ser qualquer um dos dois.
     val direct = matching.filter { options[it].packaging in wanted }
     // "Lata gelada" ou "3 latas" onde só há fardo de latas: nem a opção é certa.
-    val onlyInside = !unclearNumber && direct.isEmpty() && wanted.any { it in PACKAGE_WORDS } && wanted.none(NAME_NUMBER::matches)
+    val onlyInside = !unclearNumber && direct.isEmpty() && matching.all { options[it].packaging in BUNDLES } && wanted.any { it in PACKAGE_WORDS } && wanted.none(NAME_NUMBER::matches)
     if (direct.isEmpty() && (quantity != null || onlyInside)) return WrittenMatch.Options(emptyList())
     // Só vai junto a quantidade sem dúvida: um número só, nome inteiro ou nenhum, e sem jeito de pergunta ("tem 2 fardos?").
     val clear = !unclearNumber && !extraNumber && fullName && '?' !in text && list.none { it in ASKING } && direct.all { options[it].counts(counted) }

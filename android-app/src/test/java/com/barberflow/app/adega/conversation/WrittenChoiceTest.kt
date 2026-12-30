@@ -238,6 +238,31 @@ class WrittenChoiceTest {
     }
 
     @Test
+    fun `a number of a name before the package is not a quantity`() {
+        val aged = menuOf("Ballantines|Garrafa 1 L;Garrafa 750 ml", "Ballantines 12 anos|Garrafa 1 L")
+        val packs = menuOf("Ballantines|Garrafa 1 L;Fardo com 12", "Ballantines 12 anos|Garrafa 1 L")
+        for (ctx in listOf(aged, packs)) for (text in listOf("ballantines 12 garrafa natural", "ballantines 12 garrafa 1 litro natural")) {
+            val next = reply(ask("p0", ctx), text, ctx).next
+            assertTrue(text, next.cart.isEmpty() && !(next.step == OrderStep.QUANTITY && next.selectedProductId == "p0"))
+        }
+        val cachaca = menuOf("Skol|Garrafa 600 ml;Lata", "Cachaça 51|Garrafa 965 ml;Dose")
+        assertTrue(reply(ask("p1", cachaca), "cachaça 61 garrafa natural", cachaca).next.step != OrderStep.QUANTITY)
+        assertTrue(reply(ask("p0", cachaca), "51 garrafa gelada", cachaca).next.let { it.step != OrderStep.QUANTITY && it.cart.isEmpty() })
+        assertEquals(OrderStep.QUANTITY, reply(ask("p1", cachaca), "garrafa de 51 gelada", cachaca).next.step)
+        for (text in listOf("skol 5 latas geladas", "5 latas geladas")) {
+            assertEquals(text, 5, reply(ask("p0", cachaca), text, cachaca).next.cart.single().quantity)
+        }
+    }
+
+    @Test
+    fun `labels with two package words are understood`() {
+        for ((label, text) in listOf("Garrafa long neck 330 ml" to "long neck gelada", "Lata latão 473 ml" to "latão gelado", "Garrafa litrão 1 L" to "litrão gelado")) {
+            val ctx = menuOf("Skol|$label;Barril 5 L")
+            assertEquals(label, OrderStep.QUANTITY, reply(ask("p0", ctx), text, ctx).next.step)
+        }
+    }
+
+    @Test
     fun `a can is not the pack of cans`() {
         val packs = menuOf("Skol|Garrafa 600 ml;Fardo c/ 12 latas")
         assertEquals(OrderStep.VARIANT, reply(ask("p0", packs), "lata gelada", packs).next.step)
