@@ -79,7 +79,7 @@ class MissingProductTest {
 
     @Test
     fun anotherProductOfTheSameBrandIsNotTheOneFound() {
-        for ((name, state) in screens) for (text in listOf("me vê uma malzbier da brahma", "malzbier da corona")) {
+        for ((name, state) in screens) for (text in listOf("me vê uma tubaína da brahma", "tubaína da corona")) {
             val shown = formatter.format(reply(state, text).reply!!)
             assertTrue("$name: $text -> $shown", shown.startsWith("🤔 O mais próximo que temos é"))
         }
@@ -134,6 +134,11 @@ class MissingProductTest {
             "que bom, %s então", "que bom que tá aberto, %s", "gostei, me dá %s", "adorei, me passa %s", "adoro %s, me envia", "ótimo, %s", "perfeita, %s", "%s no ponto",
             "faltou %s", "o pessoal chegou aqui, %s", "a galera chegou, %s", "aqui é o joão que foi aí ontem, %s", "me deu vontade de tomar %s", "então ficou %s",
             "o churrasco começou, %s", "minha esposa preferiu %s", "minha mãe aprovou, %s", "o gelo derreteu, me arruma %s", "gostei da outra vez, manda %s",
+            "%s véi", "%s bb", "%s dnv", "%s fazendo o favor", "prefiro %s", "aceito %s", "a %s voltou", "meu %s acabou",
+            // Sem vírgula, como se escreve no WhatsApp.
+            "muito boa noite %s", "que bom %s então", "que bom vocês abriram %s", "que maravilha %s gelada", "que delícia uma %s agora", "gostei do atendimento %s por favor",
+            "adorei a loja %s gelada", "amei o atendimento %s lata", "recebi amigos aqui em casa %s", "recebi hoje %s", "recebi o salário hoje %s", "a corona chegou agora %s",
+            "a corona tava boa agora %s", "adorei a corona e agora %s", "a galera chegou %s", "me deu vontade de tomar %s", "o churrasco começou %s",
         )
         for ((name, state) in screens) for ((said, product) in known) for (way in ways) {
             val text = way.format(said)
@@ -181,10 +186,10 @@ class MissingProductTest {
 
     @Test
     fun askedInOtherWordsForWhatIsNotSold() {
-        for (text in listOf("brahma 0.0", "corona 0,0", "duplo malte brahma", "cerveja amstel", "cerveja artesanal")) {
+        for (text in listOf("brahma 0.0", "corona 0,0", "malzbier brahma", "duplo malte brahma", "cerveja amstel", "cerveja itaipava", "cerveja artesanal")) {
             for ((name, state) in screens) assertTrue("$name: $text", formatter.format(reply(state, text).reply!!).startsWith("😕 Não achei exatamente"))
         }
-        for (text in listOf("absolut vodka", "malzbier brahma")) assertTrue(text, "O mais próximo que temos" in formatter.format(reply(menu, text).reply!!))
+        for (text in listOf("absolut vodka", "beefeater gin")) assertTrue(text, "O mais próximo que temos" in formatter.format(reply(menu, text).reply!!))
         // Na tela da embalagem, outro sabor ou versão também é outro pedido; o mesmo nome repete a pergunta.
         val brahma = reply(menu, "brahma").next
         assertEquals(OrderStep.VARIANT, brahma.step)
@@ -200,6 +205,30 @@ class MissingProductTest {
             val shown = formatter.format(reply(menu, text).reply!!)
             assertTrue("$text -> $shown", shown.startsWith("✅ Achei: "))
         }
+    }
+
+    /** Nunca se afirma que o produto comum serve para quem pediu sem álcool ou sem açúcar. */
+    @Test
+    fun askingWithoutAlcoholNeverFindsTheCommonOne() {
+        for ((name, state) in screens) for (product in listOf("skol", "brahma", "heineken", "corona", "coca")) {
+            for (way in listOf("%s 0 álcool", "%s 0% álcool", "%s 0%", "%s zero álcool", "%s que não tenha álcool", "%s sem álcool", "%s s/ álcool", "%s 0 açúcar", "%s que não tenha açúcar")) {
+                val text = way.replace("%s", product)
+                val shown = formatter.format(requireNotNull(reply(state, text).reply))
+                if (product == "heineken" && "Heineken Zero" in shown) continue
+                assertTrue("$name: $text -> $shown", shown.startsWith("😕 Não achei"))
+            }
+        }
+    }
+
+    @Test
+    fun aKindOfProductWithTalkAroundIsNotMissing() {
+        for ((name, state) in screens) for (kind in listOf("gelo", "carvão", "água", "cerveja", "vodka", "vinho", "gin")) {
+            for (way in listOf("%s véi", "%s bb", "%s dnv", "meu %s acabou", "meu %s acabou todo", "%s por favor", "tem %s aí", "muito boa noite %s")) {
+                val shown = formatter.format(requireNotNull(reply(state, way.format(kind)).reply))
+                assertFalse("$name: ${way.format(kind)} -> $shown", "Não achei" in shown || "Que bom que gostou" in shown || "não entendi.*" in shown)
+            }
+        }
+        assertTrue("O mais próximo que temos é *Carvão*" in formatter.format(reply(menu, "carvão vegetal").reply!!))
     }
 
     @Test

@@ -210,20 +210,27 @@ private val DAYTIME = words("dia", "tarde", "noite")
 private val IS = words("e", "eh", "ta", "tao", "esta", "estao", "sao", "tava", "tavam", "estava", "estavam", "foi", "veio", "vieram", "chegou", "chegaram", "ficou", "fez", "deu")
 private val HAPPENED = words("tava", "tavam", "estava", "estavam", "foi", "veio", "vieram", "chegou", "chegaram", "ficou", "fez", "deu", "entregue")
 private val PAST = Regex("\\p{L}{2,}(ou|eu|iu|aram|eram|iram|avam?)")
-private val NOT_A_REPORT = words("estou", "acabou", "acabaram", "faltou")
+private val NOT_A_REPORT = words("estou", "acabou", "acabaram", "faltou", "terminou", "terminaram", "derreteu", "molhou", "voltou", "baixou", "sumiu", "itaipava")
 private val DELIVERED = words("entregou", "entregaram", "trouxe", "trouxeram", "deixou", "deixaram")
 private val RECEIVED = words("recebi", "recebemos")
 private val THE = words("a", "o", "as", "os", "essa", "esse", "essas", "esses", "esta", "este", "aquela", "aquele", "meu", "minha", "meus", "minhas")
+private val MUCH = words("muito", "demais", "mt", "mto", "bastante")
+private val INSIDE_A_NAME = words("de", "do", "da", "sem")
 private val OF_THE = words("da", "do", "das", "dos", "dessa", "desse", "desta", "deste", "daquela", "daquele")
 
 /** Quem pede ou pergunta não está elogiando: "a melhor vodka que vocês têm", "gostei, quero mais", "adoro skol, me envia". */
 private val ASKS = words(
     "quero", "queria", "quer", "querem", "querer", "queremos", "gostaria", "vou", "vamos", "tem", "tiver", "manda", "mande", "mandar", "traz", "traga", "ve", "me",
     "preciso", "pode", "podia", "qual", "quais", "quanto", "vende", "vendem", "mais", "outra", "outro", "separa", "bota", "coloca", "pega", "reserva", "preco",
-    "valor", "passa", "envia", "arruma", "indica", "recomenda", "sugere", "bora", "desce", "anota", "faltou",
+    "valor", "passa", "envia", "arruma", "indica", "recomenda", "sugere", "bora", "desce", "anota", "faltou", "agora", "entao", "favor", "pf", "pfv", "pfvr",
 )
 private val DENIES = words("nao", "nem", "mas", "nunca")
 private val SENTENCE_END = Regex("[,.;:!()\\n]+")
+
+private val PLAIN_DETAILS = (ADEGA_DETAIL_WORDS + setOf("com", "sem", "dos", "das", "para")).map(::plain).toSet()
+
+/** Verbo no passado não é marca: "meu gelo acabou". */
+internal fun isPastVerb(word: String): Boolean = plain(word).let { it in HAPPENED || (PAST.matches(it) && it != "itaipava") }
 
 /** O texto fala de um produto sem pedir: elogio ([SmallTalkKind.PRAISE]) ou relato (`null` em [kind]). */
 internal class ProductTalk(val kind: SmallTalkKind?)
@@ -235,8 +242,8 @@ internal class ProductTalk(val kind: SmallTalkKind?)
 internal fun productTalk(text: String, names: List<String>): ProductTalk? {
     if ('?' in text) return null
     val catalog = names.map(::plainWords)
-    // "E", "o", "de" de um nome ("Gelo e Carvão") não são o nome.
-    val products = catalog.flatten().filter { it.length > 2 }.toSet()
+    // "E", "com", "lata" de um nome ou rótulo não são o produto.
+    val products = catalog.flatten().filter { it.length > 2 && it !in PLAIN_DETAILS }.toSet()
     var praised = false
     var told = false
     var denied = false
@@ -263,35 +270,54 @@ private fun hasAmount(said: List<String>, catalog: List<List<String>>): Boolean 
     word.any(Char::isDigit) && !SIZE.matches(word + said.getOrElse(i + 1) { "" }) && (i == 0 || catalog.none { it.has(listOf(said[i - 1], word)) })
 }
 
+/** Onde começa o produto da frase; -1 se não há, `null` se há mais de um: "a skol tava boa agora heineken" pede a Heineken. */
+private fun onlyProduct(said: List<String>, products: Set<String>): Int? {
+    var start = -1
+    var end = -1
+    for ((i, word) in said.withIndex()) {
+        if (word !in products) continue
+        if (start < 0) start = i else if (i > end + 1 && !(i == end + 2 && said[end + 1] in INSIDE_A_NAME)) return null
+        end = i
+    }
+    return start
+}
+
+/** Elogio do próprio produto. "Que bom skol então" e "adorei o atendimento brahma" têm um produto solto: é pedido. */
 private fun isPraise(said: List<String>, products: Set<String>): Boolean {
-    val product = said.indexOfFirst(products::contains)
-    if (BEST in said && BEST !in products && BEST_OF.any(said::has)) return true
-    if (said[0] == "que") return said.any { it in GOOD && it !in products } || GREAT.any { said.has(it) && it.none(products::contains) }
+    val product = onlyProduct(said, products) ?: return false
+    val before = said.getOrNull(product - 1)
+    if (BEST in said && BEST !in products && BEST_OF.any(said::has)) return product < 0 || product == said.indexOf(BEST) + 1 || before in THE
+    val great = GREAT.filter { it.none(products::contains) && said.has(it) }
+    if (said[0] == "que") {
+        if (great.isEmpty() && said.none { it in GOOD && it !in products }) return false
+        return if (product < 0) said.size == 2 else product == 1 || before in THE || before in OF_THE || before == "de"
+    }
     val loved = said.indexOfFirst { it in LOVED && it !in products }
     // "Adoro skol" pode ser o pedido; "adorei a skol", não.
-    if (loved >= 0) return product < 0 || said.getOrNull(loved + 1).let { it in THE || it in OF_THE }
-    return GREAT.any { praise ->
+    if (loved >= 0) return product < 0 || (product > loved && (before in THE || before in OF_THE) && said.subList(loved + 1, product - 1).all { it in MUCH })
+    return great.any { praise ->
         val at = said.windowed(praise.size).indexOf(praise)
-        val next = said.getOrNull(at + praise.size)
+        val next = at + praise.size
         when {
-            at < 0 || praise.any(products::contains) || next in DAYTIME -> false
-            product < 0 -> said[0] in THE || at + praise.size == said.size || next in THE
+            said.getOrNull(next) in DAYTIME -> false
+            product < 0 -> said[0] in THE || next == said.size || said[next] in THE
             // "Skol no ponto" e "vinho gostoso" dizem como o cliente quer; "a skol tava no ponto" conta.
             product < at -> praise.last() == plain("demais") || said.subList(product, at + 1).any { it in IS }
-            else -> said[product - 1] in THE
+            else -> product == next + 1 && before in THE
         }
     }
 }
 
-/** O produto é de quem se fala ("o carvão acendeu rápido") ou é o que foi entregue. "O churrasco começou" não é sobre produto nenhum. */
+/** O produto é de quem se fala ("o carvão acendeu rápido") ou é o que foi entregue. "Recebi amigos em casa skol" é pedido. */
 private fun isReport(said: List<String>, products: Set<String>): Boolean {
-    val product = said.indexOfFirst(products::contains)
-    if (product < 0) return false
-    if (said[0] in RECEIVED) return true
-    if (said[0] !in THE) return said.any { it in DENIES } && said.any { it in LOVED }
-    val after = said.drop(product + 1).filterNot(products::contains)
-    if (product == 1) return after.any { it in HAPPENED || (PAST.matches(it) && it !in NOT_A_REPORT) }
-    return said.take(product).any { it in DELIVERED }
+    val product = onlyProduct(said, products) ?: return false
+    // "A skol que chegou" diz qual, não conta nada.
+    if (product < 0 || "que" in said) return false
+    val before = said.getOrNull(product - 1)
+    if (said[0] in RECEIVED) return product == 2 && before in THE
+    if (said[0] !in THE) return said.any { it in DENIES } && said.any { it in LOVED } && (before in THE || before in OF_THE)
+    if (product == 1) return said.drop(2).any { it !in products && (it in HAPPENED || (PAST.matches(it) && it !in NOT_A_REPORT)) }
+    return before in THE && said.getOrNull(product - 2) in DELIVERED
 }
 
 /** Não confirmam nada (ClearYes.kt), mas também não são nome nem endereço. */
