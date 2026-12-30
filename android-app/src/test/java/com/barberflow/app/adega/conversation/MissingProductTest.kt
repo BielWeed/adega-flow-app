@@ -450,12 +450,23 @@ class MissingProductTest {
     fun whatTheStoreMaySellIsNotDenied() {
         val shown = shownIn("Skol" to "ce", "Heineken" to "ce", "Heineken Zero" to "ce", "Antarctica Sub Zero lata 350 ml" to "ce", "Smirnoff" to "de", "Coca-Cola" to "re", "Carvão" to "ge")
         for ((name, state) in screens) {
-            for (text in listOf("skol e coca sem açúcar", "coca sem açúcar e carvão", "heineken sem ser a zero", "sub zero é sem álcool?", "vodka", "sub zeru", "sub zerro", "uma sub")) {
+            for (text in listOf("skol e coca sem açúcar", "coca sem açúcar e carvão", "heineken sem ser a zero", "sub zero é sem álcool?", "vodka", "sub zeru", "sub zerro", "uma sub", "sem skol não rola", "puro malte")) {
                 assertFalse("$name: $text -> ${shown(state, text)}", "Não achei" in shown(state, text))
             }
             for (text in listOf("sub zeru", "sub zerro", "sub sero", "uma sub")) assertTrue("$name: $text -> ${shown(state, text)}", "Antarctica Sub Zero" in shown(state, text))
             // Sem pista de que a loja tem, continua dizendo que não achou.
             for (text in listOf("whisky", "vodka absolut sem glúten", "skol sem glúten", "coca sem açúcar", "gin")) assertTrue("$name: $text -> ${shown(state, text)}", shown(state, text).startsWith("😕 Não achei"))
+        }
+    }
+
+    /** A Coca Zero não garante "sem açúcar" pelo nome, mas negar seria pior. Bebida com álcool "zero açúcar" não conta. */
+    @Test
+    fun withoutSugarIsNotDeniedWhenThereIsAZero() {
+        val zero = shownIn("Coca-Cola 2 L" to "re", "Coca-Cola Zero 2 L" to "re", "Skol" to "ce")
+        val beats = shownIn("Coca-Cola 2 L" to "re", "Skol Beats Zero Açúcar" to "ce", "Heineken Zero" to "ce")
+        for ((name, state) in screens) for (text in listOf("coca sem açúcar", "coca-cola s/ açúcar", "refrigerante sem açúcar")) {
+            assertFalse("$name: $text -> ${zero(state, text)}", "Achei:" in zero(state, text) || "Não achei" in zero(state, text))
+            assertTrue("$name: $text -> ${beats(state, text)}", beats(state, text).startsWith("😕 Não achei"))
         }
     }
 

@@ -150,14 +150,20 @@ internal fun mayBeSold(text: String, ctx: OrderTurnContext): Boolean {
     for (word in said) if (word in setOf("e", "ou", "mais")) items += mutableListOf<String>() else items.last() += word
     val oneOfThem = items.count { it.isNotEmpty() } > 1 && items.any { item -> "sem" !in item && item.any(::sold) }
     val kind = "sem" !in said && said.any { word -> BRANDS.any { (kind, brands) -> sameKind(word, kind) && names.any(brands::contains) } } && said.none { it in ALL_BRANDS || it in VERSIONS }
-    // "Cerveja sem álcool" e a loja tem a "Heineken Zero": não se garante, mas também não se nega.
+    // "Cerveja sem álcool" e a loja tem a "Heineken Zero", ou "coca sem açúcar" e a "Coca Zero": não se garante, mas também não se nega.
     val labels = ctx.catalog.variants.filter { it.active }.groupBy({ it.productId }, { it.label })
     // "Skol sem álcool" não: a Skol que há é a comum.
-    val named = said.filter { word -> !isKind(word) && word !in ALCOHOL && (word in ALL_BRANDS || sold(word)) }
-    val zero = asksWithout(said, ALCOHOL) && ctx.catalog.products.any { product ->
-        product.active && guarantees(labels[product.id].orEmpty() + product.name, ALCOHOL) && tokens(product.name).let { own -> named.all { word -> own.any { isSame(word, it) } } }
+    val named = said.filter { word -> !isKind(word) && word !in ALCOHOL && word !in SUGAR && (word in ALL_BRANDS || sold(word)) }
+    val zero = AVOIDED.any { avoided ->
+        asksWithout(said, avoided) && ctx.catalog.products.any { product ->
+            product.active && guarantees(labels[product.id].orEmpty() + product.name, avoided) && (avoided == ALCOHOL || !product.isAlcoholic) &&
+                tokens(product.name).let { own -> named.all { word -> own.any { isSame(word, it) } } }
+        }
     }
-    return oneOfThem || zero || kind || ("sem ser" in said.joinToString(" ") && said.any(::sold))
+    val beer = said.any { it in DESCRIPTIONS } && names.any { it in BRANDS.getValue("cerveja") }
+    // "Heineken sem ser a zero" e "sem skol não rola" querem o produto.
+    val wanted = said.joinToString(" ").let { "sem ser" in it || "nao rola" in it } && said.any(::sold)
+    return oneOfThem || zero || beer || kind || wanted
 }
 
 /**
