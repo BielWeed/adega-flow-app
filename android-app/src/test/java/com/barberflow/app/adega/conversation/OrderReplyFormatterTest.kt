@@ -588,7 +588,7 @@ class OrderReplyFormatterTest {
             removedItems = listOf("Heineken 350 ml (fardo c/ 12) · gelada"),
             variant = CartVariant.REPEAT_PARTIAL,
         )
-        val expected = "Alguns itens do seu último pedido estão em falta agora, então tirei:\n" +
+        val expected = "Alguns itens do seu último pedido não estão disponíveis agora, então tirei:\n" +
             "• Heineken 350 ml (fardo c/ 12) · gelada\n\n" +
             "*No seu carrinho agora:*\n" +
             "• 1x Gelo filtrado 5 kg — R$ 22,00\n" +
@@ -2321,6 +2321,7 @@ class OrderReplyFormatterTest {
         val expectedQtyWithStock = "*Heineken · Fardo com 12 · Gelada*\n" +
             "R$ 69,90 cada (restam 5)\n\n" +
             "Quantos você quer? Manda só o número.\n" +
+            "Pra trocar o item, mande *voltar*.\n" +
             "0️⃣ Menu principal"
         assertEquals(expectedQtyWithStock, withEmojis.format(askQtyWithStock))
         assertEquals(expectedQtyWithStock, plain.format(askQtyWithStock))
@@ -2334,6 +2335,7 @@ class OrderReplyFormatterTest {
         val expectedQtyOnlyNatural = "*Heineken · Fardo com 12 · Natural*\n" +
             "Agora só temos *natural* — R$ 64,90 cada. (restam 3)\n\n" +
             "Quantos você quer? Manda só o número.\n" +
+            "Pra trocar o item, mande *voltar*.\n" +
             "0️⃣ Menu principal"
         assertEquals(expectedQtyOnlyNatural, withEmojis.format(askQtyOnlyNatural))
         assertEquals(expectedQtyOnlyNatural, plain.format(askQtyOnlyNatural))
@@ -2435,7 +2437,7 @@ class OrderReplyFormatterTest {
         assertTrue(
             withFeedback,
             withFeedback.contains(
-                "Alguns itens do seu último pedido estão em falta agora, então tirei:\n" +
+                "Alguns itens do seu último pedido não estão disponíveis agora, então tirei:\n" +
                     "• Brahma 350 ml (fardo c/ 12) · gelada\n" +
                     "*Ajustamos as quantidades ao estoque de agora*",
             ),
@@ -2452,7 +2454,7 @@ class OrderReplyFormatterTest {
         assertTrue(
             withoutFeedback,
             withoutFeedback.contains(
-                "Alguns itens do seu último pedido estão em falta agora, então tirei:\n" +
+                "Alguns itens do seu último pedido não estão disponíveis agora, então tirei:\n" +
                     "• Brahma 350 ml (fardo c/ 12) · gelada\n\n" +
                     "*No seu carrinho agora:*",
             ),

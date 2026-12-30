@@ -184,11 +184,7 @@ class StagedOrderAndStockTest {
     fun `vodka with single variant and single natural price skips variant and temperature without cold-out-of-stock notice`() {
         val c = ctx()
         val cats = reply(mainMenuState(), "1", c)
-        val prods = reply(cats.next, "2", c) // Destilados
-        assertEquals(OrderStep.PRODUCT, prods.next.step)
-        assertTrue(withEmojis.format(prods.reply!!).contains("1️⃣ Vodka Absolut — R$ 89,90"))
-
-        val qty = reply(prods.next, "1", c)
+        val qty = reply(cats.next, "2", c) // Destilados: um produto só, vai direto para ele
         assertEquals(OrderStep.QUANTITY, qty.next.step)
         val ask = qty.reply as OrderReply.AskQuantity
         assertEquals("Vodka Absolut · 1 L · Natural", ask.itemLabel)
@@ -209,11 +205,7 @@ class StagedOrderAndStockTest {
     fun `ice without temperature skips variant and temperature and records Temperature NONE`() {
         val c = ctx()
         val cats = reply(mainMenuState(), "1", c)
-        val prods = reply(cats.next, "3", c) // Gelo e Carvão
-        assertEquals(OrderStep.PRODUCT, prods.next.step)
-        assertTrue(withEmojis.format(prods.reply!!).contains("1️⃣ Gelo filtrado — R$ 22,00"))
-
-        val qty = reply(prods.next, "1", c)
+        val qty = reply(cats.next, "3", c) // Gelo e Carvão: um produto só, vai direto para ele
         assertEquals(OrderStep.QUANTITY, qty.next.step)
         val ask = qty.reply as OrderReply.AskQuantity
         assertEquals("Gelo filtrado · 5 kg", ask.itemLabel)

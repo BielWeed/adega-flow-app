@@ -3,9 +3,9 @@ Roteiro completo da conversa do robô **Adega Flow** (versão 1), obedecendo ao 
 
 ---
 
-## Decisões de arquitetura de conversa (meta inicial de 8–10 envios; medidos 11–33 em `OrderReplyCountTest`)
+## Decisões de arquitetura de conversa (meta inicial de 8–10 envios; medidos 10–30 em `OrderReplyCountTest`)
 
-Para manter um pedido típico enxuto dentro do freio de **120/h por conversa**, **20/min por conversa** e **600/h global** (antes eram 30/h e 12/min, depois 90/h por conversa e 300/h global; o pedido grande de adega ainda estourava o freio anterior; veja [MessagingSettings.kt:786-795](android-app/src/main/java/com/barberflow/app/messaging/MessagingSettings.kt#L786-L795)), a meta inicial era **8–10 envios**; com 2 embalagens e 2 temperaturas, `OrderReplyCountTest` mede **11/20/31** (conhecido) e **13/22/33** (novo) para **1/3/6 itens**:
+Para manter um pedido típico enxuto dentro do freio de **120/h por conversa**, **20/min por conversa** e **600/h global** (antes eram 30/h e 12/min, depois 90/h por conversa e 300/h global; o pedido grande de adega ainda estourava o freio anterior; veja [MessagingSettings.kt:786-795](android-app/src/main/java/com/barberflow/app/messaging/MessagingSettings.kt#L786-L795)), a meta inicial era **8–10 envios**; com 2 embalagens e 2 temperaturas, `OrderReplyCountTest` mede **10/18/28** (conhecido) e **12/20/30** (novo) para **1/3/6 itens**:
 
 1. **Escolher um produto já adiciona 1 unidade e abre o carrinho (`CART`)**: quem quer 1 fardo ou 1 gelo economiza 1 envio por item; quem quer mais escolhe `2️⃣ *Mudar quantidade*` (`QUANTITY`), onde o número digitado **é** a própria quantidade (`1`..`99`).
 2. **`CART` fundido com a lista de categorias**: em vez de perguntar *"Mais alguma coisa? 1 Sim / 2 Fechar"* e gastar +1 envio para abrir categorias, a tela `CART` traz `1️⃣ *Fechar pedido*`, `2️⃣ *Mudar quantidade*`, `3️⃣ *Tirar último item*` e logo abaixo `4️⃣`..`🔟` com as categorias (usando a paginação 1️⃣…🔟 de [MenuCopy.kt:56-73](android-app/src/main/java/com/barberflow/app/conversation/MenuCopy.kt#L56-L73)). Economia: **-1 envio por item**.
@@ -48,10 +48,10 @@ Ordem exata de avaliação quando chega evento na conversa:
 | `MAIN_MENU` | Não | Saudação + 4 opções: `1️⃣ Fazer pedido`, `2️⃣ Repetir último pedido`, `3️⃣ Meu pedido (status)`, `4️⃣ Falar com a loja` | `1` · `2` · `3` · `4` (e `status`, `falar com a loja`). Este é o único lugar, além do `COMPLETE` com cadastro confirmado, onde `3` e `4` são atalhos: em qualquer etapa de lista, quantidade ou bairro o número é a escolha daquela etapa | **Limite no começo (regra de 18/12):** número novo (nenhum pedido entregue) que já tem 1 pedido em andamento NÃO abre cardápio com `1` nem `2`: recebe `open_orders_limit` e fica em `MAIN_MENU`. Cliente conhecido segue e ganha a linha `open_order_notice` no topo da MESMA primeira mensagem. `1` → `CATEGORY` (checa loja aberta e restrição de álcool). `2` → se tem último pedido: valida estoque/álcool/preço → tudo OK vai para `REPEAT_ADDRESS`, com faltas vai para `CART`, sem pedido anterior avisa e vai para `CATEGORY`. `3` → envia status e mantém `MAIN_MENU`. `4` → envia `handoff_human` → `HUMAN` |
 | `CATEGORY` | Não | Lista numerada de categorias ativas (com pelo menos 1 item disponível; oculta alcoólicas se `isMinor` ou após horário limite de álcool, mostrando aviso `alcohol_cutoff_notice`). Paginação `Ver mais` / `Anteriores` + `0️⃣ Menu principal` | `1`..`N` (categoria) · `Ver mais` / `Anteriores` · `0` | Categoria escolhida → `PRODUCT` (pág. 0). Paginação → `CATEGORY` (pág. ±1). Se nenhuma categoria disponível (ex.: tudo em falta ou só álcool fora do horário) → `no_items_available` → `START` |
 | `PRODUCT` | Não | Nome da categoria + UMA linha por produto: `nome — a partir de R$ X` quando as ofertas vendáveis do produto têm mais de um preço, ou `nome — R$ X` quando só há um (+ `(casco)` se todas as embalagens tiverem). Paginação `Ver mais` / `Anteriores` + `0️⃣ Menu principal` | `1`..`N` (produto) · `Ver mais` / `Anteriores` · `voltar` · `0` | Produto com 2+ embalagens vendáveis → `VARIANT`. Uma embalagem só e 2 temperaturas → `TEMPERATURE`. Uma embalagem e uma temperatura (ou `Temperature.NONE`) → `QUANTITY`. Produto recém-marcado "em falta" → `item_out_of_stock_select` + lista atualizada em `PRODUCT` (ou `CATEGORY` se zerou). `voltar` → `CATEGORY`, ou `CART` quando já há itens (o carrinho também lista as categorias). *(Menu salvo no formato antigo, produto × embalagem × temperatura: o número vale aquela oferta exata e segue para `QUANTITY`.)* |
-| `VARIANT` | Não | `*Produto* — qual embalagem?` + uma linha por embalagem vendável (`Embalagem — a partir de R$ X` ou preço exato). Paginação como `PRODUCT` + `0️⃣ Menu principal` | `1`..`N` · `Ver mais` / `Anteriores` · `voltar` · `0` | Embalagem com 2 temperaturas vendáveis → `TEMPERATURE`; com uma só → `QUANTITY` (avisa "Agora só temos *natural*" quando a gelada está cadastrada mas em falta). `voltar` → `PRODUCT` |
+| `VARIANT` | Não | `*Produto* — qual embalagem?` + uma linha por embalagem vendável (`Embalagem — a partir de R$ X` ou preço exato). Paginação como `PRODUCT` + `0️⃣ Menu principal` | `1`..`N` · `Ver mais` / `Anteriores` · `voltar` · `0` | Lista única (embalagem · temperatura, até 10 combinações) → `QUANTITY`. Lista só de embalagens: embalagem com 2 temperaturas vendáveis → `TEMPERATURE`; com uma só → `QUANTITY` (avisa "Agora só temos *natural*" quando a gelada está cadastrada mas em falta). `voltar` → `PRODUCT` |
 | `TEMPERATURE` | Não | `*Produto · Embalagem*` + `Gelada ou natural?` + `1️⃣ Gelada — R$ X` / `2️⃣ Natural — R$ Y` + `0️⃣ Menu principal` | `1` · `2` · `voltar` · `0` | → `QUANTITY`. `voltar` → `VARIANT` (ou `PRODUCT` se a embalagem era a única) |
 | `CART` | Não | Confirmação do último item + lista do carrinho + subtotal (+ aviso de quanto falta para o pedido mínimo, se aplicável). `1️⃣ Fechar pedido`, `2️⃣ Mudar quantidade`, `3️⃣ Tirar último item` + categorias (`4️⃣`..`🔟`) + `0️⃣ Menu principal` | `1` (fechar) · `2` (mudar qtd) · `3` (tirar último) · `4`..`N` (categoria) · `Ver mais`/`Anteriores` (categorias) · `0` | `1`: se `< pedido mínimo` → avisa `min_order_not_met` e fica em `CART`; se OK e tem item c/ casco → `RETURNABLE_BOTTLE`; se OK sem casco e tem endereço salvo (bairro ativo) → `ADDRESS_CHOICE`; senão → `NEIGHBORHOOD`. `2` → `QUANTITY`. `3`: remove último item → se vazio, avisa e vai para `CATEGORY`; senão fica em `CART`. Categoria → `PRODUCT` |
-| `QUANTITY` | **Sim** (numérico) | **Item novo (pedido em etapas):** `*Produto · Embalagem · Temperatura*` + `R$ X cada` (+ ` (restam N)` quando a embalagem tem contagem ligada) + `Quantos você quer? Responda com o número.` **Mudar quantidade (vindo do carrinho):** `Quantas unidades de *item* você quer?` (+ ` (restam N)`) | Inteiro positivo `1`..`99` (teto anti-abuso configurável, padrão `50`) · `voltar` · `0` | Item novo válido: entra no carrinho com essa quantidade → `CART`. Mudar quantidade válido: atualiza a última linha → `CART`. Acima do restante da embalagem (descontando o que já está no carrinho, gelada + natural somadas) → `quantity_above_stock` e fica em `QUANTITY`. Acima do teto → avisa teto e fica em `QUANTITY`. Inválido → `quantity_invalid` (`unrecognizedInput = true`). `voltar` → etapa anterior (item novo) ou `CART` (mudar quantidade) |
+| `QUANTITY` | **Sim** (numérico) | **Item novo (pedido em etapas):** `*Produto · Embalagem · Temperatura*` + `R$ X cada` (+ ` (restam N)` quando a embalagem tem contagem ligada) + `Quantos você quer? Manda só o número.` **Mudar quantidade (vindo do carrinho):** `Quantas unidades de *item* você quer?` (+ ` (restam N)`) | Inteiro positivo `1`..`99` (teto anti-abuso configurável, padrão `50`) · `voltar` · `0` | Item novo válido: entra no carrinho com essa quantidade → `CART`. Mudar quantidade válido: atualiza a última linha → `CART`. Acima do restante da embalagem (descontando o que já está no carrinho, gelada + natural somadas) → `quantity_above_stock` e fica em `QUANTITY`. Acima do teto → avisa teto e fica em `QUANTITY`. Inválido → `quantity_invalid` (`unrecognizedInput = true`). `voltar` → etapa anterior (item novo) ou `CART` (mudar quantidade) |
 | `RETURNABLE_BOTTLE` | Não | Quantidade de garrafas retornáveis no carrinho + pergunta única: `1️⃣ Sim, tenho X casco(s) para trocar` / `2️⃣ Não tenho casco (+ R$ YY,YY)` + `0️⃣ Menu principal` | `1` · `2` · `voltar` · `0` | `1`: marca `exchangeBottles = true`, `bottleFee = 0` → `ADDRESS_CHOICE` (se tem endereço salvo) ou `NEIGHBORHOOD`. `2`: marca `exchangeBottles = false`, `bottleFee = qty * price` → `ADDRESS_CHOICE` ou `NEIGHBORHOOD`. `voltar` → `CART` |
 | `REPEAT_ADDRESS` | Não | Resumo dos itens do último pedido (preços atualizados) + endereço salvo + taxa: `1️⃣ Entregar no mesmo endereço`, `2️⃣ Informar outro endereço`, `3️⃣ Alterar itens` + `0️⃣ Menu principal` | `1` · `2` · `3` · `0` | `1`: se há item c/ casco → `RETURNABLE_BOTTLE` (com endereço já travado, pulando endereço depois); senão → `PAYMENT` (ou direto para `REVIEW` se loja exige Pix no 1º pedido — não se aplica a repetição). `2` → `NEIGHBORHOOD`. `3` → `CART` |
 | `ADDRESS_CHOICE` | Não | Endereço salvo da última vez + bairro + taxa: `1️⃣ Usar este endereço`, `2️⃣ Informar outro endereço` + `0️⃣ Menu principal` | `1` · `2` · `📍` (salva pin e vai a `NEIGHBORHOOD`) · `voltar` · `0` | `1` → `PAYMENT`. `2` → `NEIGHBORHOOD`. `voltar` → `RETURNABLE_BOTTLE` (se aplicável) ou `CART` |
@@ -82,27 +82,27 @@ Convenções:
 #### `ask_name` (1º contato — nome ainda não confirmado)
 - **Com emojis:**
 ```text
-*Olá!* Bem-vindo à *{{store_name}}*. 🍻
+*Oi!* Que bom ter você aqui na *{{store_name}}*. 🍻
 
 Usamos seu nome e endereço só para entregar seus pedidos. Para excluir seus dados, responda *APAGAR*.
 
-Antes de começarmos, qual é o seu *nome*?
+Pra começar, como posso te chamar? Manda só o seu *nome*.
 ```
 - **Sem emojis:**
 ```text
-*Olá!* Bem-vindo à *{{store_name}}*.
+*Oi!* Que bom ter você aqui na *{{store_name}}*.
 
 Usamos seu nome e endereço só para entregar seus pedidos. Para excluir seus dados, responda *APAGAR*.
 
-Antes de começarmos, qual é o seu *nome*?
+Pra começar, como posso te chamar? Manda só o seu *nome*.
 ```
 
 #### `name_invalid` (nome rejeitado por `parseClientName`)
 - **Com emojis:**
 ```text
-*Não consegui identificar seu nome.*
+*Opa, não peguei seu nome.*
 
-Por favor, me diga apenas o seu *nome* para continuarmos.
+Manda só o seu *nome*?
 ```
 - **Sem emojis:** *(idêntico)*
 
@@ -192,9 +192,9 @@ Se precisar de ajuda, responda *4* para falar com a loja.
 #### `main_menu` (cliente recorrente)
 - **Com emojis:**
 ```text
-*Olá, {{name}}!* Que bom ter você por aqui. 🍻
+*Oi, {{name}}!* Que bom te ver por aqui. 🍻
 
-Como podemos ajudar?
+Como posso ajudar?
 
 1️⃣ *Fazer pedido*
 2️⃣ *Repetir último pedido*
@@ -205,9 +205,9 @@ Responda com o *número* da opção.
 ```
 - **Sem emojis:**
 ```text
-*Olá, {{name}}!* Que bom ter você por aqui.
+*Oi, {{name}}!* Que bom te ver por aqui.
 
-Como podemos ajudar?
+Como posso ajudar?
 
 1️⃣ *Fazer pedido*
 2️⃣ *Repetir último pedido*
@@ -220,9 +220,9 @@ Responda com o *número* da opção.
 #### `expired` (tempo esgotado com rascunho em aberto)
 - **Com emojis:**
 ```text
-*Olá de novo, {{name}}!* Faz um tempinho desde nossa última mensagem, então recomeçamos seu atendimento. 🍻
+*Oi de novo, {{name}}!* Faz um tempinho que a gente não se fala, então começamos do início. 🍻
 
-Como podemos ajudar?
+Como posso ajudar?
 
 1️⃣ *Fazer pedido*
 2️⃣ *Repetir último pedido*
@@ -233,9 +233,9 @@ Responda com o *número* da opção.
 ```
 - **Sem emojis:**
 ```text
-*Olá de novo, {{name}}!* Faz um tempinho desde nossa última mensagem, então recomeçamos seu atendimento.
+*Oi de novo, {{name}}!* Faz um tempinho que a gente não se fala, então começamos do início.
 
-Como podemos ajudar?
+Como posso ajudar?
 
 1️⃣ *Fazer pedido*
 2️⃣ *Repetir último pedido*
@@ -330,7 +330,7 @@ Responda com o *número* da opção.
 Responda com o *número* da opção.
 0️⃣ Menu principal
 ```
-*(Valores de `{{cart_feedback}}`: `Adicionado: 1x {{last_item}}`, `Quantidade atualizada: {{qty}}x {{last_item}}`, ou `Removido: {{removed_item}}`. Valor de `{{min_order_notice}}` quando abaixo do mínimo: `Pedido mínimo: {{min_order}} (faltam {{missing_amount}}).` — some quando já atingiu.)*
+*(Valores de `{{cart_feedback}}`: `Anotado: 1x {{last_item}}`, `Quantidade atualizada: {{qty}}x {{last_item}}`, ou `Tirei: {{removed_item}}`. Valor de `{{min_order_notice}}` quando abaixo do mínimo: `Pedido mínimo: {{min_order}} (faltam {{missing_amount}}).` — some quando já atingiu.)*
 
 #### `cart_emptied` (tirou o último item e o carrinho zerou)
 - **Com emojis:**
@@ -355,6 +355,8 @@ Responda com o *número* da categoria.
 Responda com o *número* da opção.
 0️⃣ Menu principal
 ```
+*(Com embalagem e temperatura para escolher e até 10 combinações, a tela é uma só: `*Produto* — qual você quer?` e uma linha por combinação, `1️⃣ Unidade · gelada — R$ 6,50`. O número leva direto à quantidade. Acima de 10 combinações, ou em produto que não é vendido gelado, vale a lista abaixo.)*
+
 *(Cada linha: `1️⃣ Unidade — a partir de R$ 5,90` quando a embalagem tem 2 preços (gelada e natural), ou `2️⃣ Fardo com 12 — R$ 64,90` quando só há um. Igual com e sem emojis.)*
 
 #### `choose_temperature` (tela `TEMPERATURE`, só quando a embalagem tem gelada e natural vendáveis)
@@ -376,7 +378,8 @@ Responda com o *número* da opção.
 *{{product_name}} · {{variant_label}} · {{temperature}}*
 {{unit_price}} cada{{remaining_suffix}}
 
-Quantos você quer? Responda com o número.
+Quantos você quer? Manda só o número.
+Pra trocar o item, mande *voltar*.
 0️⃣ Menu principal
 ```
 *(`{{remaining_suffix}}` = ` (restam N)` só quando a embalagem tem contagem de estoque ligada; N já desconta o que o cliente colocou no carrinho (gelada + natural somadas). Com a gelada em falta, a 2ª linha vira `Agora só temos *natural* — {{unit_price}} cada.{{remaining_suffix}}`. Produto sem temperatura omite o último pedaço do título.)*
@@ -384,7 +387,7 @@ Quantos você quer? Responda com o número.
 ```text
 Quantas unidades de *{{item_name}}* você quer?{{remaining_suffix}}
 
-Digite só o *número* da quantidade (ex.: *2*, *3*, *6*).
+Manda só o *número* da quantidade (ex.: *2*, *3*, *6*).
 0️⃣ Menu principal
 ```
 - **Sem emojis:** *(idêntico)*
@@ -393,23 +396,23 @@ Digite só o *número* da quantidade (ex.: *2*, *3*, *6*).
 ```text
 Só temos *{{available}}*. Quantas você quer?
 
-Responda com o número ou *0* para o menu.
+Manda o número, ou *0* para o menu.
 ```
 *(O cliente continua em `QUANTITY`; o robô não corta a quantidade sozinho.)*
 
 #### `quantity_invalid` / `quantity_too_high`
 - **Inválido:**
 ```text
-*Não entendi a quantidade.*
+*Opa, não entendi a quantidade.*
 
-Digite apenas um *número* (ex.: *2*, *3*, *6*).
+Manda só o *número* (ex.: *2*, *3*, *6*).
 0️⃣ Menu principal
 ```
 - **Acima do limite (`{{max_qty}}`):**
 ```text
 Por aqui o limite é de até *{{max_qty}} unidades* por item. Para quantidades maiores, mande *0* e depois *4* para falar com a loja.
 
-Digite outra quantidade ou responda *0* para o menu.
+Manda outra quantidade, ou *0* para o menu.
 ```
 
 #### `min_order_not_met` (tentou fechar pedido abaixo do mínimo)
@@ -486,7 +489,7 @@ Responda com o *número* da opção.
 
 #### `repeat_no_history` (escolheu `2` sem ter pedido anterior)
 ```text
-Você ainda não tem um pedido anterior por aqui. Vamos montar seu pedido agora!
+Você ainda não pediu por aqui. Bora montar o primeiro!
 
 Escolha uma categoria:
 
@@ -498,7 +501,7 @@ Responda com o *número* da categoria.
 
 #### `repeat_partial_out_of_stock` (alguns itens do último pedido estão em falta ou bloqueados por horário de álcool)
 ```text
-Alguns itens do seu último pedido não estão disponíveis agora e foram retirados:
+Alguns itens do seu último pedido não estão disponíveis agora, então tirei:
 {{removed_items_bullets}}
 
 *No seu carrinho agora:*
@@ -610,7 +613,7 @@ Responda com o *número* do bairro. Se o seu bairro não estiver na lista, mande
 ```text
 *Endereço em {{neighborhood}}* 📍
 
-Informe *rua, número e ponto de referência* (ex.: Rua das Flores, 120, portão azul).
+Manda *rua, número e ponto de referência* (ex.: Rua das Flores, 120, portão azul).
 
 Se preferir, pode mandar sua *localização* por aqui.
 0️⃣ Menu principal
@@ -619,7 +622,7 @@ Se preferir, pode mandar sua *localização* por aqui.
 ```text
 *Endereço em {{neighborhood}}*
 
-Informe *rua, número e ponto de referência* (ex.: Rua das Flores, 120, portão azul).
+Manda *rua, número e ponto de referência* (ex.: Rua das Flores, 120, portão azul).
 
 Se preferir, pode mandar sua *localização* por aqui.
 0️⃣ Menu principal
@@ -627,9 +630,9 @@ Se preferir, pode mandar sua *localização* por aqui.
 
 #### `address_invalid`
 ```text
-*Endereço incompleto.*
+*Opa, faltou um pedaço do endereço.*
 
-Informe *rua, número e ponto de referência* na mesma mensagem (ou mande sua localização).
+Manda *rua, número e ponto de referência* na mesma mensagem (ou a sua localização).
 0️⃣ Menu principal
 ```
 
@@ -648,14 +651,14 @@ Informe *rua, número e ponto de referência* na mesma mensagem (ou mande sua lo
 ```text
 *Localização recebida!* 📍 Ela ficou marcada para o entregador ver aqui na conversa.
 
-Agora me informe só o *número da casa/prédio* e um *ponto de referência*.
+Agora me manda só o *número da casa/prédio* e um *ponto de referência*.
 0️⃣ Menu principal
 ```
 - **Sem emojis:**
 ```text
 *Localização recebida!* Ela ficou marcada para o entregador ver aqui na conversa.
 
-Agora me informe só o *número da casa/prédio* e um *ponto de referência*.
+Agora me manda só o *número da casa/prédio* e um *ponto de referência*.
 0️⃣ Menu principal
 ```
 
@@ -758,9 +761,9 @@ Digite um valor maior (ex.: *{{suggested_bill}}*) ou responda *1* para pagar sem
 
 #### `change_invalid`
 ```text
-*Não entendi o valor do troco.*
+*Opa, não entendi o valor do troco.*
 
-Digite apenas o valor (ex.: *50*, *100*) ou responda *1* se não precisar de troco.
+Manda só o valor (ex.: *50*, *100*) ou responda *1* se não precisar de troco.
 0️⃣ Menu principal
 ```
 
@@ -869,19 +872,19 @@ Para acompanhar, responda *3*.
 #### `store_closed` (loja fechada manualmente ou fora do expediente)
 - **Com emojis:**
 ```text
-🕒 *No momento estamos fechados.*
+🕒 *Agora estamos fechados.*
 
 *Horário de funcionamento:* {{opening_hours}}
 
-Assim que abrirmos, é só mandar uma mensagem por aqui para fazer seu pedido.
+Quando a gente abrir, é só mandar mensagem aqui que eu anoto seu pedido.
 ```
 - **Sem emojis:**
 ```text
-*No momento estamos fechados.*
+*Agora estamos fechados.*
 
 *Horário de funcionamento:* {{opening_hours}}
 
-Assim que abrirmos, é só mandar uma mensagem por aqui para fazer seu pedido.
+Quando a gente abrir, é só mandar mensagem aqui que eu anoto seu pedido.
 ```
 
 #### `alcohol_cutoff_notice` (banner no topo de `CATEGORY` quando passa do horário de álcool)
@@ -905,7 +908,7 @@ A venda de bebidas alcoólicas encerrou às *{{alcohol_cutoff}}*, então estes i
 
 #### `item_out_of_stock_select` (item escolhido em `PRODUCT` acabou de ficar em falta)
 ```text
-*{{item_name}}* acabou de ficar em falta. Confira a lista atualizada:
+*{{item_name}}* acabou agorinha. Olha o que ainda tem:
 
 {{product_lines}}
 
@@ -1001,7 +1004,7 @@ Você já tem o pedido *#{{order_number}}* em andamento. Este será um *pedido s
 
 #### `order_status_none` (sem pedido hoje / recente)
 ```text
-Não encontrei nenhum pedido em andamento por aqui.
+Não achei nenhum pedido seu em andamento.
 
 1️⃣ *Fazer pedido*
 2️⃣ *Repetir último pedido*
@@ -1014,7 +1017,7 @@ Responda com o *número* da opção.
 #### `media_not_supported` (áudio, foto, vídeo, figurinha ou documento fora do caso Pix)
 - **Com emojis:**
 ```text
-Por aqui eu não consigo ouvir áudio nem abrir foto ou figurinha, mas já avisei a loja.
+Opa, eu não consigo ouvir áudio nem abrir foto ou figurinha, mas já avisei a loja.
 
 Para montar seu pedido agora, responda com o *número* da opção abaixo (ou mande *0* e depois *4* para falar com alguém):
 
@@ -1024,7 +1027,7 @@ Para montar seu pedido agora, responda com o *número* da opção abaixo (ou man
 
 *(Quando a conversa está no `MAIN_MENU` (por exemplo, o primeiro contato é um áudio), as opções já trazem `4️⃣ Falar com a loja` e a frase fica sem a parte da palavra *loja*: `Para montar seu pedido agora, responda com o *número* da opção abaixo:`.)*
 
-*(Onde o `0` não abre o menu principal (cadastro: pergunta do nome e da idade; ou loja fechada), o "0 e depois 4" não leva à loja e por isso NÃO é anunciado: o aviso fica só com a primeira frase e a pergunta do passo, por exemplo `Antes de começarmos, qual é o seu *nome*?`. A palavra *loja* digitada continua funcionando, só não é pedida.)*
+*(Onde o `0` não abre o menu principal (cadastro: pergunta do nome e da idade; ou loja fechada), o "0 e depois 4" não leva à loja e por isso NÃO é anunciado: o aviso fica só com a primeira frase e a pergunta do passo, por exemplo `Pra começar, como posso te chamar? Manda só o seu *nome*.`. A palavra *loja* digitada continua funcionando, só não é pedida.)*
 
 #### `media_pix_receipt` (📷 foto ou 📄 documento após pedido Pix aberto)
 *(O texto manda responder *3* onde o 3 acompanha o pedido (menu principal, ou logo depois do pedido de quem tem cadastro completo). Quem ficou em `START` sem cadastro completo (ex.: menor, depois de a loja devolver a conversa ao robô) cai no cadastro com o 3; aí a última frase vira `Para acompanhar, escreva *STATUS*.`)*
@@ -1062,23 +1065,23 @@ Seus dados foram apagados deste atendimento. Se quiser fazer um novo pedido no f
 #### `handoff_human` (escolheu `4️⃣ Falar com a loja` ou digitou `loja`/`atendente`)
 - **Com emojis:**
 ```text
-Certo! Já avisei a *{{store_name}}*. Alguém vai te responder por aqui em breve. Se quiser voltar ao atendimento automático, é só mandar o número 0. 👋
+Pode deixar! Já avisei a *{{store_name}}*. Logo alguém te responde por aqui. Se quiser voltar ao atendimento automático, é só mandar o número 0. 👋
 ```
 - **Sem emojis:**
 ```text
-Certo! Já avisei a *{{store_name}}*. Alguém vai te responder por aqui em breve. Se quiser voltar ao atendimento automático, é só mandar o número 0.
+Pode deixar! Já avisei a *{{store_name}}*. Logo alguém te responde por aqui. Se quiser voltar ao atendimento automático, é só mandar o número 0.
 ```
 
 #### `invalid_input` (erros 1 e 2)
 ```text
-*Não consegui entender sua resposta.*
+*Opa, essa eu não entendi.*
 
 {{current_prompt_options}}
 ```
 
 #### `loop_breaker_handoff` (3º erro consecutivo — opcional; ver Seção 7)
 ```text
-Não consegui entender sua escolha. Já avisei a *{{store_name}}* para continuar seu atendimento por aqui.
+Desculpa, não estou conseguindo te entender. Já avisei a *{{store_name}}*, e alguém continua com você por aqui.
 ```
 *(No motor atual, [OperationalMessageProcessor.kt:320-325](android-app/src/main/java/com/barberflow/app/messaging/OperationalMessageProcessor.kt#L320-L325) silencia sem enviar esta frase; na Adega Flow, enviar esta 1 mensagem antes de pausar evita que o cliente ache que o robô travou.)*
 
@@ -1101,11 +1104,11 @@ Loja usada nos exemplos: **Adega do Zé** · estilo com emojis (`PADRAO`) · ped
 > Oi, boa noite
 
 > **Robô — Envio #1 (`ASK_NAME`, 21:10):**
-> *Olá!* Bem-vindo à *Adega do Zé*. 🍻
+> *Oi!* Que bom ter você aqui na *Adega do Zé*. 🍻
 >
 > Usamos seu nome e endereço só para entregar seus pedidos. Para excluir seus dados, responda *APAGAR*.
 >
-> Antes de começarmos, qual é o seu *nome*?
+> Pra começar, como posso te chamar? Manda só o seu *nome*.
 
 > **Cliente (21:10):**
 > Lucas
@@ -1177,14 +1180,15 @@ Loja usada nos exemplos: **Adega do Zé** · estilo com emojis (`PADRAO`) · ped
 > *Heineken · 350 ml (fardo c/ 12) · Gelada*
 > R$ 64,90 cada
 >
-> Quantos você quer? Responda com o número.
+> Quantos você quer? Manda só o número.
+> Pra trocar o item, mande *voltar*.
 > 0️⃣ Menu principal
 
 > **Cliente (21:11):**
 > 1
 
 > **Robô — Envio #7 (`CART`, 21:11):**
-> 🛒 *Adicionado: 1x Heineken 350 ml (fardo c/ 12) · gelada*
+> 🛒 *Anotado: 1x Heineken 350 ml (fardo c/ 12) · gelada*
 >
 > *Seu carrinho:*
 > • 1x Heineken 350 ml (fardo c/ 12) · gelada — R$ 64,90
@@ -1228,14 +1232,15 @@ Loja usada nos exemplos: **Adega do Zé** · estilo com emojis (`PADRAO`) · ped
 > *Gelo filtrado · 5 kg*
 > R$ 22,00 cada
 >
-> Quantos você quer? Responda com o número.
+> Quantos você quer? Manda só o número.
+> Pra trocar o item, mande *voltar*.
 > 0️⃣ Menu principal
 
 > **Cliente (21:12):**
 > 1
 
 > **Robô — Envio #10 (`CART`, 21:12):**
-> 🛒 *Adicionado: 1x Gelo filtrado 5 kg*
+> 🛒 *Anotado: 1x Gelo filtrado 5 kg*
 >
 > *Seu carrinho:*
 > • 1x Heineken 350 ml (fardo c/ 12) · gelada — R$ 64,90
@@ -1278,7 +1283,7 @@ Loja usada nos exemplos: **Adega do Zé** · estilo com emojis (`PADRAO`) · ped
 > **Robô — Envio #12 (`ADDRESS_TEXT`, 21:13):**
 > *Endereço em Centro* 📍
 >
-> Informe *rua, número e ponto de referência* (ex.: Rua das Flores, 120, portão azul).
+> Manda *rua, número e ponto de referência* (ex.: Rua das Flores, 120, portão azul).
 >
 > Se preferir, pode mandar sua *localização* por aqui.
 > 0️⃣ Menu principal
@@ -1360,9 +1365,9 @@ Loja usada nos exemplos: **Adega do Zé** · estilo com emojis (`PADRAO`) · ped
 > Oi
 
 > **Robô — Envio #1 (`MAIN_MENU`, 22:05):**
-> *Olá, Mariana!* Que bom ter você por aqui. 🍻
+> *Oi, Mariana!* Que bom te ver por aqui. 🍻
 >
-> Como podemos ajudar?
+> Como posso ajudar?
 >
 > 1️⃣ *Fazer pedido*
 > 2️⃣ *Repetir último pedido*
@@ -1459,7 +1464,7 @@ Loja usada nos exemplos: **Adega do Zé** · estilo com emojis (`PADRAO`) · ped
 > 🎤 Mensagem de voz (0:12)
 
 > **Robô — Envio #1 (`MEDIA_NON_TEXT` → `MAIN_MENU`, 22:30):**
-> Por aqui eu não consigo ouvir áudio nem abrir foto ou figurinha, mas já avisei a loja.
+> Opa, eu não consigo ouvir áudio nem abrir foto ou figurinha, mas já avisei a loja.
 >
 > Para montar seu pedido agora, responda com o *número* da opção abaixo:
 >
@@ -1512,14 +1517,15 @@ Loja usada nos exemplos: **Adega do Zé** · estilo com emojis (`PADRAO`) · ped
 > *Skol Litrão · 1 L · Gelada*
 > R$ 10,90 cada
 >
-> Quantos você quer? Responda com o número.
+> Quantos você quer? Manda só o número.
+> Pra trocar o item, mande *voltar*.
 > 0️⃣ Menu principal
 
 > **Cliente (22:32):**
 > 3
 
 > **Robô — Envio #5 (`CART`, 22:32):**
-> 🛒 *Adicionado: 3x Skol Litrão 1 L · gelada*
+> 🛒 *Anotado: 3x Skol Litrão 1 L · gelada*
 >
 > *Seu carrinho:*
 > • 3x Skol Litrão 1 L · gelada — R$ 32,70
@@ -1573,7 +1579,7 @@ Loja usada nos exemplos: **Adega do Zé** · estilo com emojis (`PADRAO`) · ped
 > **Robô — Envio #8 (`ADDRESS_TEXT`, 22:33):**
 > *Endereço em Jardim América* 📍
 >
-> Informe *rua, número e ponto de referência* (ex.: Rua das Flores, 120, portão azul).
+> Manda *rua, número e ponto de referência* (ex.: Rua das Flores, 120, portão azul).
 >
 > Se preferir, pode mandar sua *localização* por aqui.
 > 0️⃣ Menu principal
@@ -1584,7 +1590,7 @@ Loja usada nos exemplos: **Adega do Zé** · estilo com emojis (`PADRAO`) · ped
 > **Robô — Envio #9 (`ADDRESS_LOCATION_COMPLEMENT`, 22:33):**
 > *Localização recebida!* 📍 Ela ficou marcada para o entregador ver aqui na conversa.
 >
-> Agora me informe só o *número da casa/prédio* e um *ponto de referência*.
+> Agora me manda só o *número da casa/prédio* e um *ponto de referência*.
 > 0️⃣ Menu principal
 
 > **Cliente (22:34):**

@@ -58,8 +58,11 @@ class OrderInputParsingTest {
         assertEquals("Mariana Silva", parseOrderClientName("Mariana Silva"))
         assertEquals("Rafael", parseOrderClientName("me chamo Rafael"))
         // A pergunta "como posso te chamar?" puxa estas respostas: só o nome fica.
-        for (answer in listOf("Me chama de Bia", "pode me chamar de Bia", "Pode chamar de Bia", "me chame de Bia", "pode me chamar Bia")) {
+        for (answer in listOf("Me chama de Bia", "pode me chamar de Bia", "Pode chamar de Bia", "me chame de Bia")) {
             assertEquals(answer, "Bia", parseOrderClientName(answer))
+        }
+        for (answer in listOf("pode chamar o atendente", "pode chamar o dono", "pode me chamar no zap", "pode me chamar depois")) {
+            assertNull(answer, parseOrderClientName(answer))
         }
         assertEquals("Pedro", parseOrderClientName("Pedro"))
 

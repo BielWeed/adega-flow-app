@@ -504,7 +504,7 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
         )
 
         is OrderReply.AskQuantity -> if (reply.unitPriceCents != null) {
-            "Quantos você quer? Manda só o número.\n0️⃣ Menu principal"
+            "Quantos você quer? Manda só o número.\nPra trocar o item, mande *voltar*.\n0️⃣ Menu principal"
         } else {
             "Manda só o *número* da quantidade (ex.: *2*, *3*, *6*).\n0️⃣ Menu principal"
         }
@@ -674,7 +674,7 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
                 if (reply.feedback.isNotBlank()) "${prefix("🛒 ")}*${safe(reply.feedback)}*" else ""
 
             CartVariant.REPEAT_PARTIAL -> joinBands(
-                "Alguns itens do seu último pedido estão em falta agora, então tirei:",
+                "Alguns itens do seu último pedido não estão disponíveis agora, então tirei:",
                 bullets(reply.removedItems),
                 if (reply.feedback.isNotBlank()) "*${safe(reply.feedback)}*" else "",
             )

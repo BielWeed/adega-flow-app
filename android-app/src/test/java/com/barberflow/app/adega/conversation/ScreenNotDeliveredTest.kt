@@ -226,7 +226,7 @@ class ScreenNotDeliveredTest {
         for (lost in lostStates) {
             val chat = newChat()
             sayEach(chat, "Oi", "1", "1")
-            assertLostScreenHoldsTheAnswer(chat, "2", lost, listOf("2"), listOf("qual embalagem?", "350 ml (un)"), "1") {
+            assertLostScreenHoldsTheAnswer(chat, "2", lost, listOf("2"), listOf("qual você quer?", "350 ml (un)"), "1") {
                 assertEquals(OrderStep.QUANTITY, it.step)
                 assertEquals("v-brahma-fardo", it.selectedVariantId)
             }
