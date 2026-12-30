@@ -287,7 +287,7 @@ class OrderTurnRunnerTest {
         )
         assertEquals(OrderStep.MAIN_MENU, afterTimeout.step)
         assertTrue(afterTimeout.state.cart.isEmpty())
-        assertTrue(afterTimeout.reply!!.contains("recomeçamos seu atendimento"))
+        assertTrue(afterTimeout.reply!!.contains("então começamos do início"))
     }
 
     @Test
