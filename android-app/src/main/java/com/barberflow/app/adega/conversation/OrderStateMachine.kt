@@ -1052,7 +1052,13 @@ class OrderStateMachine(
         ctx: OrderTurnContext,
     ): OrderDecision.Reply {
         val catId = state.categoryId ?: ctx.catalog.product(productId)?.categoryId.orEmpty()
-        return openProducts(state, ctx, categoryId = catId, page = 0)
+        val includeAlcohol = !state.minorThisSession && ctx.storeStatus.alcoholAllowed
+        return if (onlyProductInCategory(ctx, catId, includeAlcohol) != null) {
+            // A lista desse produto foi pulada na ida: na volta ela também não ajuda a trocar o item.
+            backFromProduct(state, ctx).asRebuiltMenu()
+        } else {
+            openProducts(state, ctx, categoryId = catId, page = 0)
+        }
     }
 
     private fun backFromTemperature(
@@ -1607,13 +1613,7 @@ class OrderStateMachine(
                 variantOffers.size > 1 -> openTemperatures(state, ctx, selectedProductId, selectedVariantId)
                 distinctVariants.size > 1 -> openVariants(state, ctx, selectedProductId, page = 0)
                 else -> {
-                    val catId = state.categoryId ?: ctx.catalog.product(selectedProductId)?.categoryId.orEmpty()
-                    if (onlyProductInCategory(ctx, catId, includeAlcohol) != null) {
-                        // A lista desse produto foi pulada na ida: na volta ela também não ajuda a trocar o item.
-                        backFromProduct(state, ctx).asRebuiltMenu()
-                    } else {
-                        openProducts(state, ctx, categoryId = catId, page = 0)
-                    }
+                    backFromVariant(state, selectedProductId, ctx)
                 }
             }
         }

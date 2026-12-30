@@ -1050,12 +1050,10 @@ internal object OrderCheckout {
     ): OrderDecision.Reply {
         if (isBackCommand(normalized)) {
             return when {
-                // Retirada não tem passo de endereço para onde voltar: volta à escolha.
-                activeNeighborhood(ctx, state.neighborhoodId)?.isPickup == true -> openNeighborhoods(
+                // Retirada não tem passo de endereço para onde voltar: volta à escolha (a do endereço salvo, para quem tem um).
+                activeNeighborhood(ctx, state.neighborhoodId)?.isPickup == true -> openAddressChoice(
                     state.copy(neighborhoodId = null, address = null, hasLocationPin = false, reviewedTotalCents = null),
                     ctx,
-                    page = 0,
-                    afterLocation = false,
                 )
 
                 state.addressLocked && savedAddressAndNeighborhood(ctx) != null -> openAddressChoice(state, ctx)
