@@ -159,6 +159,32 @@ class ProductSearchTurnTest {
     }
 
     @Test
+    fun `an amount without a name is never a search`() {
+        val soda = Product(id = "p-coca", categoryId = "cat-refris", name = "Coca-Cola", isAlcoholic = false, temperatureApplies = false)
+        val ctx = fx.context(
+            catalog = fx.catalog.copy(
+                products = fx.catalog.products + soda,
+                variants = fx.catalog.variants + ProductVariant("v-coca-2l", "p-coca", "2 L", 1200L, null),
+            ),
+        )
+        val amounts = listOf("quero 2", "2 geladas", "quero 2 geladas", "2 bem geladas", "duas geladas", "quero 2 latas", "1 fardo")
+        val temperature = openTemperatures(menu, ctx, "p-heineken", "v-heineken-fardo").next
+        for (text in amounts) {
+            val onScreen = reply(temperature, text, ctx).next
+            assertEquals(text, OrderStep.TEMPERATURE, onScreen.step)
+            assertEquals(text, "p-heineken", onScreen.selectedProductId)
+            assertEquals(text, 0, onScreen.invalidCount)
+            val onMenu = reply(menu, text, ctx).next
+            assertEquals(text, OrderStep.MAIN_MENU, onMenu.step)
+            assertEquals(text, 1, onMenu.invalidCount)
+        }
+        // Tamanho e nome continuam achando.
+        for (text in listOf("2 l", "coca 2 l", "2 coca", "quero 2 cocas")) {
+            assertTrue(text, "prod:p-coca" in reply(menu, text, ctx).next.menu)
+        }
+    }
+
+    @Test
     fun `packaging text and greetings do not hide the product`() {
         val water = Product(id = "p-agua", categoryId = "cat-refris", name = "Água mineral", isAlcoholic = false, temperatureApplies = false)
         val catalog = fx.catalog.copy(
@@ -176,6 +202,9 @@ class ProductSearchTurnTest {
             variants = catalog.variants + ProductVariant("v-perrier", "p-perrier", "750 ml", 900L, null),
         )
         assertEquals("p-agua", reply(menu, "água sem gás", fx.context(catalog = rival)).next.selectedProductId)
+        for (option in listOf("sem gás 500 ml", "sem gás")) {
+            assertEquals(option, "p-agua", reply(menu, option, ctx).next.selectedProductId)
+        }
         // "Com gás" é só embalagem: a água tônica continua na lista.
         assertEquals(setOf("prod:p-agua", "prod:p-tonica", "back"), reply(menu, "água com gás", ctx).next.menu.toSet())
         assertSays(reply(menu, "boa noite, tem cerveja?", fx.context(storeStatus = fx.cutoffStatus)), "não vende bebida alcoólica neste horário")

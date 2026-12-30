@@ -24,6 +24,15 @@ private val SMALL_TALK = setOf(
     "ok", "blz", "beleza", "certo", "sim", "nao", "tchau",
 )
 
+/** Embalagens que se contam: "2 latas" é quantidade. "2 l" é tamanho e continua sendo procurado. */
+private val COUNTED_PACKAGES = setOf(
+    "lata", "latas", "latinha", "latinhas", "latao", "latoes", "fardo", "fardos", "caixa", "caixas", "cx",
+    "unidade", "unidades", "un", "und", "garrafa", "garrafas", "garrafao", "long", "neck", "longneck",
+    "pack", "barril", "galao", "saco", "pacote", "pote",
+)
+private val SMALL_AMOUNTS = (1 until MIN_BRAND_NUMBER).map { "$it" }.toSet() +
+    setOf("dois", "duas", "tres", "quatro", "cinco", "seis", "sete", "oito", "nove", "dez", "onze", "doze")
+
 /** Telas do produto já escolhido: falta só a embalagem ou a temperatura. */
 private val CHOICE_STEPS = setOf(OrderStep.VARIANT, OrderStep.TEMPERATURE)
 
@@ -98,14 +107,15 @@ internal fun searchByName(state: OrderConversationState, input: OrderInput, ctx:
     val query = withoutSmallTalk(recognizedProductQuery(input.text), ctx)
     // Só palavra de apoio ("quero gelada") fala do produto da tela.
     if (choosing && query.isEmpty() && recognizedQuery(input.text).isNotEmpty()) return askAgain(state, ctx)
+    val words = query.split(' ')
+    // "Lata", "2 geladas", "quero 2" aqui falam do produto da tela; fora daqui, quantidade sem nome não é busca: o "2" acharia a Coca de "2 L".
+    if (choosing && words.all { it in ADEGA_DETAIL_WORDS || it in SMALL_AMOUNTS || it.all(Char::isDigit) }) return askAgain(state, ctx)
+    if (words.any { it in SMALL_AMOUNTS } && words.all { it in SMALL_AMOUNTS || it in COUNTED_PACKAGES }) return null
     val categoryId = SEARCH_PREFIX + query
     if (query.isEmpty() || (state.step == OrderStep.PRODUCT && state.categoryId == categoryId)) return null
 
     val includeAlcohol = !state.minorThisSession && ctx.storeStatus.alcoholAllowed
     val search = ProductSearch(query, ctx, includeAlcohol)
-    val words = query.split(' ')
-    // "Lata", "gelada" aqui falam da embalagem do produto da tela, não de outro produto.
-    if (choosing && words.all { it in ADEGA_DETAIL_WORDS }) return askAgain(state, ctx)
     val wantsCatalog = search.found.isEmpty() && words.all { it in CATALOG_WORDS }
     if (search.found.isEmpty() && !wantsCatalog) {
         if (number != null || words.all { it in SMALL_TALK }) return null

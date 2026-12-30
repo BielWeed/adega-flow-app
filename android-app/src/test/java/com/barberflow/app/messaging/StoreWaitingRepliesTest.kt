@@ -720,6 +720,17 @@ class StoreWaitingRepliesTest : OwnerNoticeHarness() {
         assertEquals("LOOP", bindings.get(chat)!!.attentionReason)
     }
 
+    /** Palavra que não existe no cardápio é procurada e pesa menos que "???", mas também para e também toca. */
+    @Test fun `giving up on unknown product names rings the owner too`() = runBlocking {
+        say(chat, "Oi")
+        for (minute in 1L..4L) clientSays("n$minute", "xyz", minute)
+        assertNull("ainda está atendendo", posted())
+        clientSays("n5", "xyz", 5)
+        assertEquals("HANDOFF", step())
+        assertEquals("LOOP", bindings.get(chat)!!.attentionReason)
+        assertTrue("o celular toca", rings(requireNotNull(posted())))
+    }
+
     @Test fun `giving up on a customer rings the owner with the hour the robot returns and no give back button`() = runBlocking {
         giveUp()
         val notification = requireNotNull(posted())

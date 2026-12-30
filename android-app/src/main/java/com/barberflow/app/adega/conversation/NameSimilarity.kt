@@ -81,7 +81,10 @@ fun findByName(
     // "Sem X" filtra antes de tudo: sem nenhum item escrito assim, nada mais serve (alergia, álcool).
     val allowed = items.filter { item -> without.all(item::saysWithout) }
     if (allowed.isEmpty() || (words.isEmpty() && without.isEmpty())) return NameMatch.None
-    if (words.isEmpty()) return single(allowed) ?: NameMatch.Related(allowed.map { it.entry.id })
+    val details = detailWords.flatMap(::tokens).toSet()
+    // "Sem gás 500 ml": o tamanho não é nome de nada, quem decide é o "sem".
+    val onlySize = without.isNotEmpty() && words.all { it in details || it.all(Char::isDigit) }
+    if (words.isEmpty() || onlySize) return single(allowed) ?: NameMatch.Related(allowed.map { it.entry.id })
     // Com "sem", palavra que só está na descrição não vale: "sem glúten/lactose" acharia o bolo que "contém lactose".
     val found = Search(allowed, joinSplitWords(words, items), detailWords, namesOnly = without.isNotEmpty()).run()
     return if (found is NameMatch.Type && without.isNotEmpty() && found.ids.size == 1) NameMatch.Clear(found.ids[0]) else found
