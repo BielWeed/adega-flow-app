@@ -215,7 +215,7 @@ internal fun normalizeCommand(text: String): String =
 private fun stripCommandPunctuation(normalized: String): String =
     normalized.trimEnd { it in "?!.,;:" }.trim()
 
-private fun stripCommandDecorators(normalized: String): String =
+internal fun stripCommandDecorators(normalized: String): String =
     normalized.trim { !it.isLetterOrDigit() }
 
 internal fun isApagarCommand(normalized: String): Boolean =

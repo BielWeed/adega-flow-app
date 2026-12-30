@@ -1196,7 +1196,13 @@ class OrderStateMachine(
         if (isBackCommand(normalized)) {
             return backFromTemperature(state, productId, includeAlcohol, ctx)
         }
-        val choice = parseMenuNumber(input.text) ?: return nameOrInvalid(state, input, ctx)
+        // A palavra da própria opção vale o número dela.
+        val written = when (stripCommandDecorators(normalized)) {
+            "gelada", "gelado" -> state.menu.indexOf("temp:${Temperature.COLD.name}")
+            "natural" -> state.menu.indexOf("temp:${Temperature.NATURAL.name}")
+            else -> -1
+        }.takeIf { it >= 0 }?.plus(1)
+        val choice = written ?: parseMenuNumber(input.text) ?: return nameOrInvalid(state, input, ctx)
         val token = state.menu.getOrNull(choice - 1) ?: return nameOrInvalid(state, input, ctx)
         if (token == BACK_TOKEN) {
             return backFromTemperature(state, productId, includeAlcohol, ctx)

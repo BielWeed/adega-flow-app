@@ -118,6 +118,19 @@ class RobotTextNeverLooksLikeMediaTest {
         }
         add(OrderReply.CartSummary("Adicionei *2x Heineken*.", cart))
         add(OrderReply.CartEmptied("Heineken", categories))
+        for (notice in listOf(
+            SearchNotice.Confirm("Heineken lata", exact = true),
+            SearchNotice.Confirm("Heineken lata", exact = false),
+            SearchNotice.Several,
+            SearchNotice.Maybe,
+            SearchNotice.NotFound,
+            SearchNotice.OutOfStock("Heineken lata"),
+            SearchNotice.OutOfStock(null),
+            SearchNotice.AlcoholForMinor,
+            SearchNotice.AlcoholOutOfHours,
+        )) {
+            add(OrderReply.WithSearchNotice(notice, OrderReply.ChooseProduct("Cervejas", offers, hasBack = true, fromSearch = true)))
+        }
         add(OrderReply.AskQuantity("Heineken 350 ml"))
         add(OrderReply.AskQuantity("Heineken · Fardo com 12 · Gelada", unitPriceCents = 6990L))
         add(OrderReply.AskQuantity("Heineken · Fardo com 12 · Gelada", unitPriceCents = 6990L, remainingStock = 4))

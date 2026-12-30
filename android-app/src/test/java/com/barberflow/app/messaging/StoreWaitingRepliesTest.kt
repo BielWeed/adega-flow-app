@@ -698,9 +698,9 @@ class StoreWaitingRepliesTest : OwnerNoticeHarness() {
         // Três respostas que o robô não entende seguidas: o robô avisa e passa a conversa para a loja SEM ser um pedido.
         say(chat, "Oi")
         val before = sent().size
-        clientSays("l1", "xyz", 1)
-        clientSays("l2", "xyz", 2)
-        clientSays("l3", "xyz", 3)
+        clientSays("l1", "???", 1)
+        clientSays("l2", "???", 2)
+        clientSays("l3", "???", 3)
         assertTrue("o robô respondeu ao cliente antes de parar", sent().size > before)
         assertTrue(sent().last().startsWith("Desculpa, não estou conseguindo te entender. Já avisei a *Adega do Zé*"))
         assertTrue(bindings.get(chat)!!.attentionReason != "HUMAN")
@@ -712,10 +712,10 @@ class StoreWaitingRepliesTest : OwnerNoticeHarness() {
     /** Três respostas que o robô não entende, nos minutos 1, 2 e 3 (o robô para às 21:03). */
     private suspend fun giveUp() {
         say(chat, "Oi")
-        clientSays("l1", "xyz", 1)
-        clientSays("l2", "xyz", 2)
+        clientSays("l1", "???", 1)
+        clientSays("l2", "???", 2)
         assertNull("duas não bastam", posted())
-        clientSays("l3", "xyz", 3)
+        clientSays("l3", "???", 3)
         assertEquals("HANDOFF", step())
         assertEquals("LOOP", bindings.get(chat)!!.attentionReason)
     }
@@ -776,9 +776,9 @@ class StoreWaitingRepliesTest : OwnerNoticeHarness() {
         clientSays("back", "oi", 63)
         assertEquals("MAIN_MENU", step())
         assertNull("o robô voltou: o aviso sai", posted())
-        clientSays("m1", "xyz", 64)
-        clientSays("m2", "xyz", 65)
-        clientSays("m3", "xyz", 66)
+        clientSays("m1", "???", 64)
+        clientSays("m2", "???", 65)
+        clientSays("m3", "???", 66)
         assertEquals("HANDOFF", step())
         assertTrue(rings(posted()))
         assertTrue(posted()!!.bigText().endsWith("às 23:06."))
@@ -802,13 +802,13 @@ class StoreWaitingRepliesTest : OwnerNoticeHarness() {
 
     @Test fun `alternating atendente and zero with nonsense also rings when the robot finally stops`() = runBlocking {
         say(chat, "Oi")
-        clientSays("n1", "xyz", 1)
-        clientSays("n2", "xyz", 2)
+        clientSays("n1", "???", 1)
+        clientSays("n2", "???", 2)
         clientSays("ask", "atendente", 3)
         clientSays("zero", "0", 4)
         assertNull(posted())
         // Mais de 30 min do toque do "atendente" e ainda dentro dos 30 min da conversa, que senão recomeçaria do menu.
-        clientSays("n3", "xyz", 34)
+        clientSays("n3", "???", 34)
         assertTrue("o contador do vínculo pausou a conversa", bindings.get(chat)!!.paused)
         assertTrue(rings(posted()))
         assertEquals("O robô não entendeu as últimas mensagens e parou. Ele volta sozinho às 22:34.", posted()!!.bigText())

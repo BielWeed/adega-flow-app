@@ -466,6 +466,11 @@ object NameSimilarityCases {
         one("sem glúten nem lactose", ExpectedNameMatch.Clear("Torta"), dish("Bolo", "Sem glúten"), dish("Torta", "Sem glúten, sem lactose")),
         one("sem leite de vaca e ovo", ExpectedNameMatch.None, dish("Bolo", "sem leite, leva ovo")),
         one("bolo sem glúten e quero coca", ExpectedNameMatch.MaybeContaining("Bolo"), dish("Bolo", "Sem glúten"), dish("Coca", "sem gelo")),
+        one("sem glúten/lactose", ExpectedNameMatch.None, dish("Bolo", "Sem glúten, contém lactose")),
+        one("sem glúten lactose", ExpectedNameMatch.None, dish("Bolo", "Sem glúten, contém lactose")),
+        one("sem glúten. lactose", ExpectedNameMatch.None, dish("Bolo", "Sem glúten, contém lactose")),
+        one("sem glúten, por favor, e lactose", ExpectedNameMatch.None, dish("Bolo", "Sem glúten, contém lactose")),
+        one("heineken sem álcool", ExpectedNameMatch.Clear("Heineken 0.0"), dish("Heineken 0.0", group = "Sem álcool"), dish("Heineken", group = "Cervejas")),
         // "Sem" na categoria vale para os itens dela, mas só quando ela é toda assim.
         one("cerveja sem álcool", ExpectedNameMatch.Clear("Heineken 0.0"), dish("Heineken 0.0", group = "Cervejas sem álcool"), dish("Skol", group = "Cervejas")),
         one("cerveja sem álcool", ExpectedNameMatch.None, dish("Skol", group = "Cervejas com e sem álcool")),

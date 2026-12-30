@@ -58,7 +58,9 @@ fun searchProductByName(
     val groups = categories.associate { it.id to it.name }
     val names = labelWords(products.map { it.name } + groups.values)
     fun labelTexts(id: String) = labelsByProduct[id].orEmpty().map { label ->
-        recognizedQuery(label).split(' ').filterNot { it in names }.joinToString(" ")
+        // O que vem depois de "sem" fica: "Sem gás 500 ml" não pode virar "sem 500 ml".
+        val words = recognizedQuery(label).split(' ')
+        words.filterIndexed { i, word -> word !in names || words.getOrNull(i - 1) == "sem" }.joinToString(" ")
     }
     return findByName(
         text = text,

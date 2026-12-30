@@ -15,8 +15,8 @@ private const val SEARCH_PREFIX = "busca:"
 /** Buscas seguidas sem o cliente escolher número: não achar pesa 2, achar pesa 1. Passou disso, é provável outro robô. */
 private const val MAX_SEARCH_WEIGHT = 8
 
-/** Número curto é erro de opção; a partir daqui pode ser marca ("51"). */
-private const val MIN_BRAND_NUMBER = 10
+/** As listas vão até 12 (nove itens, "Ver mais", "Ver anteriores" e voltar): até aí é opção errada; depois pode ser marca ("51"). */
+private const val MIN_BRAND_NUMBER = 13
 
 private val CATALOG_WORDS = setOf("produto", "produtos", "cardapio", "catalogo", "pedido", "pedir", "fazer", "comprar", "categorias")
 private val SMALL_TALK = setOf(
@@ -94,8 +94,10 @@ internal fun searchByName(state: OrderConversationState, input: OrderInput, ctx:
     val choosing = state.step in CHOICE_STEPS
     if (choosing && isClearYes(input.text)) return askAgain(state, ctx)
     val number = parseMenuNumber(input.text)
-    if (number != null && number < MIN_BRAND_NUMBER) return null
+    if (number != null && (choosing || number < MIN_BRAND_NUMBER)) return null
     val query = withoutSmallTalk(recognizedProductQuery(input.text), ctx)
+    // Só palavra de apoio ("quero gelada") fala do produto da tela.
+    if (choosing && query.isEmpty() && recognizedQuery(input.text).isNotEmpty()) return askAgain(state, ctx)
     val categoryId = SEARCH_PREFIX + query
     if (query.isEmpty() || (state.step == OrderStep.PRODUCT && state.categoryId == categoryId)) return null
 
@@ -137,7 +139,7 @@ private fun withoutSmallTalk(query: String, ctx: OrderTurnContext): String {
 }
 
 /**
- * "Sim", "lata" ou o mesmo nome na tela de embalagem ou temperatura: não escolhe pelo cliente nem é erro; a pergunta volta.
+ * "Sim", "lata", "quero gelada" ou o mesmo nome na tela de embalagem ou temperatura: não escolhe pelo cliente nem é erro; a pergunta volta.
  * Conta como busca sem número.
  */
 private fun askAgain(state: OrderConversationState, ctx: OrderTurnContext): OrderDecision.Reply {

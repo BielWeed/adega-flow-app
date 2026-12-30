@@ -1571,7 +1571,7 @@ class LocalDataTransferTest {
             now = { preNow },
             conversationEngine = adegaRoomEngine(),
         )
-        for ((idx, body) in listOf("oi", "xyz", "abc", "qqq").withIndex()) {
+        for ((idx, body) in listOf("oi", "??", "???", "????").withIndex()) {
             preNow += 1_000L
             assertEquals(
                 SendResult.Sent,

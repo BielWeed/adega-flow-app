@@ -108,6 +108,9 @@ class ProductSearchTurnTest {
         assertEquals(1, reply(menu, "bom dia").next.invalidCount)
         assertEquals(1, reply(menu, "7").next.invalidCount)
         assertEquals(1, reply(menu, "77").next.invalidCount)
+        // Número que alguma lista usa nunca é procurado, mesmo com produto que o traz no nome.
+        val twelve = withProducts { if (it.id == "p-carvao") it.copy(name = "Carvão 12") else it }
+        for (number in listOf("10", "11", "12")) assertEquals(1, reply(menu, number, twelve).next.invalidCount)
         assertEquals(OrderStep.CATEGORY, reply(menu, "quero ver os produtos").next.step)
     }
 
@@ -142,6 +145,20 @@ class ProductSearchTurnTest {
     }
 
     @Test
+    fun `cold or natural can be written with the word of the option`() {
+        val screen = openTemperatures(menu, fx.context(), "p-heineken", "v-heineken-fardo").next
+        for ((word, wanted) in listOf("gelada" to Temperature.COLD, "Gelada!" to Temperature.COLD, "natural" to Temperature.NATURAL)) {
+            val chosen = reply(screen, word).next
+            assertEquals(word, OrderStep.QUANTITY, chosen.step)
+            assertEquals(word, wanted, chosen.selectedTemperature)
+        }
+        for (word in listOf("quero gelada", "gelada ou natural", "12")) {
+            assertEquals(word, OrderStep.TEMPERATURE, reply(screen, word).next.step)
+        }
+        assertEquals(0, reply(screen, "quero gelada").next.invalidCount)
+    }
+
+    @Test
     fun `packaging text and greetings do not hide the product`() {
         val water = Product(id = "p-agua", categoryId = "cat-refris", name = "Água mineral", isAlcoholic = false, temperatureApplies = false)
         val catalog = fx.catalog.copy(
@@ -153,6 +170,12 @@ class ProductSearchTurnTest {
         val still = reply(menu, "água sem gás", ctx)
         assertEquals("p-agua", still.next.selectedProductId)
         assertSays(still, "Sem gás 500 ml", "Com gás 500 ml")
+        // Outro produto com "gás" no nome não apaga o "sem gás" da embalagem.
+        val rival = catalog.copy(
+            products = catalog.products + water.copy(id = "p-perrier", name = "Água com gás Perrier"),
+            variants = catalog.variants + ProductVariant("v-perrier", "p-perrier", "750 ml", 900L, null),
+        )
+        assertEquals("p-agua", reply(menu, "água sem gás", fx.context(catalog = rival)).next.selectedProductId)
         // "Com gás" é só embalagem: a água tônica continua na lista.
         assertEquals(setOf("prod:p-agua", "prod:p-tonica", "back"), reply(menu, "água com gás", ctx).next.menu.toSet())
         assertSays(reply(menu, "boa noite, tem cerveja?", fx.context(storeStatus = fx.cutoffStatus)), "não vende bebida alcoólica neste horário")

@@ -82,7 +82,8 @@ fun findByName(
     val allowed = items.filter { item -> without.all(item::saysWithout) }
     if (allowed.isEmpty() || (words.isEmpty() && without.isEmpty())) return NameMatch.None
     if (words.isEmpty()) return single(allowed) ?: NameMatch.Related(allowed.map { it.entry.id })
-    val found = Search(allowed, joinSplitWords(words, items), detailWords).run()
+    // Com "sem", palavra que só está na descrição não vale: "sem glúten/lactose" acharia o bolo que "contém lactose".
+    val found = Search(allowed, joinSplitWords(words, items), detailWords, namesOnly = without.isNotEmpty()).run()
     return if (found is NameMatch.Type && without.isNotEmpty() && found.ids.size == 1) NameMatch.Clear(found.ids[0]) else found
 }
 
@@ -171,7 +172,7 @@ private class Item(val entry: NameEntry, synonyms: Synonyms) {
 
     /** "Cervejas sem álcool" vale para todos dela; "Cervejas com e sem álcool" e "Sucos e cervejas sem álcool" não garantem nada. */
     private val groupClause = synonyms.apply(content(groupTokens)).takeIf {
-        topics.size == 1 && "com" !in groupTokens && groupTokens.getOrNull(groupTokens.indexOf(WITHOUT) - 1) !in LIST_LINKS
+        topics.size <= 1 && "com" !in groupTokens && groupTokens.getOrNull(groupTokens.indexOf(WITHOUT) - 1) !in LIST_LINKS
     }.orEmpty()
 
     fun saysWithout(word: String): Boolean = (clauses + listOf(whole, groupClause)).any { clause ->
@@ -204,7 +205,7 @@ private fun joinSplitWords(words: List<String>, items: List<Item>): List<String>
     return out
 }
 
-private class Search(private val items: List<Item>, words: List<String>, detailWords: Set<String>) {
+private class Search(private val items: List<Item>, words: List<String>, detailWords: Set<String>, private val namesOnly: Boolean) {
     private val details = detailWords.flatMap(::tokens).toSet()
     private val optional: List<String>
     private val required: List<String>
@@ -245,7 +246,7 @@ private class Search(private val items: List<Item>, words: List<String>, detailW
         val exact get() = levels.all { it == Level.STRONG }
         val sure get() = levels.all { it >= Level.KIN }
         val isWholeName get() = item.whole.map(::singular) == required.map(::singular)
-        val related get() = required.indices.all { levels[it] >= Level.KIN || item.inExtras(required[it]) } &&
+        val related get() = !namesOnly && required.indices.all { levels[it] >= Level.KIN || item.inExtras(required[it]) } &&
             required.any { item.inExtras(it) }
         val points get() = levels.sumOf { it.ordinal }
     }

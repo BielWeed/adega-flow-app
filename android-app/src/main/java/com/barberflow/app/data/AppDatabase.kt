@@ -61,6 +61,7 @@ data class OutboxEntity(
     val deduplicationKey: String,
     val state: String = "PENDING",
     val attempts: Int = 0,
+    /** Em `PENDING`, quando tentar de novo; em `SENT`, a hora do envio (ver `recordOutboxSentAt`). */
     @ColumnInfo(defaultValue = "0") val nextAttemptAt: Long = 0,
 )
 
