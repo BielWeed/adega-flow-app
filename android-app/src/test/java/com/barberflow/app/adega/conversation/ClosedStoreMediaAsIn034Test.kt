@@ -133,7 +133,10 @@ class ClosedStoreMediaAsIn034Test {
                 "Faz um tempinho desde nossa última mensagem, então recomeçamos seu atendimento.",
             "*Oi, " to "*Olá, ",
             "Que bom te ver por aqui." to "Que bom ter você por aqui.",
-            "Como posso ajudar?" to "Como podemos ajudar?",
+            "O que você deseja?" to "Como podemos ajudar?",
+            "*Ver produtos*" to "*Fazer pedido*",
+            "Ver outros produtos" to "Voltar aos produtos",
+            "Escolha uma categoria ou escreva o nome do produto:" to "Escolha uma categoria:",
             "*Opa, não peguei seu nome.*" to "*Não consegui identificar seu nome.*",
             "Manda só o seu *nome*?" to "Por favor, me diga apenas o seu *nome* para continuarmos.",
             "*Opa, não entendi a quantidade.*" to "*Não entendi a quantidade.*",
@@ -165,6 +168,9 @@ class ClosedStoreMediaAsIn034Test {
 
         /** Linhas que a 0.4.55 acrescentou à tela de quantidade (antes a única saída escrita era o 0, que esvazia o carrinho). */
         private val BACK_LINES_0455 = listOf(
+            // 0.4.56: o convite para escrever o nome do produto.
+            "\nOu só escreva o produto que você quer, que a gente verifica.",
+            "\nOu só escreva o nome do produto.",
             "\nPra trocar o item, mande *voltar*.",
             "\nPra deixar como está, mande *voltar*.",
             "\nSe mudou de ideia, mande *voltar*.",

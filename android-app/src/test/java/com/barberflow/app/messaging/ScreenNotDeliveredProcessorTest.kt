@@ -178,7 +178,7 @@ class ScreenNotDeliveredProcessorTest : OwnerNoticeHarness() {
         fake.sent.clear()
         greetingAndAudioTogether(fake)
         assertEquals("só a resposta do áudio sai: ${sent()}", 1, sent().size)
-        assertTrue(sent().single(), sent().single().contains("Fazer pedido"))
+        assertTrue(sent().single(), sent().single().contains("Ver produtos"))
         deliver("g3", "1")
         assertEquals("CATEGORY", step())
     }
@@ -188,7 +188,7 @@ class ScreenNotDeliveredProcessorTest : OwnerNoticeHarness() {
         fake.sent.clear()
         deliver("g3", "1")
         assertEquals("MAIN_MENU", step())
-        assertTrue(sent().single(), sent().single().contains("Como posso ajudar?"))
+        assertTrue(sent().single(), sent().single().contains("O que você deseja?"))
     }
 
     @Test fun `a whole order on the normal path keeps one message per client message`() = runBlocking<Unit> {

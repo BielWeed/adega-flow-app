@@ -74,7 +74,7 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
             } else {
                 "*Oi, $safeName!* Que bom te ver por aqui.${suffix(" 🍻")}"
             }
-            joinBlocks(intro, "Como posso ajudar?", options(reply))
+            joinBlocks(intro, "O que você deseja?", options(reply))
         }
 
         is OrderReply.ChooseCategory -> {
@@ -345,6 +345,14 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
             format(reply.inner),
         )
 
+        is OrderReply.WithSearchNotice -> {
+            // A pergunta já diz o produto: o título da tela de dentro repetiria.
+            val asksWhich = reply.notice is SearchNotice.Confirm ||
+                reply.notice == SearchNotice.Several || reply.notice == SearchNotice.Maybe
+            val listOnly = asksWhich && (reply.inner is OrderReply.ChooseProduct || reply.inner is OrderReply.ChooseVariant)
+            joinBlocks(searchNoticeText(reply.notice), if (listOnly) options(reply.inner) else format(reply.inner))
+        }
+
         is OrderReply.OrderStatusReply -> formatOrderStatus(reply)
 
         OrderReply.OrderStatusNone -> joinBlocks(
@@ -442,7 +450,11 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
                 reply.offers.map(::offerMenuLine),
                 hasMore = reply.hasMore,
                 hasPrevious = reply.hasPrevious,
-                backLabel = if (reply.hasBack) BACK_TO_CATEGORIES_LABEL else null,
+                backLabel = when {
+                    !reply.hasBack -> null
+                    reply.fromSearch -> BACK_TO_PRODUCTS_LABEL
+                    else -> BACK_TO_CATEGORIES_LABEL
+                },
             ),
             FOOTER_ITEM_WITH_MENU,
         )
@@ -484,7 +496,7 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
             )
             val categoriesBlock = if (reply.categoriesFrom4.isNotEmpty()) {
                 joinBands(
-                    "*Mais alguma coisa?* Escolha uma categoria:",
+                    "*Mais alguma coisa?* Escolha uma categoria ou escreva o nome do produto:",
                     numberedLines(
                         reply.categoriesFrom4,
                         startIndex = 4,
@@ -638,6 +650,7 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
         is OrderReply.AlcoholCutoffMidOrder -> reply.next?.let(::options).orEmpty()
         is OrderReply.OpenOrdersLimit -> OPEN_ORDERS_LIMIT_OPTIONS
         is OrderReply.WithOpenOrderNotice -> options(reply.inner)
+        is OrderReply.WithSearchNotice -> options(reply.inner)
 
         is OrderReply.OrderStatusReply -> statusHint(reply)
         OrderReply.OrderStatusNone -> MAIN_MENU_OPTIONS
@@ -1158,6 +1171,18 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
         }
     }
 
+    private fun searchNoticeText(notice: SearchNotice): String = when (notice) {
+        is SearchNotice.Confirm ->
+            if (notice.exact) "Achei: *${safe(notice.product)}*. É esse?" else "Você quis dizer *${safe(notice.product)}*?"
+        SearchNotice.Several -> "Temos mais de um. Qual você quer?"
+        SearchNotice.Maybe -> "Não entendi bem. É uma dessas opções?"
+        SearchNotice.NotFound -> "Não achei esse produto por aqui."
+        is SearchNotice.OutOfStock ->
+            notice.name?.let { "Estamos sem *${safe(it)}* agora." } ?: "Esses produtos estão em falta agora."
+        SearchNotice.AlcoholForMinor -> "Esse produto é só para maiores de 18 anos."
+        SearchNotice.AlcoholOutOfHours -> "A gente não vende bebida alcoólica neste horário."
+    }
+
     private fun bottleWord(quantity: Int): String = if (quantity == 1) "casco" else "cascos"
 
     companion object {
@@ -1168,14 +1193,15 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
         private const val OPEN_ORDERS_LIMIT_OPTIONS = "3️⃣ Ver meu pedido\n4️⃣ Falar com a loja\n0️⃣ Menu principal"
         private const val NO_ITEMS_HELP = "Se precisar de ajuda, responda *4* para falar com a loja."
         private const val BACK_TO_CATEGORIES_LABEL = "Voltar às categorias"
-        private const val BACK_TO_PRODUCTS_LABEL = "Voltar aos produtos"
+        private const val BACK_TO_PRODUCTS_LABEL = "Ver outros produtos"
         private const val BACK_TO_VARIANTS_LABEL = "Voltar às embalagens"
         private const val FOOTER_OPTION = "Responda com o *número* da opção."
         private const val FOOTER_OPTION_WITH_MENU = "Responda com o *número* da opção.\n0️⃣ Menu principal"
-        private const val FOOTER_CATEGORY_WITH_MENU = "Responda com o *número* da categoria.\n0️⃣ Menu principal"
+        private const val FOOTER_CATEGORY_WITH_MENU = "Responda com o *número* da categoria.\nOu só escreva o nome do produto.\n0️⃣ Menu principal"
         private const val FOOTER_ITEM_WITH_MENU = "Responda com o *número* do item.\n0️⃣ Menu principal"
         private const val MAIN_MENU_OPTIONS =
-            "1️⃣ *Fazer pedido*\n2️⃣ *Repetir último pedido*\n3️⃣ *Meu pedido* (status)\n4️⃣ *Falar com a loja*\n\nResponda com o *número* da opção."
+            "1️⃣ *Ver produtos*\n2️⃣ *Repetir último pedido*\n3️⃣ *Meu pedido* (status)\n4️⃣ *Falar com a loja*\n\n" +
+                "Responda com o *número* da opção.\nOu só escreva o produto que você quer, que a gente verifica."
         private const val RESUME_HINT =
             "Seu carrinho continua salvo: responda com o *número* da opção para continuar ou *0* para o menu."
         private const val RESUME_HINT_NO_MENU =

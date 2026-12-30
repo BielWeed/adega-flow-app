@@ -173,11 +173,11 @@ class NumberedBackOptionTest {
         )
 
         val emojiText = withEmojis.format(vars.reply!!)
-        assertTrue(emojiText, emojiText.contains("\n\n5️⃣ ⬅️ Voltar aos produtos\n\n"))
+        assertTrue(emojiText, emojiText.contains("\n\n5️⃣ ⬅️ Ver outros produtos\n\n"))
         assertTrue(emojiText, emojiText.endsWith("0️⃣ Menu principal"))
 
         val plainText = plain.format(vars.reply!!)
-        assertTrue(plainText, plainText.contains("\n\n5️⃣ Voltar aos produtos\n\n"))
+        assertTrue(plainText, plainText.contains("\n\n5️⃣ Ver outros produtos\n\n"))
         assertFalse(plainText, plainText.contains("⬅️"))
 
         val backByNumber = send(vars.next, "5", c)
@@ -205,13 +205,13 @@ class NumberedBackOptionTest {
         assertEquals(OrderStep.VARIANT, vPage0.next.step)
         assertEquals("more", vPage0.next.menu[9])
         assertEquals("back", vPage0.next.menu[10])
-        assertTrue(withEmojis.format(vPage0.reply!!).contains("🔟 Ver mais\n*11.* ⬅️ Voltar aos produtos"))
+        assertTrue(withEmojis.format(vPage0.reply!!).contains("🔟 Ver mais\n*11.* ⬅️ Ver outros produtos"))
         assertEquals(OrderStep.PRODUCT, send(vPage0.next, "11", paginatedCtx).next.step)
 
         val vPage1 = send(vPage0.next, "10", paginatedCtx)
         assertEquals(OrderStep.VARIANT, vPage1.next.step)
         assertEquals(listOf("var:v-hnk-10", "var:v-hnk-11", "prev", "back"), vPage1.next.menu)
-        assertTrue(withEmojis.format(vPage1.reply!!).contains("3️⃣ Anteriores\n4️⃣ ⬅️ Voltar aos produtos"))
+        assertTrue(withEmojis.format(vPage1.reply!!).contains("3️⃣ Anteriores\n4️⃣ ⬅️ Ver outros produtos"))
         assertEquals(OrderStep.PRODUCT, send(vPage1.next, "4", paginatedCtx).next.step)
     }
 
@@ -242,16 +242,16 @@ class NumberedBackOptionTest {
         assertNull(multiBackByNumber.next.selectedVariantId)
         assertEquals(multiBackByWord, multiBackByNumber)
 
-        // 2) Produto com 1 embalagem à venda (Brahma) -> "⬅️ Voltar aos produtos" -> PRODUCT
+        // 2) Produto com 1 embalagem à venda (Brahma) -> "⬅️ Ver outros produtos" -> PRODUCT
         val tempsSingle = send(prods.next, "2", c)
         assertEquals(OrderStep.TEMPERATURE, tempsSingle.next.step)
         assertEquals(listOf("temp:COLD", "temp:NATURAL", "back"), tempsSingle.next.menu)
 
         val singleEmoji = withEmojis.format(tempsSingle.reply!!)
-        assertTrue(singleEmoji, singleEmoji.contains("\n\n3️⃣ ⬅️ Voltar aos produtos\n\n"))
+        assertTrue(singleEmoji, singleEmoji.contains("\n\n3️⃣ ⬅️ Ver outros produtos\n\n"))
         assertTrue(singleEmoji, singleEmoji.endsWith("0️⃣ Menu principal"))
         val singlePlain = plain.format(tempsSingle.reply!!)
-        assertTrue(singlePlain, singlePlain.contains("\n\n3️⃣ Voltar aos produtos\n\n"))
+        assertTrue(singlePlain, singlePlain.contains("\n\n3️⃣ Ver outros produtos\n\n"))
         assertFalse(singlePlain, singlePlain.contains("⬅️"))
 
         val singleBackByNumber = send(tempsSingle.next, "3", c)
@@ -299,7 +299,7 @@ class NumberedBackOptionTest {
         assertEquals(vars.next.menu, varInvalid.next.menu)
         assertFalse(varInvalid.menuRebuilt)
         val varRepeated = withEmojis.format(varInvalid.reply!!)
-        assertTrue(varRepeated, varRepeated.contains("5️⃣ ⬅️ Voltar aos produtos"))
+        assertTrue(varRepeated, varRepeated.contains("5️⃣ ⬅️ Ver outros produtos"))
         assertFalse(varRepeated, varRepeated.contains("Caixa"))
 
         val tempInvalid = send(temps.next, "abc", cWithNew)

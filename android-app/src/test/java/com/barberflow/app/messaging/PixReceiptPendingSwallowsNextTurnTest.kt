@@ -270,7 +270,7 @@ class PixReceiptPendingSwallowsNextTurnTest : OwnerNoticeHarness() {
     private suspend fun assertOnlyTheStatusWentOut() {
         assertEquals("saiu uma mensagem só: ${sent()}", 1, sent().size)
         assertTrue(sent().single(), sent().single().contains("#14"))
-        assertFalse(sent().single(), sent().single().contains("Fazer pedido"))
+        assertFalse(sent().single(), sent().single().contains("Ver produtos"))
         assertFalse(sent().single(), sent().single().contains("Recebi sua imagem"))
         fake.sent.clear()
         t += 5_000L
@@ -289,7 +289,7 @@ class PixReceiptPendingSwallowsNextTurnTest : OwnerNoticeHarness() {
         deliver(event("n1", "1", t))
         assertEquals(OrderStep.MAIN_MENU, state().step)
         assertEquals(1, sent().size)
-        assertTrue(sent().single(), sent().single().contains("Fazer pedido"))
+        assertTrue(sent().single(), sent().single().contains("Ver produtos"))
     }
 
     @Test fun `text and photo in one batch whose receipt never went out - 3 only shows the menu`() = runBlocking<Unit> {
@@ -301,7 +301,7 @@ class PixReceiptPendingSwallowsNextTurnTest : OwnerNoticeHarness() {
         deliver(event("n3", "3", t))
         assertEquals("CANCELLED", row("reply:f1")?.state)
         assertEquals(1, sent().size)
-        assertTrue(sent().single(), sent().single().contains("Fazer pedido"))
+        assertTrue(sent().single(), sent().single().contains("Ver produtos"))
     }
 
     @Test fun `text, photo and 3 in one batch - the status is answered`() = runBlocking<Unit> {

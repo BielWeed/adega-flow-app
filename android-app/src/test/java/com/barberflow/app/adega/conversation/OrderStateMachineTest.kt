@@ -495,7 +495,7 @@ class OrderStateMachineTest {
         val ctx = AdegaTestFixture.context()
         val s0 = startState().copy(step = OrderStep.MAIN_MENU)
 
-        val d1 = machine.handle(s0, OrderInput("xyz"), ctx) as OrderDecision.Reply
+        val d1 = machine.handle(s0, OrderInput("bom dia"), ctx) as OrderDecision.Reply
         assertEquals(OrderStep.MAIN_MENU, d1.next.step)
         assertEquals(1, d1.next.invalidCount)
         assertTrue(d1.unrecognizedInput)
@@ -507,7 +507,7 @@ class OrderStateMachineTest {
         assertTrue(d2.unrecognizedInput)
         assertTrue(d2.reply is OrderReply.InvalidInput)
 
-        val d3 = machine.handle(d2.next, OrderInput("bla"), ctx) as OrderDecision.Reply
+        val d3 = machine.handle(d2.next, OrderInput("9"), ctx) as OrderDecision.Reply
         assertEquals(OrderStep.HANDOFF, d3.next.step)
         assertEquals(OrderReply.LoopBreakerHandoff("Adega do Zé"), d3.reply)
         assertEquals(listOf(OrderEffect.MarkAttention(AttentionReason.LOOP)), d3.effects)
@@ -1130,7 +1130,7 @@ class OrderStateMachineTest {
             assertEquals(OrderStep.MAIN_MENU, backToMenu.next.step)
             assertEquals(OrderReply.MainMenu("Rafael", expired = false), backToMenu.reply)
             val menuText = formatter.format(backToMenu.reply!!)
-            assertTrue(menuText.contains("1️⃣ *Fazer pedido*"))
+            assertTrue(menuText.contains("1️⃣ *Ver produtos*"))
             assertTrue(menuText.contains("2️⃣ *Repetir último pedido*"))
             assertTrue(menuText.contains("3️⃣ *Meu pedido* (status)"))
             assertTrue(menuText.contains("4️⃣ *Falar com a loja*"))

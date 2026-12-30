@@ -35,8 +35,14 @@ internal val ADEGA_EQUIVALENTS: List<Set<String>> = listOf(
     setOf("refrigerante", "refri"),
 )
 
+/** O texto do cliente só com as palavras que a busca usa; vazio quando não há nome a procurar. */
+internal fun recognizedProductQuery(text: String): String = recognizedQuery(text, ADEGA_IGNORED_WORDS)
+
 /** Palavras do rótulo de uma embalagem que não dizem tamanho: ficam de fora. */
 private val LABEL_CONNECTORS = setOf("sem", "e", "de", "da", "do", "das", "dos", "com", "c", "p")
+
+private fun labelWords(texts: Collection<String>): Set<String> =
+    texts.flatMap { recognizedQuery(it).split(' ') }.toSet() - LABEL_CONNECTORS
 
 /**
  * Adaptador da Adega para [findByName]: nome, categoria e descrição do produto. Quem chama filtra antes o que não pode ser
@@ -48,12 +54,13 @@ fun searchProductByName(
     categories: List<Category>,
     packagingLabels: List<String> = emptyList(),
 ): NameMatch {
+    // "2 L + Gelo de Coco" é embalagem de um combo, mas "gelo" e "coco" são produtos: continuam valendo como nome.
     val groups = categories.associate { it.id to it.name }
     return findByName(
         text = text,
         entries = products.map { NameEntry(it.id, it.name, groups[it.categoryId].orEmpty(), listOf(it.description)) },
         ignoredWords = ADEGA_IGNORED_WORDS,
-        detailWords = ADEGA_DETAIL_WORDS + packagingLabels.flatMap { recognizedQuery(it).split(' ') } - LABEL_CONNECTORS,
+        detailWords = ADEGA_DETAIL_WORDS + (labelWords(packagingLabels) - labelWords(products.map { it.name } + groups.values)),
         equivalents = ADEGA_EQUIVALENTS,
     )
 }

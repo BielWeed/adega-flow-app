@@ -1,0 +1,216 @@
+package com.barberflow.app.adega.conversation
+
+import com.barberflow.app.adega.domain.MenuOffer
+import com.barberflow.app.adega.domain.OpenOrderPolicy
+import com.barberflow.app.adega.domain.Product
+
+/*
+ * O cliente escreveu o nome (ou o tipo) do produto em vez do número. Nada entra no carrinho aqui: a resposta é sempre uma
+ * lista numerada, e escolher nela é a confirmação. Desenho: docs/adega/busca-por-nome-0456.md.
+ */
+
+/** `categoryId` de uma lista que veio da busca; o resto são as palavras que a busca reconheceu. */
+private const val SEARCH_PREFIX = "busca:"
+
+/** Buscas seguidas sem o cliente escolher número: não achar pesa 2, achar pesa 1. Passou disso, é provável outro robô. */
+private const val MAX_SEARCH_WEIGHT = 8
+
+/** Número curto é erro de opção; a partir daqui pode ser marca ("51"). */
+private const val MIN_BRAND_NUMBER = 10
+
+private val CATALOG_WORDS = setOf("produto", "produtos", "cardapio", "catalogo", "pedido", "pedir", "fazer", "comprar", "categorias")
+private val SMALL_TALK = setOf(
+    "oi", "ola", "opa", "bom", "boa", "dia", "tarde", "noite", "tudo", "bem", "obrigado", "obrigada", "valeu",
+    "ok", "blz", "beleza", "certo", "sim", "nao", "tchau",
+)
+
+/** Aviso no topo da tela aberta pela busca. */
+sealed interface SearchNotice {
+    /** Achou um produto; [exact] falso = estava escrito diferente. */
+    data class Confirm(val product: String, val exact: Boolean) : SearchNotice
+    data object Several : SearchNotice
+    data object Maybe : SearchNotice
+    data object NotFound : SearchNotice
+
+    /** Existe, mas nada está à venda agora. [name] nulo = eram vários. */
+    data class OutOfStock(val name: String?) : SearchNotice
+    data object AlcoholForMinor : SearchNotice
+    data object AlcoholOutOfHours : SearchNotice
+}
+
+/** Lista de produtos na tela: a de uma categoria da loja ou a de uma busca, refeita do catálogo de agora. */
+internal class ProductList(val title: String, val offers: List<MenuOffer>)
+
+internal fun isSearchList(categoryId: String?): Boolean = categoryId?.startsWith(SEARCH_PREFIX) == true
+
+internal fun productList(ctx: OrderTurnContext, categoryId: String, includeAlcohol: Boolean): ProductList? {
+    if (isSearchList(categoryId)) {
+        val search = ProductSearch(categoryId.removePrefix(SEARCH_PREFIX), ctx, includeAlcohol)
+        return ProductList((search.match as? NameMatch.Type)?.group ?: "Produtos", search.sellable.flatten())
+    }
+    return ctx.catalog.category(categoryId)?.let { ProductList(it.name, ctx.catalog.offersInCategory(categoryId, includeAlcohol)) }
+}
+
+private class ProductSearch(query: String, ctx: OrderTurnContext, includeAlcohol: Boolean) {
+    val match: NameMatch
+
+    /** O que casou e existe no cardápio, mesmo em falta ou proibido para este cliente agora. */
+    val found: List<Product>
+    val allowed: List<Product>
+
+    /** Ofertas à venda, um grupo por produto. */
+    val sellable: List<List<MenuOffer>>
+
+    init {
+        val catalog = ctx.catalog
+        val offers = catalog.offers(includeAlcohol = true).groupBy { it.product.id }
+        val active = catalog.products.filter { it.active && catalog.category(it.categoryId)?.active == true }.associateBy { it.id }
+        val ordered = offers.keys.mapNotNull(active::get) + active.values.filter { it.id !in offers }
+        val labels = catalog.variants.filter { it.active }.map { it.label }
+        val result = searchProductByName(query, ordered, catalog.categories, labels)
+        val ids = when (result) {
+            is NameMatch.Clear -> listOf(result.id)
+            is NameMatch.Several -> result.ids
+            is NameMatch.Maybe -> result.ids
+            is NameMatch.Type -> result.ids
+            is NameMatch.Related -> result.ids
+            NameMatch.None -> emptyList()
+        }
+        match = result
+        found = ids.mapNotNull(active::get)
+        allowed = found.filter { includeAlcohol || !it.isAlcoholic }
+        sellable = allowed.mapNotNull { offers[it.id] }
+    }
+}
+
+/**
+ * Resposta para quem escreveu um nome nas telas de menu, categorias, produtos, embalagens e carrinho. `null` = não é nome de
+ * produto (saudação, número de opção, texto longo, link, a mesma busca de novo): vale o "não entendi" de sempre.
+ */
+internal fun searchByName(state: OrderConversationState, input: OrderInput, ctx: OrderTurnContext): OrderDecision.Reply? {
+    val number = parseMenuNumber(input.text)
+    if (number != null && number < MIN_BRAND_NUMBER) return null
+    val query = recognizedProductQuery(input.text)
+    val categoryId = SEARCH_PREFIX + query
+    if (query.isEmpty() || (state.step == OrderStep.PRODUCT && state.categoryId == categoryId)) return null
+
+    val includeAlcohol = !state.minorThisSession && ctx.storeStatus.alcoholAllowed
+    val search = ProductSearch(query, ctx, includeAlcohol)
+    val words = query.split(' ')
+    val wantsCatalog = search.found.isEmpty() && words.all { it in CATALOG_WORDS }
+    if (search.found.isEmpty() && !wantsCatalog) {
+        // Na tela de embalagens, nome desconhecido não tira o cliente do produto que ele já escolheu.
+        if (number != null || state.step == OrderStep.VARIANT || words.all { it in SMALL_TALK }) return null
+    }
+    val onlyId = search.sellable.singleOrNull()?.first()?.product?.id
+    if (state.step == OrderStep.VARIANT && onlyId == state.selectedProductId) return null
+
+    val weight = state.softErrorCount + if (search.found.isEmpty()) 2 else 1
+    if (weight > MAX_SEARCH_WEIGHT) return loopBreaker(state, ctx)
+
+    val fromMainMenu = state.step == OrderStep.MAIN_MENU
+    val blocked = if (fromMainMenu) newOrderBlocked(state, ctx) else null
+    val shown = when {
+        blocked != null -> blocked
+        fromMainMenu -> withOpenOrderNotice(searchScreen(state.forNewOrder(), ctx, search, categoryId, wantsCatalog), ctx)
+        else -> searchScreen(state, ctx, search, categoryId, wantsCatalog)
+    }
+    if (shown.next.step == OrderStep.HANDOFF) return shown
+    // Só escolher um número zera a contagem: outro robô que escreve nomes também tem de parar.
+    return shown.copy(
+        next = shown.next.copy(invalidCount = state.invalidCount, softErrorCount = weight, mediaCount = 0),
+    ).let { if (it.next.step == state.step && it.next.menu == state.menu) it else it.asRebuiltMenu() }
+}
+
+private fun searchScreen(
+    state: OrderConversationState,
+    ctx: OrderTurnContext,
+    search: ProductSearch,
+    categoryId: String,
+    wantsCatalog: Boolean,
+): OrderDecision.Reply {
+    val maybe = search.match is NameMatch.Maybe
+    val only = search.sellable.singleOrNull()
+    return when {
+        wantsCatalog -> openCatalogOrCart(state, ctx)
+        only != null -> {
+            val product = only.first().product
+            val exact = !maybe && (search.match as? NameMatch.Clear)?.exact != false
+            // Uma opção só iria direto para a quantidade: a lista de um item é a pergunta "é esse?".
+            val screen = if (only.size == 1) {
+                openProducts(state, ctx, categoryId = categoryId, page = 0)
+            } else {
+                advanceAfterProductChosen(state.copy(categoryId = product.categoryId), ctx, product.id, only)
+            }
+            screen.withNotice(SearchNotice.Confirm(product.name, exact))
+        }
+
+        search.sellable.isNotEmpty() -> {
+            val list = openProducts(state, ctx, categoryId = categoryId, page = 0)
+            when (search.match) {
+                is NameMatch.Maybe -> list.withNotice(SearchNotice.Maybe)
+                is NameMatch.Several -> list.withNotice(SearchNotice.Several)
+                else -> list
+            }
+        }
+
+        // O que só lembra o texto não autoriza dizer que "está em falta".
+        search.found.isEmpty() || maybe -> {
+            val screen = if (state.step == OrderStep.MAIN_MENU) openCategories(state, ctx, page = 0) else sameScreen(state, ctx)
+            screen.withNotice(SearchNotice.NotFound)
+        }
+
+        search.allowed.isEmpty() -> openCatalogOrCart(state, ctx).withNotice(
+            if (state.minorThisSession) SearchNotice.AlcoholForMinor else SearchNotice.AlcoholOutOfHours,
+        )
+
+        else -> {
+            val single = search.allowed.singleOrNull()
+            val name = single?.name ?: (search.match as? NameMatch.Type)?.group
+            // Em falta: mostra o resto da mesma categoria, que é o mais parecido.
+            val similar = single?.let { openProducts(state, ctx, categoryId = it.categoryId, page = 0) }
+                ?.takeIf { it.next.step == OrderStep.PRODUCT }
+            (similar ?: openCatalogOrCart(state, ctx)).withNotice(SearchNotice.OutOfStock(name))
+        }
+    }
+}
+
+/** Com itens, o carrinho: ele também lista as categorias e a lista sozinha não tem saída para ele. */
+private fun openCatalogOrCart(state: OrderConversationState, ctx: OrderTurnContext): OrderDecision.Reply =
+    if (state.cart.isEmpty()) openCategories(state, ctx, page = 0) else openCart(state, state.cart, ctx, feedback = "")
+
+/** Sem nada à venda a tela é o próprio aviso de "sem itens", e o da busca só atrapalha. */
+private fun OrderDecision.Reply.withNotice(notice: SearchNotice): OrderDecision.Reply =
+    if (next.step == OrderStep.MAIN_MENU || next.step == OrderStep.HANDOFF) {
+        this
+    } else {
+        copy(reply = reply?.let { OrderReply.WithSearchNotice(notice, it) })
+    }
+
+/** Número novo que já tem pedido em andamento não começa outro; `null` = pode. */
+internal fun newOrderBlocked(state: OrderConversationState, ctx: OrderTurnContext): OrderDecision.Reply? {
+    if (!ctx.isNewCustomer) return null
+    val counting = OpenOrderPolicy.countingOpenOrders(ctx.openOrders, ctx.now)
+    if (!OpenOrderPolicy.blocksNewOrder(ctx.isNewCustomer, counting.size)) return null
+    return OrderDecision.Reply(
+        next = state.copy(invalidCount = 0, mediaCount = 0, softErrorCount = 0, firstContact = false),
+        reply = OrderReply.OpenOrdersLimit(counting.first().orderNumber),
+    )
+}
+
+/** Pedido novo a partir do menu principal: nada do rascunho anterior sobra. */
+internal fun OrderConversationState.forNewOrder(): OrderConversationState = copy(
+    cart = emptyList(),
+    customerBringsDeposit = null,
+    neighborhoodId = null,
+    address = null,
+    addressLocked = false,
+    paymentMethod = null,
+    cashChangeForCents = null,
+    reviewedTotalCents = null,
+    priceUpdatePending = false,
+    firstContact = false,
+    invalidCount = 0,
+    mediaCount = 0,
+    softErrorCount = 0,
+)

@@ -60,7 +60,7 @@ class NameAndHumanCommandTest {
     @Test
     fun `the robot's own commands and menu words are never saved as the name`() {
         listOf(
-            "Reiniciar", "Voltar", "Menu", "Fazer pedido", "Repetir último pedido", "Meu pedido", "Acompanhar pedido",
+            "Reiniciar", "Voltar", "Menu", "Fazer pedido", "Ver produtos", "Repetir último pedido", "Meu pedido", "Acompanhar pedido",
             "Ver mais", "Anteriores", "Confirmar pedido", "Falar com o dono", "Falar", "Status",
         ).forEach(::assertNotAName)
     }

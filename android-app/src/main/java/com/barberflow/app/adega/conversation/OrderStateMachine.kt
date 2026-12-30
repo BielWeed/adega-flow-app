@@ -975,53 +975,27 @@ class OrderStateMachine(
     ): OrderDecision.Reply {
         val choice = parseMenuNumber(input.text)
         // Aviso NO COMEÇO: número novo que já tem pedido em andamento não abre cardápio nem "repetir"; fica no menu.
-        if ((choice == 1 || choice == 2) && ctx.isNewCustomer) {
-            val counting = OpenOrderPolicy.countingOpenOrders(ctx.openOrders, ctx.now)
-            if (OpenOrderPolicy.blocksNewOrder(ctx.isNewCustomer, counting.size)) {
-                return OrderDecision.Reply(
-                    next = state.copy(invalidCount = 0, mediaCount = 0, softErrorCount = 0, firstContact = false),
-                    reply = OrderReply.OpenOrdersLimit(counting.first().orderNumber),
-                )
-            }
-        }
+        if (choice == 1 || choice == 2) newOrderBlocked(state, ctx)?.let { return it }
         return when (choice) {
-            1 -> withOpenOrderNotice(
-                openCategories(
-                    state = state.copy(
-                        cart = emptyList(),
-                        customerBringsDeposit = null,
-                        neighborhoodId = null,
-                        address = null,
-                        addressLocked = false,
-                        paymentMethod = null,
-                        cashChangeForCents = null,
-                        reviewedTotalCents = null,
-                        priceUpdatePending = false,
-                        firstContact = false,
-                        invalidCount = 0,
-                        mediaCount = 0,
-                        softErrorCount = 0,
-                    ),
-                    ctx = ctx,
-                    page = 0,
-                ),
-                ctx,
-            )
-
+            1 -> withOpenOrderNotice(openCategories(state.forNewOrder(), ctx, page = 0), ctx)
             2 -> withOpenOrderNotice(OrderCheckout.startRepeatLastOrder(state, ctx), ctx)
             3 -> handleStatus(state, ctx)
             4 -> handoffHuman(state, ctx)
-            else -> invalidForCurrentStep(state, ctx)
+            else -> nameOrInvalid(state, input, ctx)
         }
     }
+
+    /** O que não é opção da tela pode ser o nome de um produto. */
+    private fun nameOrInvalid(state: OrderConversationState, input: OrderInput, ctx: OrderTurnContext): OrderDecision.Reply =
+        searchByName(state, input, ctx) ?: invalidForCurrentStep(state, ctx)
 
     private fun handleCategory(
         state: OrderConversationState,
         input: OrderInput,
         ctx: OrderTurnContext,
     ): OrderDecision.Reply {
-        val choice = parseMenuNumber(input.text) ?: return invalidForCurrentStep(state, ctx)
-        val token = state.menu.getOrNull(choice - 1) ?: return invalidForCurrentStep(state, ctx)
+        val choice = parseMenuNumber(input.text) ?: return nameOrInvalid(state, input, ctx)
+        val token = state.menu.getOrNull(choice - 1) ?: return nameOrInvalid(state, input, ctx)
         return when {
             token == "more" -> openCategories(state, ctx, page = state.page + 1).asPageChangeFrom(state)
             token == "prev" -> openCategories(state, ctx, page = (state.page - 1).coerceAtLeast(0)).asPageChangeFrom(state)
@@ -1084,8 +1058,8 @@ class OrderStateMachine(
         if (isBackCommand(normalized)) {
             return backFromProduct(state, ctx)
         }
-        val choice = parseMenuNumber(input.text) ?: return invalidForCurrentStep(state, ctx)
-        val token = state.menu.getOrNull(choice - 1) ?: return invalidForCurrentStep(state, ctx)
+        val choice = parseMenuNumber(input.text) ?: return nameOrInvalid(state, input, ctx)
+        val token = state.menu.getOrNull(choice - 1) ?: return nameOrInvalid(state, input, ctx)
         return when {
             token == BACK_TOKEN -> backFromProduct(state, ctx)
             token == "more" -> openProducts(state, ctx, categoryId = state.categoryId.orEmpty(), page = state.page + 1)
@@ -1150,8 +1124,8 @@ class OrderStateMachine(
         if (isBackCommand(normalized)) {
             return backFromVariant(state, productId, ctx)
         }
-        val choice = parseMenuNumber(input.text) ?: return invalidForCurrentStep(state, ctx)
-        val token = state.menu.getOrNull(choice - 1) ?: return invalidForCurrentStep(state, ctx)
+        val choice = parseMenuNumber(input.text) ?: return nameOrInvalid(state, input, ctx)
+        val token = state.menu.getOrNull(choice - 1) ?: return nameOrInvalid(state, input, ctx)
         return when {
             token == BACK_TOKEN -> backFromVariant(state, productId, ctx)
             token == "more" -> openVariants(state, ctx, productId = productId, page = state.page + 1)
@@ -1455,7 +1429,7 @@ class OrderStateMachine(
         if (textCommand == "anteriores" && "prev" in state.menu) {
             return openCart(state, state.cart, ctx, feedback = "", page = (state.page - 1).coerceAtLeast(0)).asPageChangeFrom(state)
         }
-        val choice = parseMenuNumber(input.text) ?: return invalidForCurrentStep(state, ctx)
+        val choice = parseMenuNumber(input.text) ?: return nameOrInvalid(state, input, ctx)
         return when {
             choice == 1 -> {
                 if (state.cart.isEmpty()) {
@@ -1566,7 +1540,7 @@ class OrderStateMachine(
             }
 
             choice >= 4 -> {
-                val token = state.menu.getOrNull(choice - 4) ?: return invalidForCurrentStep(state, ctx)
+                val token = state.menu.getOrNull(choice - 4) ?: return nameOrInvalid(state, input, ctx)
                 when {
                     token == "more" -> openCart(state, state.cart, ctx, feedback = "", page = state.page + 1)
                         .asPageChangeFrom(state)
@@ -2030,6 +2004,8 @@ internal fun latestOpenOrder(openOrders: List<Order>): Order? =
 internal fun withOpenOrderNotice(decision: OrderDecision.Reply, ctx: OrderTurnContext): OrderDecision.Reply {
     val reply = decision.reply ?: return decision
     val opensOrderFlow = reply is OrderReply.ChooseCategory ||
+        reply is OrderReply.WithSearchNotice ||
+        reply is OrderReply.ChooseProduct ||
         reply is OrderReply.RepeatNoHistory ||
         reply is OrderReply.CartSummary ||
         reply is OrderReply.CartEmptied ||
@@ -2128,13 +2104,12 @@ internal fun openProducts(
     outOfStockItem: String? = null,
 ): OrderDecision.Reply {
     val includeAlcohol = !state.minorThisSession && ctx.storeStatus.alcoholAllowed
-    val category = ctx.catalog.category(categoryId)
-    val allOffers = ctx.catalog.offersInCategory(categoryId, includeAlcohol = includeAlcohol)
-    if (category == null || allOffers.isEmpty()) {
+    val list = productList(ctx, categoryId, includeAlcohol)
+    if (list == null || list.offers.isEmpty()) {
         return openCategories(state, ctx, page = 0)
     }
 
-    val productGroups = allOffers.groupBy { it.product.id }.values.toList()
+    val productGroups = list.offers.groupBy { it.product.id }.values.toList()
     val pages = paginateMenuItems(productGroups)
     val effectivePage = page.coerceIn(0, pages.lastIndex)
     val pageGroups = pages[effectivePage]
@@ -2152,7 +2127,7 @@ internal fun openProducts(
             step = OrderStep.PRODUCT,
             menu = tokens,
             page = effectivePage,
-            categoryId = category.id,
+            categoryId = categoryId,
             selectedProductId = null,
             selectedVariantId = null,
             selectedTemperature = null,
@@ -2163,12 +2138,13 @@ internal fun openProducts(
             firstContact = false,
         ),
         reply = OrderReply.ChooseProduct(
-            categoryName = category.name,
+            categoryName = list.title,
             offers = pageGroups.map(::toProductOfferLine),
             outOfStockItem = outOfStockItem,
             hasMore = hasMore,
             hasPrevious = hasPrevious,
             hasBack = true,
+            fromSearch = isSearchList(categoryId),
         ),
     )
 }
@@ -2730,6 +2706,10 @@ private fun reprintCurrentList(state: OrderConversationState, ctx: OrderTurnCont
     )
 }
 
+/** A tela que o cliente já tem, com os mesmos números; refeita só se algum item dela deixou de valer. */
+internal fun sameScreen(state: OrderConversationState, ctx: OrderTurnContext): OrderDecision.Reply =
+    staleMenuRebuild(state, ctx)?.asRebuiltMenu() ?: OrderDecision.Reply(next = state, reply = promptForStep(state, ctx))
+
 /** Passos cujo número digitado escolhe um item de uma lista guardada em [OrderConversationState.menu]. */
 internal fun OrderStep.isListStep(): Boolean = when (this) {
     OrderStep.CATEGORY,
@@ -2780,7 +2760,8 @@ internal fun OrderReply.showsWhatToAnswer(step: OrderStep): Boolean = when (this
     is OrderReply.AskChange, is OrderReply.ChangeTooLow, is OrderReply.ChangeInvalid, is OrderReply.Review,
     is OrderReply.PriceChangedConfirm, is OrderReply.StockShortageConfirm, is OrderReply.OrderConfirmed,
     is OrderReply.StoreClosed, is OrderReply.AlcoholCutoffMidOrder, is OrderReply.OpenOrdersLimit,
-    is OrderReply.WithOpenOrderNotice, is OrderReply.OrderStatusNoneClosed, is OrderReply.LgpdConfirm,
+    is OrderReply.WithOpenOrderNotice, is OrderReply.WithSearchNotice, is OrderReply.OrderStatusNoneClosed,
+    is OrderReply.LgpdConfirm,
     is OrderReply.LgpdDeleted, is OrderReply.LgpdKept, is OrderReply.HandoffHuman, is OrderReply.LoopBreakerHandoff -> true
 }
 
@@ -2866,8 +2847,7 @@ private fun isMenuStale(state: OrderConversationState, ctx: OrderTurnContext): B
         }
 
         OrderStep.PRODUCT -> {
-            val offers = ctx.catalog.offersInCategory(state.categoryId.orEmpty(), includeAlcohol = includeAlcohol)
-            if (ctx.catalog.category(state.categoryId.orEmpty()) == null) return true
+            val offers = productList(ctx, state.categoryId.orEmpty(), includeAlcohol)?.offers ?: return true
             if (state.menu.any { it.startsWith("offer:") }) {
                 val pages = paginateMenuItems(offers)
                 listIsStale(
@@ -3020,23 +3000,24 @@ private fun promptForStep(state: OrderConversationState, ctx: OrderTurnContext):
 
     OrderStep.PRODUCT -> {
         val includeAlcohol = !state.minorThisSession && ctx.storeStatus.alcoholAllowed
+        val list = productList(ctx, state.categoryId.orEmpty(), includeAlcohol)
         val offers = if (state.menu.any { it.startsWith("offer:") }) {
             state.menu.filter { it.startsWith("offer:") }.mapNotNull { token ->
                 decodeOfferToken(token)?.let { (p, v, t) -> ctx.catalog.offer(p, v, t)?.let(::toOfferLine) }
             }
         } else {
-            val byProduct = ctx.catalog.offersInCategory(state.categoryId.orEmpty(), includeAlcohol = includeAlcohol)
-                .groupBy { it.product.id }
+            val byProduct = list?.offers.orEmpty().groupBy { it.product.id }
             state.menu.filter { it.startsWith("prod:") }.mapNotNull { token ->
                 byProduct[token.removePrefix("prod:")]?.let(::toProductOfferLine)
             }
         }
         OrderReply.ChooseProduct(
-            categoryName = ctx.catalog.category(state.categoryId.orEmpty())?.name.orEmpty(),
+            categoryName = list?.title.orEmpty(),
             offers = offers,
             hasMore = "more" in state.menu,
             hasPrevious = "prev" in state.menu,
             hasBack = BACK_TOKEN in state.menu,
+            fromSearch = isSearchList(state.categoryId),
         )
     }
 

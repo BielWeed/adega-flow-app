@@ -178,7 +178,7 @@ class SameBatchSideReplyTest {
     fun `greeting plus audio - the next number chooses from the menu the audio reply showed`() = runBlocking<Unit> {
         val chat = newChat()
         val side = together(chat, "Oi", "", MediaKind.AUDIO)
-        assertTrue(side.reply.orEmpty(), side.reply.orEmpty().contains("Fazer pedido"))
+        assertTrue(side.reply.orEmpty(), side.reply.orEmpty().contains("Ver produtos"))
         say(chat, "1")
         assertEquals(OrderStep.CATEGORY, state(chat).step)
     }
@@ -224,7 +224,7 @@ class SameBatchSideReplyTest {
     fun `greeting plus status with no order - the menu it printed counts`() = runBlocking<Unit> {
         val chat = newChat()
         val side = together(chat, "Oi", "status")
-        assertTrue(side.reply.orEmpty(), side.reply.orEmpty().contains("Fazer pedido"))
+        assertTrue(side.reply.orEmpty(), side.reply.orEmpty().contains("Ver produtos"))
         say(chat, "1")
         assertEquals(OrderStep.CATEGORY, state(chat).step)
     }
@@ -267,7 +267,7 @@ class SameBatchSideReplyTest {
         together(greeting, "Oi", "", MediaKind.AUDIO, state = "FAILED")
         val menu = turn(greeting, "1")
         assertEquals(OrderStep.MAIN_MENU, state(greeting).step)
-        assertTrue(menu.reply.orEmpty(), menu.reply.orEmpty().contains("Como posso ajudar?"))
+        assertTrue(menu.reply.orEmpty(), menu.reply.orEmpty().contains("O que você deseja?"))
 
         val newcomer = newChat(nameConfirmed = false)
         together(newcomer, "Oi", "", MediaKind.AUDIO, state = "FAILED")
@@ -314,7 +314,7 @@ class SameBatchSideReplyTest {
         together(one, "Oi", "status")
         val result = turn(one, "1")
         assertEquals(OrderStep.MAIN_MENU, state(one).step)
-        assertTrue(result.reply.orEmpty(), result.reply.orEmpty().contains("Como posso ajudar?"))
+        assertTrue(result.reply.orEmpty(), result.reply.orEmpty().contains("O que você deseja?"))
     }
 
     @Test

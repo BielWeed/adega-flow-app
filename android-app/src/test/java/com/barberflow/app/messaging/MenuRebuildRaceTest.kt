@@ -681,7 +681,7 @@ class MenuRebuildRaceTest : OwnerNoticeHarness() {
 
         clientSays("ol4", "0")
         assertEquals(OrderStep.MAIN_MENU, state().step)
-        assertTrue(sent().last(), sent().last().contains("1️⃣ *Fazer pedido*"))
+        assertTrue(sent().last(), sent().last().contains("1️⃣ *Ver produtos*"))
     }
 
     @Test

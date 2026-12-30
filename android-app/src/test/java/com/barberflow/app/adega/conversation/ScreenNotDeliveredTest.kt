@@ -190,7 +190,7 @@ class ScreenNotDeliveredTest {
     fun `main menu not delivered`() = runBlocking<Unit> {
         for (lost in lostStates) {
             assertLostScreenHoldsTheAnswer(
-                newChat(), "Oi", lost, listOf("2", "4", "3"), listOf("Como posso ajudar?", "Fazer pedido"), "1",
+                newChat(), "Oi", lost, listOf("2", "4", "3"), listOf("O que você deseja?", "Ver produtos"), "1",
             ) { assertEquals(OrderStep.CATEGORY, it.step) }
         }
     }
@@ -600,7 +600,7 @@ class ScreenNotDeliveredTest {
             val chat = newChat()
             lose(chat, "Oi", "FAILED")
             val shown = say(chat, "", kind)
-            assertTrue(shown.reply.orEmpty(), shown.reply.orEmpty().contains("Fazer pedido"))
+            assertTrue(shown.reply.orEmpty(), shown.reply.orEmpty().contains("Ver produtos"))
             say(chat, "1")
             assertEquals("$kind", OrderStep.CATEGORY, state(chat).step)
         }

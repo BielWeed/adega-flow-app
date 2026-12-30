@@ -133,7 +133,7 @@ class PrivacyNoticeInAgeQuestionTest {
     @Test fun `a client who already confirmed the age sees nothing new`() = runBlocking<Unit> {
         client(age18At = start - 1_000L)
         val menu = say("Oi")
-        assertTrue(menu, menu.contains("Como posso ajudar?"))
+        assertTrue(menu, menu.contains("O que você deseja?"))
         assertFalse(menu, menu.contains(notice))
         assertNull(noticeAt())
     }

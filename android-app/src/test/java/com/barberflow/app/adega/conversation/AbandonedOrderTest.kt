@@ -114,7 +114,7 @@ class AbandonedOrderTest {
     fun `status at the summary shows the summary again, never the main menu whose 1 would place the order`() {
         val status = reply(draftAt(OrderStep.REVIEW), OrderInput("meu pedido"), AdegaTestFixture.context())
         val text = formatter.format(status.reply!!) + "\n" + formatter.options(status.reply!!)
-        assertFalse(text, text.contains("Fazer pedido"))
+        assertFalse(text, text.contains("Ver produtos"))
         assertTrue(text, text.contains("Confira seu pedido"))
         assertEquals(OrderStep.REVIEW, status.next.step)
         assertEquals(cart(), status.next.cart)

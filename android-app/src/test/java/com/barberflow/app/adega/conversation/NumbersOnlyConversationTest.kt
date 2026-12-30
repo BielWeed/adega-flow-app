@@ -239,7 +239,7 @@ class NumbersOnlyConversationTest {
             assertEquals("de $step", OrderStep.MAIN_MENU, menu.next.step)
             val text = withEmojis.format(menu.reply!!)
             // O menu principal real da adega: 1 pedido, 2 repetir, 3 status, 4 loja. Os textos citam 3 e 4.
-            assertTrue("de $step: $text", text.contains("1️⃣ *Fazer pedido*\n2️⃣ *Repetir último pedido*\n3️⃣ *Meu pedido* (status)\n4️⃣ *Falar com a loja*"))
+            assertTrue("de $step: $text", text.contains("1️⃣ *Ver produtos*\n2️⃣ *Repetir último pedido*\n3️⃣ *Meu pedido* (status)\n4️⃣ *Falar com a loja*"))
             assertEquals("de $step: 4", OrderStep.HANDOFF, handle(menu.next, "4", ctx).next.step)
             assertTrue("de $step: 3", handle(menu.next, "3", ctx).reply is OrderReply.OrderStatusNone)
         }
@@ -502,7 +502,7 @@ class NumbersOnlyConversationTest {
             assertTrue(text, text.startsWith("Não achei nenhum pedido seu em andamento."))
             assertTrue(text, text.contains("Agora estamos fechados."))
             assertTrue(text, text.contains("*Horário de funcionamento:* todos os dias, das 15:00 às 03:00"))
-            assertFalse(text, text.contains("Fazer pedido"))
+            assertFalse(text, text.contains("Ver produtos"))
             assertFalse(text, text.contains("*número*"))
             assertEquals("", f.options(reply))
         }

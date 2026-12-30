@@ -139,7 +139,7 @@ class StagedOrderAndStockTest {
                 "2️⃣ Unidade · natural — R$ 5,90\n" +
                 "3️⃣ Fardo com 12 · gelada — R$ 69,90\n" +
                 "4️⃣ Fardo com 12 · natural — R$ 64,90\n\n" +
-                "5️⃣ ⬅️ Voltar aos produtos\n\n" +
+                "5️⃣ ⬅️ Ver outros produtos\n\n" +
                 "Responda com o *número* da opção.\n0️⃣ Menu principal",
             varText,
         )

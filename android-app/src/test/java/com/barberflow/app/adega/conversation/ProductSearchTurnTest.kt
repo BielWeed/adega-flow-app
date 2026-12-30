@@ -1,0 +1,188 @@
+package com.barberflow.app.adega.conversation
+
+import com.barberflow.app.adega.domain.CatalogSnapshot
+import com.barberflow.app.adega.domain.Product
+import com.barberflow.app.adega.domain.ProductVariant
+import com.barberflow.app.adega.domain.Temperature
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** O cliente escreve o nome do produto em vez do número (0.4.56). */
+class ProductSearchTurnTest {
+    private var keys = 0
+    private val machine = OrderStateMachine { "busca-${++keys}" }
+    private val fx = AdegaTestFixture
+    private val formatter = OrderReplyFormatter(withEmojis = false)
+
+    private val menu = OrderConversationState(step = OrderStep.MAIN_MENU, orderKey = "k")
+    private val categories = reply(menu, "1").next
+    private val cart = listOf(toCartLine(fx.catalog.offer("p-gelo-coco", "v-gelo-coco-1kg", Temperature.NONE)!!, quantity = 2))
+    private val inCart = openCart(menu, cart, fx.context(), feedback = "").next
+
+    private fun reply(state: OrderConversationState, text: String, ctx: OrderTurnContext = fx.context()) =
+        machine.handle(state, OrderInput(text), ctx) as OrderDecision.Reply
+
+    private fun text(decision: OrderDecision.Reply) = formatter.format(decision.reply!!)
+
+    private fun assertSays(decision: OrderDecision.Reply, vararg parts: String) {
+        val said = text(decision)
+        for (part in parts) assertTrue("faltou \"$part\" em:\n$said", part in said)
+    }
+
+    private fun withProducts(change: (Product) -> Product) =
+        fx.context(catalog = fx.catalog.copy(products = fx.catalog.products.map(change)))
+
+    @Test
+    fun `main menu invites to write and the numbers keep their meaning`() {
+        val said = text(reply(OrderConversationState(step = OrderStep.START, orderKey = "k"), "oi"))
+        assertTrue(said, "O que você deseja?" in said && "*Ver produtos*" in said && "escreva o produto que você quer" in said)
+        assertEquals(OrderStep.CATEGORY, categories.step)
+        assertEquals(OrderStep.HANDOFF, reply(menu, "4").next.step)
+    }
+
+    @Test
+    fun `a product with choices asks which one and nothing enters the cart before the number`() {
+        val found = reply(menu, "carvao")
+        assertSays(found, "Achei: *Carvão*. É esse?", "Ver outros produtos")
+        assertEquals(OrderStep.PRODUCT, found.next.step)
+        assertTrue(found.next.cart.isEmpty())
+        val quantity = reply(found.next, "1")
+        assertEquals(OrderStep.QUANTITY, quantity.next.step)
+        assertEquals("p-carvao", quantity.next.selectedProductId)
+        assertEquals("p-carvao", reply(quantity.next, "2").next.cart.single().productId)
+
+        val typo = reply(menu, "brhama")
+        assertSays(typo, "Você quis dizer *Brahma*?")
+    }
+
+    @Test
+    fun `temperature and packaging of the found product come in the same answer`() {
+        val bigger = CatalogSnapshot(
+            fx.catalog.categories,
+            fx.catalog.products,
+            fx.catalog.variants + ProductVariant("v-brahma-lata", "p-brahma", "Lata 350 ml", 399L, 449L),
+        )
+        val ctx = fx.context(catalog = bigger)
+        val found = reply(menu, "quero uma brahma bem gelada", ctx)
+        assertEquals(OrderStep.PRODUCT, reply(menu, "brahma").next.step)
+        assertEquals(OrderStep.VARIANT, found.next.step)
+        assertSays(found, "*Brahma*?", "Lata 350 ml")
+        // Mandar o mesmo nome de novo não é escolha; mandar outro nome troca o produto.
+        assertEquals(1, reply(found.next, "brahma", ctx).next.invalidCount)
+        assertEquals("p-carvao", (reply(found.next, "carvão", ctx).next.menu.first()).removePrefix("prod:"))
+        assertEquals(OrderStep.VARIANT, reply(found.next, "xpto", ctx).next.step)
+    }
+
+    @Test
+    fun `a type opens the whole list and a right name with several products asks which`() {
+        val beers = reply(menu, "serveja")
+        assertEquals(listOf("prod:p-heineken", "prod:p-brahma", "prod:p-skol-litrao", "prod:p-heineken-ln", "back"), beers.next.menu)
+        assertSays(beers, "*Cervejas*")
+        val heineken = reply(categories, "heineken")
+        assertEquals(listOf("prod:p-heineken", "prod:p-heineken-ln", "back"), heineken.next.menu)
+        assertSays(heineken, "Temos mais de um. Qual você quer?")
+        // Voltar da quantidade cai na mesma busca.
+        val quantity = reply(heineken.next, "2")
+        assertEquals(OrderStep.QUANTITY, quantity.next.step)
+        assertEquals(heineken.next.menu, reply(quantity.next, "voltar").next.menu)
+        assertEquals(OrderStep.CATEGORY, reply(heineken.next, "3").next.step)
+    }
+
+    @Test
+    fun `doubt asks and unknown shows the catalog without counting as a wrong answer`() {
+        assertSays(reply(menu, "gelo barato"), "É uma dessas opções?")
+        val unknown = reply(menu, "chopp de vinho")
+        assertSays(unknown, "Não achei esse produto", "Escolha uma categoria")
+        assertFalse("não repete o que o cliente escreveu", "vinho" in text(unknown))
+        assertEquals(0, unknown.next.invalidCount)
+        // Quem já está numa lista continua nela, com os mesmos números.
+        val list = reply(menu, "heineken").next
+        val still = reply(list, "xpto")
+        assertSays(still, "Não achei esse produto", "Heineken Long Neck")
+        assertEquals(list.menu, still.next.menu)
+        assertFalse(still.menuRebuilt)
+        // Saudação e número fora da lista continuam sendo "não entendi".
+        assertEquals(1, reply(menu, "bom dia").next.invalidCount)
+        assertEquals(1, reply(menu, "7").next.invalidCount)
+        assertEquals(1, reply(menu, "77").next.invalidCount)
+        assertEquals(OrderStep.CATEGORY, reply(menu, "quero ver os produtos").next.step)
+    }
+
+    @Test
+    fun `out of stock says so and shows the same category`() {
+        val ctx = withProducts { if (it.id == "p-carvao") it.copy(inStock = false) else it }
+        val out = reply(menu, "carvão", ctx)
+        assertSays(out, "Estamos sem *Carvão* agora.", "Gelo filtrado", "Gelo de coco")
+        assertFalse("prod:p-carvao" in out.next.menu)
+        val noBeer = withProducts { if (it.categoryId == "cat-cervejas") it.copy(inStock = false) else it }
+        assertSays(reply(menu, "cerveja", noBeer), "Estamos sem *Cervejas* agora.", "Escolha uma categoria")
+        // Arquivado não existe para o cliente.
+        val archived = withProducts { if (it.id == "p-amendoim") it.copy(active = false) else it }
+        assertSays(reply(menu, "amendoim", archived), "Não achei esse produto")
+        // Acabou depois de a lista sair: a lista é refeita, sem o produto.
+        val list = reply(menu, "heineken")
+        val gone = withProducts { if (it.id == "p-heineken") it.copy(inStock = false) else it }
+        val rebuilt = reply(list.next, "1", gone)
+        assertTrue(rebuilt.menuRebuilt)
+        assertEquals(listOf("prod:p-heineken-ln", "back"), rebuilt.next.menu)
+    }
+
+    @Test
+    fun `alcohol stays hidden from minors and out of hours`() {
+        val minor = reply(menu.copy(minorThisSession = true), "brahma")
+        assertSays(minor, "maiores de 18 anos")
+        assertFalse(text(minor), "Brahma" in text(minor))
+        assertTrue(minor.next.menu.none { it.startsWith("prod:") })
+        val late = reply(menu, "cerveja", fx.context(storeStatus = fx.cutoffStatus))
+        assertSays(late, "não vende bebida alcoólica neste horário")
+        assertFalse("prod:p-carvao" !in reply(menu.copy(minorThisSession = true), "carvao").next.menu)
+        // Lista aberta antes do corte não vende depois dele.
+        val list = reply(menu, "heineken")
+        assertTrue(reply(list.next, "1", fx.context(storeStatus = fx.cutoffStatus)).next.step != OrderStep.QUANTITY)
+    }
+
+    @Test
+    fun `searching never changes the cart and the way back is the cart`() {
+        for (query in listOf("carvão", "cerveja", "heineken", "xpto", "produtos")) {
+            assertEquals(query, cart, reply(inCart, query).next.cart)
+        }
+        assertEquals(OrderStep.CART, reply(inCart, "xpto").next.step)
+        assertSays(reply(inCart, "xpto"), "Não achei esse produto")
+        val list = reply(inCart, "heineken")
+        assertEquals(OrderStep.CART, reply(list.next, "voltar").next.step)
+        // Do menu principal é pedido novo: o rascunho velho não volta.
+        assertTrue(reply(menu.copy(cart = cart), "carvão").next.cart.isEmpty())
+    }
+
+    @Test
+    fun `number typed for the previous screen does not choose in the search list`() {
+        assertTrue(reply(categories, "heineken").menuRebuilt)
+        assertTrue(reply(menu, "carvão").menuRebuilt)
+        assertTrue(reply(menu, "xpto").menuRebuilt)
+    }
+
+    @Test
+    fun `another robot writing names forever is stopped`() {
+        for (words in listOf(listOf("xpto"), listOf("cerveja"), listOf("cerveja", "gelo"), listOf("carvão", "xpto", "heineken"))) {
+            var state = menu
+            var turns = 0
+            while (state.step != OrderStep.HANDOFF && turns < 40) state = reply(state, words[turns++ % words.size]).next
+            assertTrue("$words parou em $turns", turns <= 9)
+        }
+        // Escolher um número zera a conta.
+        val chosen = reply(reply(menu, "heineken").next, "2")
+        assertEquals(0, chosen.next.softErrorCount)
+    }
+
+    @Test
+    fun `price and choices of the repeated list come from the search`() {
+        val list = reply(menu, "heineken")
+        val again = reply(list.next, "???")
+        assertEquals(1, again.next.invalidCount)
+        assertSays(again, "Heineken Long Neck", "Ver outros produtos")
+        assertNull(again.next.cart.firstOrNull())
+    }
+}

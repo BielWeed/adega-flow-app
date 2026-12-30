@@ -121,6 +121,8 @@ sealed interface OrderReply {
         val hasMore: Boolean = false,
         val hasPrevious: Boolean = false,
         val hasBack: Boolean = false,
+        /** Lista que veio de um nome escrito: a saída é o catálogo, não "voltar". */
+        val fromSearch: Boolean = false,
     ) : OrderReply
 
     /** Lista de embalagens de um produto, com a temperatura na mesma linha quando ela também é escolha (`choose_variant`). */
@@ -363,6 +365,9 @@ sealed interface OrderReply {
      * [orderNumber] = o pedido em andamento mais recente.
      */
     data class WithOpenOrderNotice(val orderNumber: Int, val inner: OrderReply) : OrderReply
+
+    /** Tela aberta por um nome de produto escrito pelo cliente, com a pergunta ou o aviso da busca no topo. */
+    data class WithSearchNotice(val notice: SearchNotice, val inner: OrderReply) : OrderReply
 
     /** Resposta ao comando STATUS com pedido encontrado (`order_status`). */
     data class OrderStatusReply(

@@ -313,11 +313,11 @@ class OperationalMessageProcessorTest {
     }
 
     @Test fun `robot echo while disabled does not pause`() = runBlocking {
-        assertNotEquals(-1L, db.dao().enqueue(OutboxEntity("sent-before-disable", chat, "Olá! Como posso ajudar?", "sent-before-disable", state = "SENT", attempts = 1)))
+        assertNotEquals(-1L, db.dao().enqueue(OutboxEntity("sent-before-disable", chat, "Olá! O que você deseja?", "sent-before-disable", state = "SENT", attempts = 1)))
 
         assertNull(
             processor { false }.process(
-                batch(event("disabled-echo", "Olá! Como posso ajudar?", own = true, time = clock)),
+                batch(event("disabled-echo", "Olá! O que você deseja?", own = true, time = clock)),
             ),
         )
 

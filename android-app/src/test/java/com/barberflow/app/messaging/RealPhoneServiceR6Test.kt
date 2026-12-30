@@ -227,7 +227,7 @@ class RealPhoneServiceR6Test {
         )
         try {
             val m1 = OperationalEvent("i1-m1", "oi", fakeClock.get(), own = false)
-            val echo = OperationalEvent("i1-echo", "Olá! Como posso ajudar?", fakeClock.get() + 5, own = true)
+            val echo = OperationalEvent("i1-echo", "Olá! O que você deseja?", fakeClock.get() + 5, own = true)
             dispatcher.enqueue(
                 OperationalBatch(chatA, OperationalIdentitySource.SHORTCUT, "Cliente", listOf(m1, echo)),
                 "k-a1",

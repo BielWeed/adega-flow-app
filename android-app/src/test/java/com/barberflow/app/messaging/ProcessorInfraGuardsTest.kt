@@ -755,7 +755,7 @@ class ProcessorInfraGuardsTest {
             SendResult.Sent,
             processor().process(batch(event("stk-after-resume", "Oi", time = t), conversationId = stickerChat)),
         )
-        assertTrue(fake.sent.last().second.contains("Fazer pedido"))
+        assertTrue(fake.sent.last().second.contains("Ver produtos"))
         assertEquals(OrderStep.MAIN_MENU, step(stickerChat))
     }
 

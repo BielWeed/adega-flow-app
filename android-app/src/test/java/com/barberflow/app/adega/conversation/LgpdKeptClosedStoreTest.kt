@@ -43,7 +43,7 @@ class LgpdKeptClosedStoreTest {
             assertTrue(text, text.startsWith("Pronto, não apaguei nada: seus dados continuam guardados."))
             assertTrue(text, text.contains("Agora estamos fechados."))
             assertTrue(text, text.contains("*Horário de funcionamento:* todos os dias, das 15:00 às 03:00"))
-            assertFalse(text, text.contains("Fazer pedido"))
+            assertFalse(text, text.contains("Ver produtos"))
             assertEquals("sem opções", "", f.options(reply))
         }
         assertEquals(OrderStep.START, kept.next.step)

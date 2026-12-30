@@ -164,6 +164,7 @@ class OrderReplyFormatterTest {
             "2️⃣ Gelo e Carvão\n" +
             "3️⃣ Petiscos\n\n" +
             "Responda com o *número* da categoria.\n" +
+            "Ou só escreva o nome do produto.\n" +
             "0️⃣ Menu principal"
         assertEquals(expected, withEmojis.format(reply))
         assertEquals(expected, plain.format(reply))
@@ -191,22 +192,24 @@ class OrderReplyFormatterTest {
         val reply = OrderReply.MainMenu("Mariana", expired = false)
         assertEquals(
             "*Oi, Mariana!* Que bom te ver por aqui. 🍻\n\n" +
-                "Como posso ajudar?\n\n" +
-                "1️⃣ *Fazer pedido*\n" +
+                "O que você deseja?\n\n" +
+                "1️⃣ *Ver produtos*\n" +
                 "2️⃣ *Repetir último pedido*\n" +
                 "3️⃣ *Meu pedido* (status)\n" +
                 "4️⃣ *Falar com a loja*\n\n" +
-                "Responda com o *número* da opção.",
+                "Responda com o *número* da opção.\n" +
+                "Ou só escreva o produto que você quer, que a gente verifica.",
             withEmojis.format(reply),
         )
         assertEquals(
             "*Oi, Mariana!* Que bom te ver por aqui.\n\n" +
-                "Como posso ajudar?\n\n" +
-                "1️⃣ *Fazer pedido*\n" +
+                "O que você deseja?\n\n" +
+                "1️⃣ *Ver produtos*\n" +
                 "2️⃣ *Repetir último pedido*\n" +
                 "3️⃣ *Meu pedido* (status)\n" +
                 "4️⃣ *Falar com a loja*\n\n" +
-                "Responda com o *número* da opção.",
+                "Responda com o *número* da opção.\n" +
+                "Ou só escreva o produto que você quer, que a gente verifica.",
             plain.format(reply),
         )
     }
@@ -216,22 +219,24 @@ class OrderReplyFormatterTest {
         val reply = OrderReply.MainMenu("Mariana", expired = true)
         assertEquals(
             "*Oi de novo, Mariana!* Faz um tempinho que a gente não se fala, então começamos do início. 🍻\n\n" +
-                "Como posso ajudar?\n\n" +
-                "1️⃣ *Fazer pedido*\n" +
+                "O que você deseja?\n\n" +
+                "1️⃣ *Ver produtos*\n" +
                 "2️⃣ *Repetir último pedido*\n" +
                 "3️⃣ *Meu pedido* (status)\n" +
                 "4️⃣ *Falar com a loja*\n\n" +
-                "Responda com o *número* da opção.",
+                "Responda com o *número* da opção.\n" +
+                "Ou só escreva o produto que você quer, que a gente verifica.",
             withEmojis.format(reply),
         )
         assertEquals(
             "*Oi de novo, Mariana!* Faz um tempinho que a gente não se fala, então começamos do início.\n\n" +
-                "Como posso ajudar?\n\n" +
-                "1️⃣ *Fazer pedido*\n" +
+                "O que você deseja?\n\n" +
+                "1️⃣ *Ver produtos*\n" +
                 "2️⃣ *Repetir último pedido*\n" +
                 "3️⃣ *Meu pedido* (status)\n" +
                 "4️⃣ *Falar com a loja*\n\n" +
-                "Responda com o *número* da opção.",
+                "Responda com o *número* da opção.\n" +
+                "Ou só escreva o produto que você quer, que a gente verifica.",
             plain.format(reply),
         )
     }
@@ -248,6 +253,7 @@ class OrderReplyFormatterTest {
                 "4️⃣ Gelo e Carvão\n" +
                 "5️⃣ Petiscos\n\n" +
                 "Responda com o *número* da categoria.\n" +
+                "Ou só escreva o nome do produto.\n" +
                 "0️⃣ Menu principal",
             withEmojis.format(regular),
         )
@@ -260,6 +266,7 @@ class OrderReplyFormatterTest {
                 "4️⃣ Gelo e Carvão\n" +
                 "5️⃣ Petiscos\n\n" +
                 "Responda com o *número* da categoria.\n" +
+                "Ou só escreva o nome do produto.\n" +
                 "0️⃣ Menu principal",
             plain.format(regular),
         )
@@ -274,6 +281,7 @@ class OrderReplyFormatterTest {
                 "4️⃣ Gelo e Carvão\n" +
                 "5️⃣ Petiscos\n\n" +
                 "Responda com o *número* da categoria.\n" +
+                "Ou só escreva o nome do produto.\n" +
                 "0️⃣ Menu principal",
             withEmojis.format(firstContact),
         )
@@ -286,6 +294,7 @@ class OrderReplyFormatterTest {
                 "4️⃣ Gelo e Carvão\n" +
                 "5️⃣ Petiscos\n\n" +
                 "Responda com o *número* da categoria.\n" +
+                "Ou só escreva o nome do produto.\n" +
                 "0️⃣ Menu principal",
             plain.format(firstContact),
         )
@@ -306,6 +315,7 @@ class OrderReplyFormatterTest {
                 "2️⃣ Gelo e Carvão\n" +
                 "3️⃣ Petiscos\n\n" +
                 "Responda com o *número* da categoria.\n" +
+                "Ou só escreva o nome do produto.\n" +
                 "0️⃣ Menu principal",
             withEmojis.format(reply),
         )
@@ -317,6 +327,7 @@ class OrderReplyFormatterTest {
                 "2️⃣ Gelo e Carvão\n" +
                 "3️⃣ Petiscos\n\n" +
                 "Responda com o *número* da categoria.\n" +
+                "Ou só escreva o nome do produto.\n" +
                 "0️⃣ Menu principal",
             plain.format(reply),
         )
@@ -380,7 +391,7 @@ class OrderReplyFormatterTest {
                 "1️⃣ *Fechar pedido*\n" +
                 "2️⃣ *Mudar quantidade* (Heineken)\n" +
                 "3️⃣ *Tirar último item*\n\n" +
-                "*Mais alguma coisa?* Escolha uma categoria:\n" +
+                "*Mais alguma coisa?* Escolha uma categoria ou escreva o nome do produto:\n" +
                 "4️⃣ Cervejas\n" +
                 "5️⃣ Destilados e Combos\n" +
                 "6️⃣ Refrigerantes e Águas\n" +
@@ -398,7 +409,7 @@ class OrderReplyFormatterTest {
                 "1️⃣ *Fechar pedido*\n" +
                 "2️⃣ *Mudar quantidade* (Heineken)\n" +
                 "3️⃣ *Tirar último item*\n\n" +
-                "*Mais alguma coisa?* Escolha uma categoria:\n" +
+                "*Mais alguma coisa?* Escolha uma categoria ou escreva o nome do produto:\n" +
                 "4️⃣ Cervejas\n" +
                 "5️⃣ Destilados e Combos\n" +
                 "6️⃣ Refrigerantes e Águas\n" +
@@ -425,7 +436,7 @@ class OrderReplyFormatterTest {
                 "1️⃣ *Fechar pedido*\n" +
                 "2️⃣ *Mudar quantidade* (Skol Litrão)\n" +
                 "3️⃣ *Tirar último item*\n\n" +
-                "*Mais alguma coisa?* Escolha uma categoria:\n" +
+                "*Mais alguma coisa?* Escolha uma categoria ou escreva o nome do produto:\n" +
                 "4️⃣ Cervejas\n" +
                 "5️⃣ Destilados e Combos\n" +
                 "6️⃣ Refrigerantes e Águas\n" +
@@ -448,6 +459,7 @@ class OrderReplyFormatterTest {
             "4️⃣ Gelo e Carvão\n" +
             "5️⃣ Petiscos\n\n" +
             "Responda com o *número* da categoria.\n" +
+            "Ou só escreva o nome do produto.\n" +
             "0️⃣ Menu principal"
         assertEquals(expected, withEmojis.format(reply))
         assertEquals(expected, plain.format(reply))
@@ -574,6 +586,7 @@ class OrderReplyFormatterTest {
             "4️⃣ Gelo e Carvão\n" +
             "5️⃣ Petiscos\n\n" +
             "Responda com o *número* da categoria.\n" +
+            "Ou só escreva o nome do produto.\n" +
             "0️⃣ Menu principal"
         assertEquals(expected, withEmojis.format(reply))
         assertEquals(expected, plain.format(reply))
@@ -599,7 +612,7 @@ class OrderReplyFormatterTest {
             "1️⃣ *Fechar pedido*\n" +
             "2️⃣ *Mudar quantidade* (Gelo filtrado)\n" +
             "3️⃣ *Tirar último item*\n\n" +
-            "*Mais alguma coisa?* Escolha uma categoria:\n" +
+            "*Mais alguma coisa?* Escolha uma categoria ou escreva o nome do produto:\n" +
             "4️⃣ Cervejas\n" +
             "5️⃣ Destilados e Combos\n" +
             "6️⃣ Refrigerantes e Águas\n" +
@@ -795,20 +808,22 @@ class OrderReplyFormatterTest {
         val reply = OrderReply.LocationNoted(opts)
         assertEquals(
             "*Localização recebida!* 📍 Vou usar na hora do endereço.\n\n" +
-                "1️⃣ *Fazer pedido*\n" +
+                "1️⃣ *Ver produtos*\n" +
                 "2️⃣ *Repetir último pedido*\n" +
                 "3️⃣ *Meu pedido* (status)\n" +
                 "4️⃣ *Falar com a loja*\n\n" +
-                "Responda com o *número* da opção.",
+                "Responda com o *número* da opção.\n" +
+                "Ou só escreva o produto que você quer, que a gente verifica.",
             withEmojis.format(reply),
         )
         assertEquals(
             "*Localização recebida!* Vou usar na hora do endereço.\n\n" +
-                "1️⃣ *Fazer pedido*\n" +
+                "1️⃣ *Ver produtos*\n" +
                 "2️⃣ *Repetir último pedido*\n" +
                 "3️⃣ *Meu pedido* (status)\n" +
                 "4️⃣ *Falar com a loja*\n\n" +
-                "Responda com o *número* da opção.",
+                "Responda com o *número* da opção.\n" +
+                "Ou só escreva o produto que você quer, que a gente verifica.",
             plain.format(reply),
         )
     }
@@ -1214,7 +1229,7 @@ class OrderReplyFormatterTest {
                 "1️⃣ *Fechar pedido*\n" +
                 "2️⃣ *Mudar quantidade* (Gelo filtrado)\n" +
                 "3️⃣ *Tirar último item*\n\n" +
-                "*Mais alguma coisa?* Escolha uma categoria:\n" +
+                "*Mais alguma coisa?* Escolha uma categoria ou escreva o nome do produto:\n" +
                 "4️⃣ Refrigerantes e Águas\n" +
                 "5️⃣ Gelo e Carvão\n" +
                 "6️⃣ Petiscos\n\n" +
@@ -1236,6 +1251,7 @@ class OrderReplyFormatterTest {
                 "2️⃣ Gelo e Carvão\n" +
                 "3️⃣ Petiscos\n\n" +
                 "Responda com o *número* da categoria.\n" +
+                "Ou só escreva o nome do produto.\n" +
                 "0️⃣ Menu principal",
             withEmojis.format(emptyWithCategories),
         )
@@ -1273,7 +1289,7 @@ class OrderReplyFormatterTest {
                 "1️⃣ *Fechar pedido*\n" +
                 "2️⃣ *Mudar quantidade* (Gelo filtrado)\n" +
                 "3️⃣ *Tirar último item*\n\n" +
-                "*Mais alguma coisa?* Escolha uma categoria:\n" +
+                "*Mais alguma coisa?* Escolha uma categoria ou escreva o nome do produto:\n" +
                 "4️⃣ Cervejas\n" +
                 "5️⃣ Destilados e Combos\n" +
                 "6️⃣ Refrigerantes e Águas\n" +
@@ -1292,7 +1308,7 @@ class OrderReplyFormatterTest {
                 "1️⃣ *Fechar pedido*\n" +
                 "2️⃣ *Mudar quantidade* (Gelo filtrado)\n" +
                 "3️⃣ *Tirar último item*\n\n" +
-                "*Mais alguma coisa?* Escolha uma categoria:\n" +
+                "*Mais alguma coisa?* Escolha uma categoria ou escreva o nome do produto:\n" +
                 "4️⃣ Cervejas\n" +
                 "5️⃣ Destilados e Combos\n" +
                 "6️⃣ Refrigerantes e Águas\n" +
@@ -1609,11 +1625,12 @@ class OrderReplyFormatterTest {
     @Test
     fun `order_status_none matches roteiro identically in both styles`() {
         val expected = "Não achei nenhum pedido seu em andamento.\n\n" +
-            "1️⃣ *Fazer pedido*\n" +
+            "1️⃣ *Ver produtos*\n" +
             "2️⃣ *Repetir último pedido*\n" +
             "3️⃣ *Meu pedido* (status)\n" +
             "4️⃣ *Falar com a loja*\n\n" +
-            "Responda com o *número* da opção."
+            "Responda com o *número* da opção.\n" +
+            "Ou só escreva o produto que você quer, que a gente verifica."
         assertEquals(expected, withEmojis.format(OrderReply.OrderStatusNone))
         assertEquals(expected, plain.format(OrderReply.OrderStatusNone))
     }
@@ -1623,11 +1640,12 @@ class OrderReplyFormatterTest {
         val reply = OrderReply.MediaNotSupported(withEmojis.options(OrderReply.MainMenu("Rafael")))
         val expected = "Opa, eu não consigo ouvir áudio nem abrir foto ou figurinha, mas já avisei a loja.\n\n" +
             "Para montar seu pedido agora, responda com o *número* da opção abaixo (ou mande *0* e depois *4* para falar com alguém):\n\n" +
-            "1️⃣ *Fazer pedido*\n" +
+            "1️⃣ *Ver produtos*\n" +
             "2️⃣ *Repetir último pedido*\n" +
             "3️⃣ *Meu pedido* (status)\n" +
             "4️⃣ *Falar com a loja*\n\n" +
-            "Responda com o *número* da opção."
+            "Responda com o *número* da opção.\n" +
+            "Ou só escreva o produto que você quer, que a gente verifica."
         assertEquals(expected, withEmojis.format(reply))
         assertEquals(expected, plain.format(reply))
     }
@@ -1868,6 +1886,7 @@ class OrderReplyFormatterTest {
                 "9️⃣ Ver mais\n" +
                 "🔟 Anteriores\n\n" +
                 "Responda com o *número* da categoria.\n" +
+                "Ou só escreva o nome do produto.\n" +
                 "0️⃣ Menu principal",
             withEmojis.format(page),
         )
