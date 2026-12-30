@@ -190,6 +190,22 @@ class ClearYesProcessorTest : OwnerNoticeHarness() {
         nextOkConfirms(yes)
     }
 
+    /** Relógio da loja 90 s adiantado: a hora do cliente fica sempre antes da hora do envio, e ele não pode ficar preso no resumo. */
+    @Test
+    fun `a store clock running ahead never traps the client in the summary`() = runBlocking<Unit> {
+        say("Oi")
+        toReview()
+        t += 60_000L
+        val seen = mutableListOf<OperationalEvent>()
+        for (body in listOf("tira uma cerveja", "1", "1")) {
+            assertEquals(body, 0, orders())
+            t += 10_000L
+            seen += msg(body, t)
+            processor(now = { t + 90_000L }).process(batch(chat, *seen.toTypedArray()))
+        }
+        assertEquals(1, orders())
+    }
+
     @Test
     fun `a change too old to answer is not confirmed over`() = eachConfirmation { yes ->
         val change = msg("tira uma cerveja", t)
