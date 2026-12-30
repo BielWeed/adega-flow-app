@@ -76,7 +76,7 @@ Rango, Barber e Salão vão copiar a comparação (pedido do dono, 29/12).
   - `NameMatch`: `Clear(id, exact)` (`exact = false` quando houve erro de escrita: o app pode perguntar), `Several(ids)`, `Maybe(ids)`, `Type(ids, group)`, `Related(ids)`, `None`. Ids em ordem. A seção "Tipo de produto" vale aqui, com `group` no lugar da categoria.
   - Não sabe o que está em falta nem quanto custa. Mesmo nome em grupos diferentes é `Several` (quem mostra escreve o grupo ao lado).
 - `NameSimilarityCases.kt` (pasta de testes): só a tabela (texto, lista, esperado). `NameSimilarityTest.kt` roda a tabela.
-- `ProductNameSearch.kt`: adaptador da Adega (monta as entradas, palavras de bebida e embalagens da loja; não declara equivalente para "sem álcool").
+- `ProductNameSearch.kt`: adaptador da Adega (monta as entradas, palavras de bebida e embalagens da loja; não declara equivalente para "sem álcool"). Sem campo novo no cadastro (dono, 29/12): a busca lê nome, categoria e a descrição que já existir. Hoje nenhuma tela da Adega preenche a descrição, então na prática valem nome e categoria.
 
 ### Relacionados (regra do dono, 29/12: não precisa ser o nome exato)
 - `Related`: a palavra não decide pelo nome nem pelo tipo, mas está em `extraTexts`, é da mesma família de uma palavra do item ou é equivalente declarada. Quem mostra lista direto, sem "você quis dizer?".
