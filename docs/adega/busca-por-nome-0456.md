@@ -35,7 +35,7 @@ O nome da categoria é da loja e pode juntar assuntos ("Refrigerantes e Águas")
 
 ## Semelhança (tudo no aparelho, sem IA)
 1. Tira acento, maiúscula e pontuação; ignora palavras de apoio (quero, uma, tem, me vê, gelada, natural, lata, fardo, caixa, unidade, garrafa, ml, tamanhos) e palavras que aparecem nas embalagens da loja, a não ser que façam parte do nome de um produto que casou.
-2. Palavra igual, ou começo da palavra com 4+ letras, é acerto forte. Letra trocada, a mais, a menos ou invertida é acerto fraco: 1 em palavra de 5 a 7 letras, 2 em palavra de 8 ou mais. Palavra de até 4 letras com erro é no máximo `Maybe`.
+2. Só palavra inteira igual (ou da mesma família) é acerto forte; começo de palavra não vale ("coca" não é "Cocada"). Palavras coladas ou separadas são a mesma coisa ("cocacola", "x bacon"). Letra trocada, a mais, a menos ou invertida é acerto fraco: 1 em palavra de 5 a 7 letras, 2 em palavra de 8 ou mais. Palavra de até 4 letras com erro é no máximo `Maybe`.
 3. `Clear` exige um só produto vencedor e nenhum outro perto. Na dúvida, pergunta.
 
 ## Lista de nomes
@@ -73,7 +73,7 @@ Rango, Barber e Salão vão copiar a comparação (pedido do dono, 29/12).
 - `NameSimilarity.kt`: Kotlin puro, sem Android, sem Room, sem tipo da Adega. Só a linha do pacote muda ao copiar.
   - `data class NameEntry(id, name, group, extraTexts = emptyList())`: `group` é o tipo como a loja escreveu ("Cervejas", "Pastéis"); `extraTexts` são descrição, opções e o que mais o app quiser.
   - `findByName(text, entries, ignoredWords, detailWords, equivalents: List<Set<String>> = emptyList()): NameMatch`. `equivalents`: grupos de palavras ou expressões que o próprio app declara iguais. `ignoredWords`: apoio ("quero", "uma"). `detailWords`: embalagem ou tamanho, ignorada se não fizer parte do nome que casou.
-  - `NameMatch`: `Clear(id)`, `Several(ids)`, `Maybe(ids)`, `Type(ids, group)`, `Related(ids)`, `None`. Ids em ordem. A seção "Tipo de produto" vale aqui, com `group` no lugar da categoria.
+  - `NameMatch`: `Clear(id, exact)` (`exact = false` quando houve erro de escrita: o app pode perguntar), `Several(ids)`, `Maybe(ids)`, `Type(ids, group)`, `Related(ids)`, `None`. Ids em ordem. A seção "Tipo de produto" vale aqui, com `group` no lugar da categoria.
   - Não sabe o que está em falta nem quanto custa. Mesmo nome em grupos diferentes é `Several` (quem mostra escreve o grupo ao lado).
 - `NameSimilarityCases.kt` (pasta de testes): só a tabela (texto, lista, esperado). `NameSimilarityTest.kt` roda a tabela.
 - `ProductNameSearch.kt`: adaptador da Adega (monta as entradas, palavras de bebida e embalagens da loja; não declara equivalente para "sem álcool").
@@ -84,6 +84,8 @@ Rango, Barber e Salão vão copiar a comparação (pedido do dono, 29/12).
 - Erro de escrita só vale para nome e tipo, nunca para `extraTexts`.
 - Com várias palavras, o item precisa ter todas. Se nenhum tiver todas, cai em `Maybe` com os que têm a primeira, nunca em certeza.
 - **"Sem X" é uma expressão só.** Só casa com item em que a loja escreveu "sem X" (ou equivalente declarado pelo app). Sem nenhum assim: `None`, mesmo com outras palavras acertando ("cerveja sem álcool" nunca cai na lista de todas as cervejas; "sem glúten" nunca é deduzido). "sem" nunca é palavra de apoio, e "sem X" não aceita erro de escrita em aproximação com outra palavra.
+- **Negação.** Num texto, a palavra não conta se antes dela, no mesmo trecho (até ponto, vírgula, ponto e vírgula, parêntese, "mas" ou fim), houver "não", "nem", "nunca", "sem", "exceto" ou "livre de": "não é vegetariano" não é vegetariano, "sem frango" não é frango. Para um pedido "sem X" vale o contrário: precisa haver "sem X" no texto, e "não é sem X" anula. Na dúvida, não casa.
+- Achou pelo nome em alguns e só pela descrição em outros: `Related`, com os do nome primeiro. Nome inteiro igual ao que foi escrito continua `Clear`.
 - Ordem quando mais de uma regra serve: nome exato, tipo, relacionado, dúvida.
 
 | Escrito | Itens | Esperado |
@@ -102,6 +104,14 @@ Casos de comida na mesma tabela: Pão de queijo, Suco de laranja, Suco de uva, C
 - bife · bife acebolado · bife acebolado com arroz: `Clear` do bife. "arroz" e "feijão" não são `Clear` de um prato que só os acompanha: `Maybe`.
 - carne: `Several` com as duas. pastel · pasteis · pastéis: `Type` Pastéis. esfiha · esfirra: `Type` ou `Maybe` de Esfirras.
 - mão · são · chão não casam com pão; "soco" e "cota" nunca são `Clear`.
+
+Casos mandados pelo Rango (na mesma tabela):
+- vegetariano: Pizza vegetariana e Panqueca (descrição "recheio vegetariano"). Não: Margherita, Salada verde, Hambúrguer vegano, descrição "não é vegetariano" ou "não vegetariano". vegano não acha Pizza vegetariana.
+- frango: Filé de frango, Frango grelhado e, depois, Panqueca ("recheio de frango"). Não: descrição "sem frango".
+- parmejiana: `Clear(exact = false)` Parmegiana de frango. portugesa: `Clear(exact = false)` Portuguesa.
+- sem glúten: não acha "contém glúten", "pode conter glúten", "não é sem glúten". sem lactose: não acha "sem açúcar" nem "zero lactose". sem cebola: não acha Bife acebolado nem Anéis de cebola.
+- coca não acha Cocada; pastel não acha Pasta ao molho; bolo não acha Bolonhesa; suco não acha Sucupira; mel não acha Melancia.
+- Fora do arquivo comum: "vegetal" com descrição "frito em óleo vegetal" casa, porque é a palavra inteira. Quem chama tira a expressão da descrição.
 
 ## Medir
 Respostas até fechar, por nome e por menu, com 1, 3 e 6 itens, cliente novo e conhecido, no mesmo roteiro de `OrderReplyCountTest`.
