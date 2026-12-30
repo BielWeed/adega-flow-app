@@ -83,9 +83,9 @@ class PrivacyNoticeInAgeQuestionTest {
     @Test fun `a client with the name confirmed and no notice sees the approved text once`() = runBlocking<Unit> {
         client()
         assertEquals(
-            "Prazer, *Maria*! 🍻\n\n$notice\n\n" +
-                "$ageQuestion O documento com foto será conferido na entrega.\n\n" +
-                "1️⃣ *Sim, tenho 18 anos ou mais*\n2️⃣ *Não, tenho menos de 18*\n\nResponda com o *número* da opção.",
+            "😊 Prazer, *Maria*!\n\n🔒 $notice\n\n" +
+                "🔞 $ageQuestion O documento com foto será conferido na entrega.\n\n" +
+                "1️⃣ ✅ *Sim, tenho 18 anos ou mais*\n2️⃣ 🚫 *Não, tenho menos de 18*\n\nResponda com o *número* da opção.",
             say("Oi"),
         )
         assertEquals(now, noticeAt())

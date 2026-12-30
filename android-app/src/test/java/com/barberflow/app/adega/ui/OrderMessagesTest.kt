@@ -238,8 +238,8 @@ class OrderMessagesTest {
         val expectedWithEmojis = """
             🛵 *Seu pedido #20 saiu para entrega, Ana!*
 
-            *Total:* R$ 25,00 (dinheiro)
-            O entregador leva *R$ 25,00* de troco (para R$ 50,00).
+            💰 *Total:* R$ 25,00 (dinheiro)
+            💵 O entregador leva *R$ 25,00* de troco (para R$ 50,00).
             🔄 Deixe *2 cascos* separado(s) para trocar na entrega.
             ⚠️ Tenha um *documento com foto* em mãos (bebida alcoólica).
         """.trimIndent()
@@ -306,7 +306,7 @@ class OrderMessagesTest {
         val expected = """
             🛵 *Seu pedido #21 saiu para entrega!*
 
-            *Total:* R$ 20,00 (Pix)
+            💰 *Total:* R$ 20,00 (Pix)
         """.trimIndent()
 
         assertEquals(expected, text)

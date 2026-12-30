@@ -101,7 +101,7 @@ class NumberedBackOptionTest {
         val plainText = plain.format(prods.reply!!)
         assertTrue(plainText, plainText.contains("\n\n3️⃣ Voltar às categorias\n\n"))
         assertFalse(plainText, plainText.contains("⬅️"))
-        assertTrue(plainText, plainText.endsWith("0️⃣ 🏠 Menu principal"))
+        assertTrue(plainText, plainText.endsWith("0️⃣ Menu principal"))
 
         val backByNumber = send(prods.next, "3", c)
         val backByWord = send(prods.next, "voltar", c)

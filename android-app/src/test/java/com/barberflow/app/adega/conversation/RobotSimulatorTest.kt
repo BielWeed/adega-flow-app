@@ -131,14 +131,14 @@ class RobotSimulatorTest {
 
         simulator.send("Oi")
         val firstBotReply = simulator.bubbles.value.last().text
-        assertTrue("Com emojis ligados por padrão, deveria conter 🍻; veio: $firstBotReply", firstBotReply.contains("🍻"))
+        assertTrue("Com emojis ligados por padrão, deveria conter 👋; veio: $firstBotReply", firstBotReply.contains("👋"))
 
         simulator.withEmojis = false
         simulator.send("Lucas")
         val secondBotReply = simulator.bubbles.value.last().text
         assertFalse(
-            "Com withEmojis = false, a próxima resposta não deveria conter 🍻; veio: $secondBotReply",
-            secondBotReply.contains("🍻"),
+            "Com withEmojis = false, a próxima resposta não deveria conter 👋; veio: $secondBotReply",
+            secondBotReply.contains("👋"),
         )
         assertTrue(
             "Teclas numeradas devem permanecer mesmo sem emojis; veio: $secondBotReply",

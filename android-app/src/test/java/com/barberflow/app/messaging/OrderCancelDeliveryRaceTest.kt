@@ -38,8 +38,8 @@ class OrderCancelDeliveryRaceTest : OwnerNoticeHarness() {
     private var expected: ConversationBinding? = null
 
     private val notice =
-        "Pode deixar! Já avisei a *Adega do Zé*. Logo alguém te responde por aqui. " +
-            "Se quiser voltar ao atendimento automático, é só mandar o número 0. 👋"
+        "💬 Pode deixar! Já avisei a *Adega do Zé*. Logo alguém te responde por aqui. " +
+            "Se quiser voltar ao atendimento automático, é só mandar o número 0."
 
     /** Falso = a notificação do lote já não é a atual (no serviço real, `currentMatches()` entra no portão de envio). */
     private var notificationCurrent = true

@@ -11,7 +11,7 @@ class ProductEmojiTest {
             "🍺" to listOf("Cervejas", "Cerveja lata", "Nossas cervejas", "Chopp", "Bebidas: cervejas", "Brejas da Casa"),
             "🍷" to listOf("Vinhos", "Vinhos e Espumantes", "Vinho tinto suave"),
             "🍾" to listOf("Espumantes", "Champanhe"),
-            "🥃" to listOf("Destilados", "Whisky", "Whiskys", "Uísque 12 anos", "Cachaças", "Destilados e Combos", "Licores"),
+            "🥃" to listOf("Destilados", "Whisky", "Whiskys", "Uísque 12 anos", "Cachaças", "Destilados e Combos", "Licores", "Água ardente"),
             "🍸" to listOf("Gin", "Vodka", "Vodkas"),
             "🥤" to listOf("Refrigerantes", "Refrigerantes e Águas", "Sucos", "Água tônica", "Sem álcool", "Bebidas não alcoólicas"),
             "⚡" to listOf("Energéticos", "Red Bull 250 ml"),
@@ -30,7 +30,7 @@ class ProductEmojiTest {
 
     @Test
     fun whatTheNameDoesNotSayIsNeverGuessed() {
-        for (name in listOf("Heineken", "Outros", "Diversos", "Vinhedo", "Aguardando", "Gelatina", "Cervejaria do Zé", "Combo", "Kits Churrasco", "Copos e Taças", "Combos e Destilados", "", "123")) {
+        for (name in listOf("Heineken", "Litrão Coca-Cola", "Ice Tea", "Outros", "Diversos", "Vinhedo", "Aguardando", "Gelatina", "Cervejaria do Zé", "Combo", "Kits Churrasco", "Copos e Taças", "Combos e Destilados", "", "123")) {
             assertNull(name, emojiOfName(name))
         }
     }

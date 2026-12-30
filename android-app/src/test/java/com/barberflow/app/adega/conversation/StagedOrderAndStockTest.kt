@@ -134,7 +134,7 @@ class StagedOrderAndStockTest {
         )
         val varText = withEmojis.format(variants.reply!!)
         assertEquals(
-            "*Heineken lata* — qual você quer?\n\n" +
+            "🛍️ *Heineken lata* — qual você quer?\n\n" +
                 "1️⃣ ❄️ Unidade · gelada — R$ 6,50\n" +
                 "2️⃣ 🌡️ Unidade · natural — R$ 5,90\n" +
                 "3️⃣ ❄️ Fardo com 12 · gelada — R$ 69,90\n" +
@@ -281,7 +281,7 @@ class StagedOrderAndStockTest {
         val tooMany1 = reply(qtyCold.next, "6", c)
         assertEquals(OrderStep.QUANTITY, tooMany1.next.step)
         assertEquals(OrderReply.QuantityAboveStock(5), tooMany1.reply)
-        assertTrue(withEmojis.format(tooMany1.reply!!).startsWith("Só temos *5*. Quantas você quer?"))
+        assertTrue(withEmojis.format(tooMany1.reply!!).startsWith("⚠️ Só temos *5*. Quantas você quer?"))
         assertEquals(0, tooMany1.next.invalidCount)
         assertFalse(tooMany1.unrecognizedInput)
 
@@ -302,7 +302,7 @@ class StagedOrderAndStockTest {
         val tooManyNatural = reply(qtyNatural.next, "3", c)
         assertEquals(OrderStep.QUANTITY, tooManyNatural.next.step)
         assertEquals(OrderReply.QuantityAboveStock(2), tooManyNatural.reply)
-        assertTrue(withEmojis.format(tooManyNatural.reply!!).startsWith("Só temos *2*. Quantas você quer?"))
+        assertTrue(withEmojis.format(tooManyNatural.reply!!).startsWith("⚠️ Só temos *2*. Quantas você quer?"))
 
         // Pede 2 naturais: carrinho fica com 3x Gelada + 2x Natural (total 5 da embalagem)
         val inCart2 = reply(tooManyNatural.next, "2", c)
@@ -375,8 +375,8 @@ class StagedOrderAndStockTest {
         assertEquals(2, confirmReply.available)
         assertEquals(expectedNewTotal, confirmReply.review.totalCents)
         val text = withEmojis.format(confirmReply)
-        assertTrue(text, text.startsWith("Enquanto você confirmava, outro cliente levou algumas. Agora só tem *2*."))
-        assertTrue(text, text.contains("• 2x Heineken lata Fardo com 12 · gelada — R$ 139,80"))
+        assertTrue(text, text.startsWith("⚠️ Enquanto você confirmava, outro cliente levou algumas. Agora só tem *2*."))
+        assertTrue(text, text.contains("🛍️ 2x Heineken lata Fardo com 12 · gelada — R$ 139,80"))
         assertTrue(text, text.contains("1️⃣ ✅ *Confirmar pedido*"))
         assertTrue(text, text.contains("2️⃣ ✏️ *Alterar itens*"))
 
@@ -604,9 +604,9 @@ class StagedOrderAndStockTest {
                 assertFalse("Emoji decorativo $emoji vazou em modo sem emoji: $formatted", formatted.contains(emoji))
             }
         }
-        assertTrue(plain.format(replies[0]).contains("1️⃣ 🍺 Heineken lata — a partir de R$ 5,90"))
+        assertTrue(plain.format(replies[0]).contains("1️⃣ Heineken lata — a partir de R$ 5,90"))
         assertTrue(plain.format(replies[1]).contains("1️⃣ Unidade — a partir de R$ 5,90"))
-        assertTrue(plain.format(replies[2]).contains("1️⃣ ❄️ Gelada — R$ 69,90"))
+        assertTrue(plain.format(replies[2]).contains("1️⃣ Gelada — R$ 69,90"))
         assertTrue(plain.format(replies[3]).contains("R$ 69,90 cada (restam 4)"))
         assertTrue(plain.format(replies[4]).contains("Agora só temos *natural* — R$ 64,90 cada. (restam 2)"))
         assertTrue(plain.format(replies[5]).startsWith("Só temos *2*. Quantas você quer?"))

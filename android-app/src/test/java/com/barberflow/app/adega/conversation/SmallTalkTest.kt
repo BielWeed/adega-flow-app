@@ -137,7 +137,7 @@ class SmallTalkTest {
         val others = with(SmallTalkCases) { BLIND_OTHERS + BLIND_OTHERS_2 + BLIND_OTHERS_3 }
         for (text in others) assertNull(text, smallTalkOnly(text))
         // Em texto livre (nome, endereço), além delas só o "ok" sozinho é conversa.
-        assertEquals(emptyList<String>(), others.filter { isSmallTalk(it) && !isClearYes(it) && !it.startsWith("T") })
+        assertEquals(emptyList<String>(), others.filter { isSmallTalk(it) && !isClearYes(it) && !it.startsWith("T") && !it.endsWith("fechar") })
     }
 
     /** Achado da revisão: um "oi oi oi..." de 4 mil letras segurava o robô por dezenas de segundos. */
@@ -185,6 +185,25 @@ class SmallTalkTest {
     }
 
     @Test
+    fun closingWordsOutsideTheCartAreNeverNameNorAddress() {
+        for (name in listOf("nome", "endereço")) for (text in listOf("só isso", "fechar pedido", "não, obrigado")) {
+            val (state, context) = steps.getValue(name)
+            val decision = reply(state, text, context)
+            assertTrue("$name: $text", decision.reply is OrderReply.WithSmallTalk)
+            assertEquals("$name: $text", state.address, decision.next.address)
+        }
+        // Com itens no carrinho e outra tela aberta, volta ao carrinho.
+        val (cart, context) = steps.getValue("carrinho")
+        val category = reply(cart, "4", context)
+        assertTrue(category.next.step != OrderStep.CART)
+        for (text in listOf("só isso", "fechar pedido", "valeu, só isso")) {
+            val back = reply(category.next, text, context)
+            assertEquals(text, OrderStep.CART, back.next.step)
+            assertEquals(text, cart.cart, back.next.cart)
+        }
+    }
+
+    @Test
     fun commandAfterAGreetingIsTheSameCommand() {
         for ((name, step) in steps) for ((text, command) in listOf(
             "opa, atendente" to "atendente", "bom dia, falar com a loja" to "falar com a loja", "oi, status" to "status", "opa, cadê meu pedido?" to "cadê meu pedido?",
@@ -193,6 +212,7 @@ class SmallTalkTest {
             assertEquals("$name: $text", reply(state, command, context).reply, reply(state, text, context).reply)
         }
         val (menu, context) = steps.getValue("menu")
+        for (text in listOf("obrigado, atendente", "valeu, atendente")) assertTrue(text, reply(menu, text, context).next.step != OrderStep.HANDOFF)
         assertTrue(reply(menu, "oi, loja", context).reply is OrderReply.WithSmallTalk)
     }
 
@@ -221,17 +241,18 @@ class SmallTalkTest {
         val words = listOf(
             "fechar", "Fechar pedido", "finalizar", "finalizar pedido", "finalizar compra", "concluir", "concluir pedido", "pode fechar",
             "quero finalizar o pedido", "só isso", "é só isso", "não, só isso", "só isso, obrigado", "mais nada", "opa, pode fechar!", "✅ Finalizar pedido",
+            "não", "não, obrigado", "obrigado, só isso", "valeu, só isso", "ok, só isso", "é só", "pode ser só isso", "fechado", "confirmar",
         )
         for (text in words) {
             val decision = reply(cart, text, context)
             assertEquals(text, one.reply, decision.reply)
             assertEquals(text, one.next.step, decision.next.step)
         }
-        for (text in listOf("fechar?", "que horas vocês fecham", "não quero fechar", "só isso?", "fecha", "não")) {
+        for (text in listOf("fechar?", "que horas vocês fecham", "não quero fechar", "só isso?", "fecha", "sim", "não achei")) {
             assertEquals(text, OrderStep.CART, reply(cart, text, context).next.step)
         }
         val (review, reviewContext) = steps.getValue("resumo")
-        for (text in words) assertEquals(text, OrderStep.REVIEW, reply(review, text, reviewContext.copy(answersReview = true)).next.step)
+        for (text in words.filterNot(::isClearYes)) assertEquals(text, OrderStep.REVIEW, reply(review, text, reviewContext.copy(answersReview = true)).next.step)
     }
 
     @Test

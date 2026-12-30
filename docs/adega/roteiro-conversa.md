@@ -328,7 +328,7 @@ Pedido do dono: cada coisa com o emoji que a representa, em todas as mensagens. 
 
 #### Finalizar o pedido (0.4.61)
 - Cada opção do fechamento leva um emoji que diz o que ela faz, depois do número; o número continua. ✅ só em seguir em frente (finalizar, confirmar, continuar com Pix), ❌ só em cancelar. Com "Usar emojis" desligado, ficam só os números.
-- No carrinho, "fechar pedido", "finalizar", "concluir", "pode fechar", "só isso", "mais nada" (lista fechada em `CloseOrder.kt`, mensagem inteira) valem o `1`: seguem para endereço e pagamento. No resumo não valem: quem confirma é o `1` ou um "sim" claro.
+- No carrinho, "fechar pedido", "finalizar", "concluir", "pode fechar", "só isso", "mais nada" (lista fechada em `CloseOrder.kt`, mensagem inteira) valem o `1`: seguem para endereço e pagamento. Também "não", "não, obrigado", "fechado" e "confirmar", que respondem a "Mais alguma coisa?". Com itens no carrinho e a lista de produtos aberta, "só isso" e "fechar pedido" voltam ao carrinho. No resumo não valem: quem confirma é o `1` ou um "sim" claro.
 
 #### `cart_summary` (tela `CART` — fundida com "mais alguma coisa?")
 - **Com emojis:**

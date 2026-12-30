@@ -221,7 +221,8 @@ class OrderStateMachine(
         val names = if (state.step in SEARCH_STEPS) registeredNames(ctx) else emptyList()
         val talk = splitSmallTalk(input.text, names)
         val only = smallTalkOnly(input.text, names, yesCounts = state.step in STEPS_WITHOUT_YES)
-        if (only != null && state.step.answersAScreen() && (ctx.storeStatus.open || state.step.runsWithStoreClosed())) {
+        val finishing = state.step == OrderStep.CART && finishesCart(input.text)
+        if (only != null && !finishing && state.step.answersAScreen() && (ctx.storeStatus.open || state.step.runsWithStoreClosed())) {
             return handleSmallTalk(state, only, ctx)
         }
 
@@ -249,6 +250,10 @@ class OrderStateMachine(
 
         // 9. Passo atual.
         val named = withoutGreeting(input, talk)
+        // "Só isso", "fechar pedido" com itens no carrinho e outra tela aberta: volta ao carrinho, onde se finaliza.
+        if (state.step in STEPS_BESIDE_THE_CART && state.cart.isNotEmpty() && isCloseOrder(named.text)) {
+            return openCart(state, state.cart, ctx, feedback = "").asRebuiltMenu()
+        }
         return when (state.step) {
             OrderStep.START -> handleStart(state, ctx).let { searchFromFirstMessage(it.next, named, ctx) ?: it }
             OrderStep.ASK_NAME -> handleAskName(state, input, ctx)
@@ -1482,7 +1487,7 @@ class OrderStateMachine(
         if (textCommand == "anteriores" && "prev" in state.menu) {
             return openCart(state, state.cart, ctx, feedback = "", page = (state.page - 1).coerceAtLeast(0)).asPageChangeFrom(state)
         }
-        val choice = if (isCloseOrder(input.text)) 1 else parseMenuNumber(input.text) ?: return nameOrInvalid(state, input, ctx)
+        val choice = if (finishesCart(input.text)) 1 else parseMenuNumber(input.text) ?: return nameOrInvalid(state, input, ctx)
         return when {
             choice == 1 -> {
                 if (state.cart.isEmpty()) {
@@ -2818,6 +2823,8 @@ internal fun OrderReply.showsWhatToAnswer(step: OrderStep): Boolean = when (this
     is OrderReply.LgpdConfirm,
     is OrderReply.LgpdDeleted, is OrderReply.LgpdKept, is OrderReply.HandoffHuman, is OrderReply.LoopBreakerHandoff -> true
 }
+
+private val STEPS_BESIDE_THE_CART = setOf(OrderStep.CATEGORY, OrderStep.PRODUCT, OrderStep.VARIANT, OrderStep.TEMPERATURE, OrderStep.QUANTITY)
 
 /** Aqui não há nada para confirmar: "beleza" e "ok, obrigado" são conversa, nunca nome nem endereço. */
 private val STEPS_WITHOUT_YES = setOf(

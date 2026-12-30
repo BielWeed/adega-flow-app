@@ -63,10 +63,11 @@ class OutOfStockFormatAndSafeTakeTest {
             assertTrue(header.contains(" e mais "))
             assertTrue(text.contains("*Seu carrinho atualizado:*"))
             assertTrue(text.contains("*Subtotal:*"))
-            assertTrue(text.contains("1️⃣ ✅ *Finalizar pedido*"))
-            assertTrue(text.contains("2️⃣ ✏️ *Mudar quantidade*"))
-            assertTrue(text.contains("3️⃣ 🗑️ *Tirar último item*"))
-            assertTrue(text.contains("0️⃣ 🏠 Menu principal"))
+            assertTrue(withoutPictures(text).contains("1️⃣ *Finalizar pedido*"))
+            assertTrue(withoutPictures(text).contains("2️⃣ *Mudar quantidade*"))
+            assertTrue(withoutPictures(text).contains("3️⃣ *Tirar último item*"))
+            assertTrue(withoutPictures(text).contains("0️⃣ Menu principal"))
+            assertEquals(formatter === withEmojis, text.contains("0️⃣ 🏠 Menu principal"))
         }
     }
 
@@ -114,8 +115,9 @@ class OutOfStockFormatAndSafeTakeTest {
             assertFalse("quebra de linha não pode vazar no cabeçalho", header.contains('\n'))
             assertTrue(header.contains(" e mais "))
             assertTrue(text.contains("Escolha uma categoria para continuar:"))
-            assertTrue(text.contains("1️⃣ Categoria Longa 1"))
-            assertTrue(text.contains("0️⃣ 🏠 Menu principal"))
+            assertTrue(withoutPictures(text).contains("1️⃣ Categoria Longa 1"))
+            assertTrue(withoutPictures(text).contains("0️⃣ Menu principal"))
+            assertEquals(formatter === withEmojis, text.contains("0️⃣ 🏠 Menu principal"))
         }
 
         // Item único longo com emoji exatamente atravessando a borda de MAX_MENU_LINE_LENGTH (78..79).
@@ -142,8 +144,8 @@ class OutOfStockFormatAndSafeTakeTest {
         assertTrue(productText.length < MAX_OUTBOUND_BODY_LENGTH)
         assertNoUnpairedSurrogates(productText)
         assertFalse(productText.substringBefore("\n\n").contains('\n'))
-        assertTrue(productText.contains("1️⃣ Oferta 1"))
-        assertTrue(productText.contains("0️⃣ 🏠 Menu principal"))
+        assertTrue(withoutPictures(productText).contains("1️⃣ Oferta 1"))
+        assertTrue(withoutPictures(productText).contains("0️⃣ Menu principal"))
 
         val productFallback = plain.format(OrderReply.ChooseProduct("Cervejas", offers, outOfStockItem = "***"))
         assertTrue(productFallback.startsWith("Um item acabou agorinha. Olha o que ainda tem:"))
@@ -154,8 +156,8 @@ class OutOfStockFormatAndSafeTakeTest {
         assertTrue(variantText.length < MAX_OUTBOUND_BODY_LENGTH)
         assertNoUnpairedSurrogates(variantText)
         assertFalse(variantText.substringBefore("\n\n").contains('\n'))
-        assertTrue(variantText.contains("1️⃣ Oferta 1"))
-        assertTrue(variantText.contains("0️⃣ 🏠 Menu principal"))
+        assertTrue(withoutPictures(variantText).contains("1️⃣ Oferta 1"))
+        assertTrue(withoutPictures(variantText).contains("0️⃣ Menu principal"))
 
         val variantFallback = plain.format(
             OrderReply.ChooseVariant(productName = "Heineken", variants = offers, outOfStockItem = "~~~"),

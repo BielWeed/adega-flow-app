@@ -28,7 +28,7 @@ private fun plain(word: String): String {
 }
 
 /** Só estas palavras longas aceitam um deslize ("notie", "obrgado", "tardr"): nas curtas, um deslize já é outra palavra. */
-private val TYPED_WRONG = listOf("noite", "tarde", "obrigado", "obrigada", "brigado", "brigada")
+private val TYPED_WRONG = listOf("noite", "tarde", "obrigado", "obrigada")
 private val NOT_A_SLIP = setOf("obrigado", "obrigada", "brigado", "brigada", "norte", "tardes", "noites", "obriga", "briga")
 
 private fun phrases(vararg texts: String): List<List<String>> = texts.map { text -> text.split(' ').map(::plain) }
@@ -135,6 +135,8 @@ internal fun splitSmallTalk(text: String, names: List<String> = emptyList()): Sm
     fun addressedAt(at: Int): Int {
         val skip = if (words.getOrNull(at)?.plain in MY) 1 else 0
         val who = words.getOrNull(at + skip)?.plain ?: return 0
+        // "Obrigado, só isso": o "só" é da frase seguinte.
+        if (who == "so" && words.getOrNull(at + skip + 1)?.plain == "iso") return 0
         return if (who in ADDRESSED && !isName(listOf(who))) skip + 1 else 0
     }
 
@@ -189,7 +191,7 @@ private fun List<String>.has(phrase: List<String>): Boolean = windowed(phrase.si
 
 /** Não confirmam nada (ClearYes.kt), mas também não são nome nem endereço. */
 private val AGREES = phrases("ta bom", "ta certo", "ta ok", "ta", "entendi", "entendido", "perfeito", "combinado").toSet()
-private fun agrees(text: String): Boolean = isClearYes(text) || plainWords(text) in AGREES
+private fun agrees(text: String): Boolean = isClearYes(text) || isCloseOrder(text) || plainWords(text) in AGREES
 
 /**
  * O tipo, quando a mensagem INTEIRA é conversa curta; `null` se não é. [yesCounts]: o passo não tem nada para confirmar, então "beleza",
@@ -197,7 +199,7 @@ private fun agrees(text: String): Boolean = isClearYes(text) || plainWords(text)
  */
 internal fun smallTalkOnly(text: String, names: List<String> = emptyList(), yesCounts: Boolean = false): SmallTalkKind? {
     val talk = splitSmallTalk(text, names)
-    if (talk.kind != null) return talk.kind.takeIf { talk.rest.isEmpty() || (yesCounts && agrees(talk.rest)) }
+    if (talk.kind != null) return talk.kind.takeIf { talk.rest.isEmpty() || (yesCounts && (agrees(talk.rest) || plainWords(talk.rest) == listOf("nao"))) }
     if (!yesCounts || !agrees(text)) return null
     val said = plainWords(text)
     return SmallTalkKind.ACK.takeIf { said.isEmpty() || names.none { plainWords(it).has(said) } }
@@ -206,5 +208,5 @@ internal fun smallTalkOnly(text: String, names: List<String> = emptyList(), yesC
 /** Texto livre (nome, endereço): nada ali é um "sim". */
 internal fun isSmallTalk(text: String): Boolean = smallTalkOnly(text, yesCounts = true) != null
 
-/** "opa, atendente", "oi, cadê meu pedido": o comando depois do cumprimento. "Oi, loja" é só cumprimento. */
-internal fun afterGreeting(text: String): String = splitSmallTalk(text).let { if (it.kind == null) "" else it.rest }
+/** "opa, atendente", "oi, cadê meu pedido": o comando depois do cumprimento. "Oi, loja" é só cumprimento; "valeu, atendente", agradecimento. */
+internal fun afterGreeting(text: String): String = splitSmallTalk(text).let { if (it.kind == SmallTalkKind.GREETING) it.rest else "" }

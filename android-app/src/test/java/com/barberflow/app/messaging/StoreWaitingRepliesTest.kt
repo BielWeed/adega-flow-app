@@ -45,8 +45,8 @@ class StoreWaitingRepliesTest : OwnerNoticeHarness() {
 
     // Texto do pedido de uma pessoa da loja (estilo padrão, com emoji): nome da loja e o "0" para voltar.
     private val confirmation =
-        "Pode deixar! Já avisei a *Adega do Zé*. Logo alguém te responde por aqui. " +
-            "Se quiser voltar ao atendimento automático, é só mandar o número 0. 👋"
+        "💬 Pode deixar! Já avisei a *Adega do Zé*. Logo alguém te responde por aqui. " +
+            "Se quiser voltar ao atendimento automático, é só mandar o número 0."
     private val reminder = "🕒 A loja já foi avisada e vai te responder em breve. Para voltar ao atendimento automático, mande 0."
 
     /** O mesmo caminho do aparelho: o envio só sai se `deliverIfCurrent` deixar (vínculo, pausa, sessão). */
@@ -702,7 +702,7 @@ class StoreWaitingRepliesTest : OwnerNoticeHarness() {
         clientSays("l2", "???", 2)
         clientSays("l3", "???", 3)
         assertTrue("o robô respondeu ao cliente antes de parar", sent().size > before)
-        assertTrue(sent().last().startsWith("Desculpa, não estou conseguindo te entender. Já avisei a *Adega do Zé*"))
+        assertTrue(sent().last().startsWith("💬 Desculpa, não estou conseguindo te entender. Já avisei a *Adega do Zé*"))
         assertTrue(bindings.get(chat)!!.attentionReason != "HUMAN")
         assertTrue("não é pedido de pessoa: ninguém espera a loja", !isWaitingForStoreNow(db, chat))
     }

@@ -12,13 +12,24 @@ private val CLOSES = Regex(
     "(?:(?:pode|quero|vou|vamos|bora|podemos) )?(?:fechar|finalizar|concluir|encerrar)(?: (?:o |a |meu |minha )?(?:pedido|compra|carrinho|conta))?" +
         "|(?:fecha|finaliza|conclui) (?:o |a |meu |minha )?(?:pedido|compra|carrinho|conta)",
 )
-private val THAT_IS_ALL = Regex("(?:nao )?(?:(?:e |por enquanto (?:e )?)?so isso(?: mesmo| por enquanto)?|(?:mais nada|nada mais))")
+private val THAT_IS_ALL = Regex("(?:nao )?(?:(?:e |por enquanto (?:e )?|pode ser )?so(?: isso)?(?: mesmo| por enquanto)?|mais nada|nada mais)")
+private val YES_BEFORE = Regex("^(?:ok|sim|isso|certo|beleza|blz|pronto|ta bom) (?=.)")
+
+/** Só no carrinho, que pergunta "Mais alguma coisa?" e tem "Finalizar pedido" na tela. */
+private val DONE_IN_THE_CART = setOf("nao", "fechado", "fechou", "confirmar", "confirmo", "confirma", "confirmado", "pronto")
 private val ACCENT = Regex("\\p{Mn}+")
 /** Pontuação e emoji não contam ("✅ Finalizar pedido"); a interrogação fica: "fechar?" é pergunta. */
 private val MARK = Regex("[^\\p{L}\\p{N}?]+")
 
-internal fun isCloseOrder(text: String): Boolean {
-    val plain = MARK.replace(ACCENT.replace(Normalizer.normalize(text.lowercase(Locale.ROOT), Normalizer.Form.NFD), ""), " ")
+private fun plainText(text: String): String =
+    MARK.replace(ACCENT.replace(Normalizer.normalize(text.lowercase(Locale.ROOT), Normalizer.Form.NFD), ""), " ")
         .trim().removeSuffix(" por favor")
+
+internal fun isCloseOrder(text: String): Boolean {
+    val plain = YES_BEFORE.replace(plainText(text), "")
     return CLOSES.matches(plain) || THAT_IS_ALL.matches(plain)
 }
+
+/** No carrinho: também o "não" que responde a "Mais alguma coisa?", com ou sem "obrigado". */
+internal fun finishesCart(text: String): Boolean =
+    listOf(text, splitSmallTalk(text).rest).any { isCloseOrder(it) || plainText(it) in DONE_IN_THE_CART }

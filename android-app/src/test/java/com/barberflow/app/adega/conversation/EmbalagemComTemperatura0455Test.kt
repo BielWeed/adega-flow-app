@@ -150,7 +150,7 @@ class EmbalagemComTemperatura0455Test {
             menu = listOf("var:v-lata", "var:v-fardo", "back"),
         )
         val repeated = formatter.format(send(oldVariant, "abc", c).reply!!)
-        assertTrue(repeated, repeated.contains("2️⃣ Fardo — a partir de R$ 59,90"))
+        assertTrue(repeated, repeated.contains("2️⃣ 🛍️ Fardo — a partir de R$ 59,90"))
         val temperature = send(oldVariant, "2", c)
         assertEquals(OrderStep.TEMPERATURE, temperature.next.step)
         assertEquals("v-fardo", temperature.next.selectedVariantId)
@@ -179,7 +179,7 @@ class EmbalagemComTemperatura0455Test {
         val list = variantList(ctx(lata.copy(coldPriceCents = null), fardo.copy(coldPriceCents = null)))
         assertEquals(listOf("var:v-lata", "var:v-fardo", "back"), list.next.menu)
         val text = formatter.format(list.reply!!)
-        assertTrue(text, text.startsWith("🍺 *Heineken* — qual embalagem?"))
+        assertTrue(text, text.startsWith("🛍️ *Heineken* — qual embalagem?"))
         assertFalse(text, text.contains("gelada"))
     }
 

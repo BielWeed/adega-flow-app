@@ -34,18 +34,18 @@ cadastrado, aviso entregue / CATEGORY / sem aviso / IMAGE	edcfb0ef14bf6ce3591633
 cadastrado, aviso entregue / CATEGORY / sem aviso / IMAGE_WITH_CAPTION	12b870aa08a4589b98e985b07ac996e1e0817f68dba1bbe478c5365c81c2a329
 cadastrado, aviso entregue / CATEGORY / sem aviso / DOCUMENT	db221bd138012ffd9ed67a00891f6c191fe74426da8a5ad2095aaae3287ba15f
 cadastrado, aviso entregue / CATEGORY / sem aviso / LOCATION	1991e1ddc6007465995cc0ada4a6c26f97f7e8aea726951b2218f25256fbe3e1
-cadastrado, aviso entregue / PRODUCT / aviso / AUDIO	25960c0c0f5c1c7cd7cd4eb29851b8f8ee6cefb88828d6ca9d2d0ca0b21c60df
-cadastrado, aviso entregue / PRODUCT / aviso / STICKER	07de2c34ce9ac77f8bab15b2ff10cc4421272b55e82f6c2273e1a36258b8ee47
-cadastrado, aviso entregue / PRODUCT / aviso / IMAGE	7f2f58891826f56514a1379495c278e89942e562d08f5d28917e135ad5bd79e9
-cadastrado, aviso entregue / PRODUCT / aviso / IMAGE_WITH_CAPTION	cfc9da50610f5f73bacc6c23310a6adafb4f2e7bc16ce9f77d0c8444acb198a1
-cadastrado, aviso entregue / PRODUCT / aviso / DOCUMENT	13f27f7f751949341351eda291ebb3b96d9abef1bf3799855f65c4eb77d79055
-cadastrado, aviso entregue / PRODUCT / aviso / LOCATION	9fc0d73423439461a046056d31cd220fe316881ce06a3b3c92aa42f604804387
-cadastrado, aviso entregue / PRODUCT / sem aviso / AUDIO	bb8f823a4a68ac2d99469300e335f4021c6336d849c3611cfed2e6d14c505d50
-cadastrado, aviso entregue / PRODUCT / sem aviso / STICKER	4c4c072fd35442da17242db9495971607e948c46feeff2ad0fce99aae427f4da
-cadastrado, aviso entregue / PRODUCT / sem aviso / IMAGE	e7f36ab1dbf09979a57189c174cf82f89bf729cf85eadc579eaae399de325a9f
-cadastrado, aviso entregue / PRODUCT / sem aviso / IMAGE_WITH_CAPTION	71f433c291f70968851cf8086615a44dc2b2707f05152cdd401fa76aca3c1069
-cadastrado, aviso entregue / PRODUCT / sem aviso / DOCUMENT	366742004f135ab328e86c36ce03542c4d5269a01867d425a333f7b1a3a47121
-cadastrado, aviso entregue / PRODUCT / sem aviso / LOCATION	d8ccf59958e5d59e9b2b31972fd04b9126eaf641e3816c46b2d2a5aedfff6a41
+cadastrado, aviso entregue / PRODUCT / aviso / AUDIO	e9c30b4b92a522772b036d5dd44c5b0a727a5eb735bc4c9adeef0199ac07bfa8
+cadastrado, aviso entregue / PRODUCT / aviso / STICKER	69025f7d63a676ea2dcd384fd766b854c60022f2f4b899228568d623c1a7233f
+cadastrado, aviso entregue / PRODUCT / aviso / IMAGE	ae22cfb77449fd8864e285cf07206ed177d603a30ea32d45b4c93f5efef229a1
+cadastrado, aviso entregue / PRODUCT / aviso / IMAGE_WITH_CAPTION	15d0f6da5106057304728e6c0f9f84b006adc56ebb3087bf4042f32274ccd274
+cadastrado, aviso entregue / PRODUCT / aviso / DOCUMENT	a715b7b39343166f0e79fa12916eb539f13a4e8597487cc487834cca9424c16b
+cadastrado, aviso entregue / PRODUCT / aviso / LOCATION	9f113e5a50d061c736581bbabd3a74bec0049abf5e87a3b08f4bad44de316689
+cadastrado, aviso entregue / PRODUCT / sem aviso / AUDIO	4cb4dd685cecf6d42c4a99cc692152fbd8bf3fed9f20481f3138db17a38b0f96
+cadastrado, aviso entregue / PRODUCT / sem aviso / STICKER	fe348e61fdee4a9de22baf391f04842c5885e39a5e56d4d537b88a0df93cf75a
+cadastrado, aviso entregue / PRODUCT / sem aviso / IMAGE	2e19320d05e8b61930763054c77698c9829dd1807da90e096fbeb3b1f7277237
+cadastrado, aviso entregue / PRODUCT / sem aviso / IMAGE_WITH_CAPTION	947a7781bdc8a1cbaed0214f6c04dbd484ed33b33e0aa942065708e943c7e7d1
+cadastrado, aviso entregue / PRODUCT / sem aviso / DOCUMENT	dc331dabf91a8057bd079a805d2196b84c34344b39c0ba9a9ae2454e2cff396a
+cadastrado, aviso entregue / PRODUCT / sem aviso / LOCATION	9b67214395bc0377a0300986d7925ba1ccbf2b00cb768ad72a525300f7ebc6b3
 cadastrado, aviso entregue / QUANTITY / aviso / AUDIO	188819ac3e7596ca6565944eb369a7287a86bb9b9f4e04ea68621ab83f5b4c77
 cadastrado, aviso entregue / QUANTITY / aviso / STICKER	20eb1a833a06aa158ec8848fdc20c996ef9b85c1ea7e07161f80a2e0e5d9ca54
 cadastrado, aviso entregue / QUANTITY / aviso / IMAGE	fb1b1f9c94769cf0b2598d6040ef768b9325089a7a69c3555a018b6a19b815a9
@@ -166,18 +166,18 @@ cadastrado, aviso ainda nao entregue / CATEGORY / sem aviso / IMAGE	840fb68826d5
 cadastrado, aviso ainda nao entregue / CATEGORY / sem aviso / IMAGE_WITH_CAPTION	0f71573d6dc7def55d5e35b9995b4bc9b78c24d52412f33b8ef6014be50df2d0
 cadastrado, aviso ainda nao entregue / CATEGORY / sem aviso / DOCUMENT	410bb68eabcb7a194cb36e8b5626056bcd85526d222376ae31a46a391c7257a1
 cadastrado, aviso ainda nao entregue / CATEGORY / sem aviso / LOCATION	a1d49e0ba1c580791d8d4d5ea2d2562ea90d3067af850707864ce88cd68a6f9b
-cadastrado, aviso ainda nao entregue / PRODUCT / aviso / AUDIO	c203aaf29c70447bfc4322f567675239495fa6d044bd88de8cf372af5bd74679
-cadastrado, aviso ainda nao entregue / PRODUCT / aviso / STICKER	4e66dd5a1c670bba105d2c140d0528a258125030b3053223d3dfa03599668649
-cadastrado, aviso ainda nao entregue / PRODUCT / aviso / IMAGE	945f1247135ef25b978efee6a4860572375abbcaf6aa80d52eaa978e71eacad6
-cadastrado, aviso ainda nao entregue / PRODUCT / aviso / IMAGE_WITH_CAPTION	c40404064d330899451d3aa3fa754c72163a22f20ae726b1151c7f098dda47e3
-cadastrado, aviso ainda nao entregue / PRODUCT / aviso / DOCUMENT	c57bea388456f22138f3160e9ef0cf02e0779b17b45490ead6289b95e1d7fb43
-cadastrado, aviso ainda nao entregue / PRODUCT / aviso / LOCATION	f7dcc2e634e23b83b132f7d32403206b124ec95d85ad9116996698c20c010681
-cadastrado, aviso ainda nao entregue / PRODUCT / sem aviso / AUDIO	e8f5744547fe4fe3f56a90df67fe3ffd0f949391a4451b0462831ceed0130de1
-cadastrado, aviso ainda nao entregue / PRODUCT / sem aviso / STICKER	b23281e26cdea8102e16f714af2e8c048a4ccf8ea0bc18317173c1c101215da5
-cadastrado, aviso ainda nao entregue / PRODUCT / sem aviso / IMAGE	f492e50050a1aca3e59a7cf5f64432843cf4cadcac430e3e59eb8e8379029c45
-cadastrado, aviso ainda nao entregue / PRODUCT / sem aviso / IMAGE_WITH_CAPTION	e59802de4d90c847313fe666f5f57df5355a8cd618bffe04290e6db4c25a31db
-cadastrado, aviso ainda nao entregue / PRODUCT / sem aviso / DOCUMENT	a633aad121c24cf2c5ce63f0bec881fa7fc6fe181144a7b605319b66ca4044e6
-cadastrado, aviso ainda nao entregue / PRODUCT / sem aviso / LOCATION	c7b2796d6f48cf6cdf2d9e0462347285c4d091e4e3773268dd8dab86cab0eb0b
+cadastrado, aviso ainda nao entregue / PRODUCT / aviso / AUDIO	1aa84bfffde4faf26765e574fdb2ba86f75aba32e871f555a4e2c9ae2b289b9a
+cadastrado, aviso ainda nao entregue / PRODUCT / aviso / STICKER	f14e46350c350adbd9eb01a71ca77d4025ca0a86dded5c43d2cc577821f74f02
+cadastrado, aviso ainda nao entregue / PRODUCT / aviso / IMAGE	a411028aef46a29f74f360ee84593f382679e93dab54a8b7bf71cec99c9991e1
+cadastrado, aviso ainda nao entregue / PRODUCT / aviso / IMAGE_WITH_CAPTION	20e6fe230f7c82fbb7a40dbb5264c8157575ea697d03dd87e9ea73e418d43e58
+cadastrado, aviso ainda nao entregue / PRODUCT / aviso / DOCUMENT	70696817f3f3908095c19184b02f55b116f4a9a27d6f82519bf4a21b89558e5e
+cadastrado, aviso ainda nao entregue / PRODUCT / aviso / LOCATION	371f95f1f5062bbf1d490d6a6e9af3cd1f87bf620c720b566144245560ab5881
+cadastrado, aviso ainda nao entregue / PRODUCT / sem aviso / AUDIO	e1c411cdcb1efd3a54f7797a7dc830feda292bad92ed44848113876ffadda5ba
+cadastrado, aviso ainda nao entregue / PRODUCT / sem aviso / STICKER	9cd37fa9cc6dd4a084bd22f32ecf56720bb4444c2f7e842867f34d31d2cfabbc
+cadastrado, aviso ainda nao entregue / PRODUCT / sem aviso / IMAGE	def11a7b6bc3546f056508ff2de2c636f9caab7c6375b210d175caa9d341f7f1
+cadastrado, aviso ainda nao entregue / PRODUCT / sem aviso / IMAGE_WITH_CAPTION	b875b53749720aff26b57b268723395281529220a2328f329ed796824fc379c8
+cadastrado, aviso ainda nao entregue / PRODUCT / sem aviso / DOCUMENT	5b7ba3a05dc076a5e856d163740e40c770622c8c5dfbea0d5568f6e2470343d6
+cadastrado, aviso ainda nao entregue / PRODUCT / sem aviso / LOCATION	1d2012d8cc67f8264de559cc5af7fba6625b35dbbed0a7239ba2d2c9039b014d
 cadastrado, aviso ainda nao entregue / QUANTITY / aviso / AUDIO	a4fabbc14aa76a3d4c2b6f022ae7ff510b9302217fa47ed35bc1bf8359cef064
 cadastrado, aviso ainda nao entregue / QUANTITY / aviso / STICKER	a5df1a0a7d45f54884f0463e454041b4fe65861f55f9fc836480c633c0d1d2b0
 cadastrado, aviso ainda nao entregue / QUANTITY / aviso / IMAGE	57ec7a494ff5d15797c5d9fedd9d04ff257145922b31cb1b4645a6437cb18f57
@@ -264,27 +264,27 @@ cadastrado, aviso ainda nao entregue / LGPD_CONFIRM / sem aviso / DOCUMENT	2edcf
 cadastrado, aviso ainda nao entregue / LGPD_CONFIRM / sem aviso / LOCATION	367a6c625c6d73266a2ed2d766340ce3869e618689f4dbd110b94443a491d790
 cadastrado, Pix aberto / START / aviso / AUDIO	8243dfa76da49497313f74737a54d6054e1f0725efc544cd0a9de0a5f9026f09
 cadastrado, Pix aberto / START / aviso / STICKER	a0b44787a3d08503cfb99975b61bf8a4f8654294abe79b1fb679357e50f228fc
-cadastrado, Pix aberto / START / aviso / IMAGE	a4a52913baff7b8ca4f63d11fdc0bbd01dac311866a0e9e544a096efa21f1a9a
-cadastrado, Pix aberto / START / aviso / IMAGE_WITH_CAPTION	a25334a4309a3c9dbfff1711a5a292e090a17e42cdadb2978e5a9d02f051fe25
-cadastrado, Pix aberto / START / aviso / DOCUMENT	8f7910e6e5d913cf35ce0e86a89f8b4f1ec850fbb7435e28d959b6b7eb19fbc6
+cadastrado, Pix aberto / START / aviso / IMAGE	187f0baca437f63f61911cfb5021d24116db5f67cc06a4390a04e87cbbfd2fbc
+cadastrado, Pix aberto / START / aviso / IMAGE_WITH_CAPTION	c1095e6d76fbfb8e1d74c3681bc5efd66004ba3c7c10bbeebd89b5c04786c83c
+cadastrado, Pix aberto / START / aviso / DOCUMENT	43888eed9d71f57e6649f05d35fe3a6371974323ed89673ffde41ff0b0304ab1
 cadastrado, Pix aberto / START / aviso / LOCATION	7109890684847bbbe0a34e5c70b5866e398de35c00b00df62ed6914a20d3a0b5
 cadastrado, Pix aberto / START / sem aviso / AUDIO	13ed469259e74e8700819a8d1bc7871f086f29c2cb95d079291767ccaeb4174b
 cadastrado, Pix aberto / START / sem aviso / STICKER	74f833f91239b1008dff19fd7c5c1665c4bf1fedfa407ce04168dbba8d0a82e4
-cadastrado, Pix aberto / START / sem aviso / IMAGE	2d9561d272eacd1db0aff2160c932d57ae75eeb74becdb93adad3f1136d202eb
-cadastrado, Pix aberto / START / sem aviso / IMAGE_WITH_CAPTION	6a2d5a173cf95d715f350f4c9f7741aa426dbeef63c0bbc1400242c378e3d07d
-cadastrado, Pix aberto / START / sem aviso / DOCUMENT	07c5cec0d15f950e5279393c9ddbd5857f4009b3aa59e174ec1362fcb5d7bddf
+cadastrado, Pix aberto / START / sem aviso / IMAGE	1550862923c0328104faae3c0a56ebbd8f04ca5be5d2da3d7dd97732698d48ec
+cadastrado, Pix aberto / START / sem aviso / IMAGE_WITH_CAPTION	b8d21896852ce3e580d20f6a85f24b2d4c12ed00b1705d3f4e424520e9a1df5f
+cadastrado, Pix aberto / START / sem aviso / DOCUMENT	ae9d513e79c516237fe69aa16c4fde5a32abf49cf15bf63e819411d26d84784a
 cadastrado, Pix aberto / START / sem aviso / LOCATION	57dc2f8a9c00c0f6320f99bfa6f19860b31525fa53d3e2740be89b9344da5637
 cadastrado, Pix aberto / MAIN_MENU / aviso / AUDIO	f912be7d14b9f76653d0c5c392956222f7009277b93ac026864aea98c03dc376
 cadastrado, Pix aberto / MAIN_MENU / aviso / STICKER	ab62a214a4da27474d592a580c3b18165fd9495ffaca5e71f795e87c93260fea
-cadastrado, Pix aberto / MAIN_MENU / aviso / IMAGE	8c0e063abb6678d0d0cf48eaffed2715e7915813cc6965149c8b13822303c850
-cadastrado, Pix aberto / MAIN_MENU / aviso / IMAGE_WITH_CAPTION	1fa94757745f3e7e01cb1fa77a75030a7c7bdfda36d410f212f1450641f012e7
-cadastrado, Pix aberto / MAIN_MENU / aviso / DOCUMENT	9f53e7f6d5b75309d0ef5626710b276ed363582228a59840960a25e8d65d8eef
+cadastrado, Pix aberto / MAIN_MENU / aviso / IMAGE	41396733d63ca3849b5a2ef98d250d59eb8b470a2d3cb732f97d01b35d302e8b
+cadastrado, Pix aberto / MAIN_MENU / aviso / IMAGE_WITH_CAPTION	d87a9412f1202cf3276a8953d08352f7f025609301f0b2b56ccdba00651dfb95
+cadastrado, Pix aberto / MAIN_MENU / aviso / DOCUMENT	dbd949cdba577100cd87bcf148cd4fa3f76d458c386d42e0a95c5bf43f5b58e2
 cadastrado, Pix aberto / MAIN_MENU / aviso / LOCATION	4b40a03125b98a1682cda96db243e92e01c93ac420fd76c6c4a940c5c4aa880e
 cadastrado, Pix aberto / MAIN_MENU / sem aviso / AUDIO	6dcdafb1986696f79146a80980835b941e01881b2b43c5695ba86cb78d9e03f8
 cadastrado, Pix aberto / MAIN_MENU / sem aviso / STICKER	18b25397dde564a6f4e5782eb2476a1d741d51f942a6d799850cd6c373241804
-cadastrado, Pix aberto / MAIN_MENU / sem aviso / IMAGE	f3eaffefbae67bde147d3ea35105b7d43ccf23bfba60ea244549878336268597
-cadastrado, Pix aberto / MAIN_MENU / sem aviso / IMAGE_WITH_CAPTION	2578a9805fa998b414a789a389683a220c6a9f976382869efe8e223aebe9a6d5
-cadastrado, Pix aberto / MAIN_MENU / sem aviso / DOCUMENT	6ba0d3b8689a851d6cecd02e5827369389f0f022ceb7e899d6cccc4dd331e161
+cadastrado, Pix aberto / MAIN_MENU / sem aviso / IMAGE	433006e1681c8d5805f75af07928eff80e880e4a5ff3ad6d00f5eacb1648e5b6
+cadastrado, Pix aberto / MAIN_MENU / sem aviso / IMAGE_WITH_CAPTION	892860ef507bef522d95222f88a98bf76586aeb1ca5a4c05320147c7a258efbf
+cadastrado, Pix aberto / MAIN_MENU / sem aviso / DOCUMENT	32abf70c9d825556fae92d07524e0312eeffcbd77af83d1bf5455e393e49ebb6
 cadastrado, Pix aberto / MAIN_MENU / sem aviso / LOCATION	16648988445ed00700f71cab607bb86c6986fc87e9b35568a13e3b8bdf79b877
 cadastrado, Pix aberto / CATEGORY / aviso / AUDIO	c4301aacef7acb89f22617741b36ee25b8a3cc753180aa1cc989be7227bdf8bb
 cadastrado, Pix aberto / CATEGORY / aviso / STICKER	1c780163c1309250dc1162260bfb48c462b5157ba27f9ade1b229409bd7e25ec
@@ -298,18 +298,18 @@ cadastrado, Pix aberto / CATEGORY / sem aviso / IMAGE	f51e03c17b980d55d2dba85945
 cadastrado, Pix aberto / CATEGORY / sem aviso / IMAGE_WITH_CAPTION	0881e73ec8215226588dd4508d64e5944480fe3a907bd5aadad01252d7e1656b
 cadastrado, Pix aberto / CATEGORY / sem aviso / DOCUMENT	7f9e9b0162b9fe06643b1b6ce118b9f73e10171cbcf0bd01fa7c1ef0067145b9
 cadastrado, Pix aberto / CATEGORY / sem aviso / LOCATION	adf4790937a3f9a2d990173177b76cdc1f86c9bacdfec52c8e90029ef9c8d235
-cadastrado, Pix aberto / PRODUCT / aviso / AUDIO	a1468714a966cb7d9a51748f8ef399b5e5d426710edd36173aa9975fb664213d
-cadastrado, Pix aberto / PRODUCT / aviso / STICKER	d7211c8d160eb9073c93d940ce8f00b4e4cbb2dd2fcb9b8c26580c4d23c63e6c
-cadastrado, Pix aberto / PRODUCT / aviso / IMAGE	55ade73544fe2a5d8b626c535daf4be1bbf6d1999a7c3bb0adaca0806691aadf
-cadastrado, Pix aberto / PRODUCT / aviso / IMAGE_WITH_CAPTION	505c0e4e76c414f0a68870b49878186f3619c6861566a853d6d67df8fbac30be
-cadastrado, Pix aberto / PRODUCT / aviso / DOCUMENT	3337fe81444e34dab33a9946cd46000f6382ee0eadf6af06fc11b3c511b42826
-cadastrado, Pix aberto / PRODUCT / aviso / LOCATION	152eeac6d03f584c1c052341be9e20de8eea13d7abf78e6b480d2ce34c45167f
-cadastrado, Pix aberto / PRODUCT / sem aviso / AUDIO	b8c8be12771e3996b72c7caeabd97edfdcef04d19e6ce17ef4af180f7834abf9
-cadastrado, Pix aberto / PRODUCT / sem aviso / STICKER	b1dd03a62e3a344e3535f5bd0949639f1d76a3b0c7b92bf47d305d54588a5ed1
-cadastrado, Pix aberto / PRODUCT / sem aviso / IMAGE	07b6dc0818cd9b09f163261c7f22b9374f2199e95a67995127d272566b193de1
-cadastrado, Pix aberto / PRODUCT / sem aviso / IMAGE_WITH_CAPTION	7861cfe683cba5536be8bab19697bd58d1fbbdcbfe5001f401a6090f9468189c
-cadastrado, Pix aberto / PRODUCT / sem aviso / DOCUMENT	2028b79be3b53146eb1a7558ae5016832ef760f62819453ccaf2214f6960c601
-cadastrado, Pix aberto / PRODUCT / sem aviso / LOCATION	431e0188608fd1cda5a97f3cc1937852774effc49a2aec73e761a6dc1fcd3ecd
+cadastrado, Pix aberto / PRODUCT / aviso / AUDIO	8fa3fd307efb6005ae24579ef8fe193b2a37908b2cd43993104b65c389085deb
+cadastrado, Pix aberto / PRODUCT / aviso / STICKER	3b1742334c07b60dd8defe4c8561a42c9b29945ab27e9782b00c638b317d0189
+cadastrado, Pix aberto / PRODUCT / aviso / IMAGE	a2ac3e855400af56f19c2505e0ab304663e68188f928dc21fabb1a4d60b78ee9
+cadastrado, Pix aberto / PRODUCT / aviso / IMAGE_WITH_CAPTION	1057c9484734c2e1f03b5be09b81dd4b3d25517fc5b79b6f87edfadb7d4a44f6
+cadastrado, Pix aberto / PRODUCT / aviso / DOCUMENT	92eed1f624d36ea6a900eccec965ea230f177483f832071d7c6c7d623c01f995
+cadastrado, Pix aberto / PRODUCT / aviso / LOCATION	7e6251c2c0b329d837f805ccd2a3e7d4258320dc729ca698d2e8d4c8dd2aa1d9
+cadastrado, Pix aberto / PRODUCT / sem aviso / AUDIO	89ed4a1ebae5ea30b2991ef5edaee4c275478888b6306b59fcaef6d953eaeb0d
+cadastrado, Pix aberto / PRODUCT / sem aviso / STICKER	319c7517e24d33953c7c30b08794892704761b8a87e317b494f288e12acb5e88
+cadastrado, Pix aberto / PRODUCT / sem aviso / IMAGE	39ca45980e5480dd77840aa341c9cdd062fb2a131a6d0b044e0dcbe45ccff335
+cadastrado, Pix aberto / PRODUCT / sem aviso / IMAGE_WITH_CAPTION	ca8b04552bc28052b681d8bf147952ea9a34ddde6dabd720d88e0e854c02188e
+cadastrado, Pix aberto / PRODUCT / sem aviso / DOCUMENT	8194978a39d77083328314cbde9d597f37b891d4d21b22c08ab0fa512bacc336
+cadastrado, Pix aberto / PRODUCT / sem aviso / LOCATION	fb3cce5ac3a4dfd91839629f806e563bfe61e65ae700dbac5a1f869834a34e33
 cadastrado, Pix aberto / QUANTITY / aviso / AUDIO	91da4553765290b4245bcbafc3a5cd88d86dd71436d1f8dec03702fc1ed93662
 cadastrado, Pix aberto / QUANTITY / aviso / STICKER	61f89c476f27a0461694b973e3b25a9f24b9bb3fbf020bdb0e25025f031579e9
 cadastrado, Pix aberto / QUANTITY / aviso / IMAGE	d69559b2f83873488806b7f2244a9862676dbe5c91ec028968a967ebc6cde7b9
@@ -348,15 +348,15 @@ cadastrado, Pix aberto / ADDRESS_TEXT / sem aviso / DOCUMENT	2a359e1f6b9e7587210
 cadastrado, Pix aberto / ADDRESS_TEXT / sem aviso / LOCATION	c2469ded9e55737ffe275e782796c4b880552dfaa63c887d53885f3f7853f742
 cadastrado, Pix aberto / COMPLETE / aviso / AUDIO	0103dd08d5ebc8fd9bc13d623afef5beeab39430dc235d5ae272ee36b2914551
 cadastrado, Pix aberto / COMPLETE / aviso / STICKER	1f765846be96d0f40a081fc9b7c39c9fc5b8937ae6488ed096b0c9eaf04c9d90
-cadastrado, Pix aberto / COMPLETE / aviso / IMAGE	fc130c68ec5586345a1e9b50ec73203622d4c8ce12dceb7e325a737d554995d4
-cadastrado, Pix aberto / COMPLETE / aviso / IMAGE_WITH_CAPTION	83b7e2471e7c9431810d078b9b38193adbc541a6e490d66dfd602d1e0854d36b
-cadastrado, Pix aberto / COMPLETE / aviso / DOCUMENT	59392372329a2c508c375fe6be36847a244b0b1a36d9e6f57495bf92c58b6b53
+cadastrado, Pix aberto / COMPLETE / aviso / IMAGE	c14a35978f6ecbf38381b682b2fff0b99965ae825a960d3f92a4c9397e5e389d
+cadastrado, Pix aberto / COMPLETE / aviso / IMAGE_WITH_CAPTION	44f90c6d1cf3dcfc96fbe7930cc4e7e4cd86afd75ac5cd9286dfefc6f7d6ec80
+cadastrado, Pix aberto / COMPLETE / aviso / DOCUMENT	9d885854398b8f8e032fbf2690f37c0e27a39fe258f47258b1e5a41fc9326b66
 cadastrado, Pix aberto / COMPLETE / aviso / LOCATION	b3e64469f10463a0fc6c01c9a52942196430b24ab63deaa99ffcf637b97c3bb7
 cadastrado, Pix aberto / COMPLETE / sem aviso / AUDIO	c3ce2f80f262a822ac0935c27c0de582cc5d6930ab724bee2e63183c525209a2
 cadastrado, Pix aberto / COMPLETE / sem aviso / STICKER	df776110f97e7a7e5b9e4ed97c8704478556f6e1b9ee87a8b3ffd1bc3dd11397
-cadastrado, Pix aberto / COMPLETE / sem aviso / IMAGE	44bce43d01a7f25133b823578911698b942a951ba609220af651fa91bff7be3c
-cadastrado, Pix aberto / COMPLETE / sem aviso / IMAGE_WITH_CAPTION	01919389c6ea1f3d058f89ffa33e396d7b8d923e12ba3a9fed9045bbea3b45cf
-cadastrado, Pix aberto / COMPLETE / sem aviso / DOCUMENT	ad4b2c4885e9a5d73c1e7a8b7b121c6617a3383d35cfdb41f3a7e2492842c88d
+cadastrado, Pix aberto / COMPLETE / sem aviso / IMAGE	4145995de9d6e51a2d8f8521912f24c1446f469d92519e8e9faf7e0793ac8a6a
+cadastrado, Pix aberto / COMPLETE / sem aviso / IMAGE_WITH_CAPTION	c0ee3163899ff49e0088abc1024be692b34d2c2ca67258cbb06aba088f70db71
+cadastrado, Pix aberto / COMPLETE / sem aviso / DOCUMENT	1626b5cbefa884e678bf61fefa788cea954573246de07e2ce37c28ea44ef26a7
 cadastrado, Pix aberto / COMPLETE / sem aviso / LOCATION	8c1dbb15e1a4d04f83a37afd8f664438280b35a52499d74c8788103860f77605
 cadastrado, Pix aberto / ASK_NAME / aviso / AUDIO	8a508e826ffc4bf76425f43f28e3ffdf1a2f544803000d4f8b33c0f57419ec54
 cadastrado, Pix aberto / ASK_NAME / aviso / STICKER	4b74f77b0eca0f8caabdf53594093c53bfe3d22f9681bc3a5a1e277df0c517a8
@@ -430,18 +430,18 @@ sem nome / CATEGORY / sem aviso / IMAGE	9b766aa45046873b68d8b038c6449d586f2de7fd
 sem nome / CATEGORY / sem aviso / IMAGE_WITH_CAPTION	e2c08ca803ad9d8560b26d4aad561b13e7708cb4811ae5e6f9ba2404087e3c80
 sem nome / CATEGORY / sem aviso / DOCUMENT	45d2c9a1e93600c0767a29836b24c5fe02d294a85616c9c85a58079f864a663b
 sem nome / CATEGORY / sem aviso / LOCATION	8713c707214b6589829d5300b4b8917e3357b31d383668b99511d2211243a244
-sem nome / PRODUCT / aviso / AUDIO	e91d3217ac0930a95bcf70e77d1402e7297fa9f6b67c610539753533874584bf
-sem nome / PRODUCT / aviso / STICKER	9929ac507d9fe8052bbcaab1f3b492e23727d715bec627f1d9cc8a57e315d2f9
-sem nome / PRODUCT / aviso / IMAGE	97a464c0fc394d89e6c22b5b2330a4228a1034c1f9cdb1af386997b363a8a38f
-sem nome / PRODUCT / aviso / IMAGE_WITH_CAPTION	37ec73c05d2e95187bc4320d3191426c8849713db99464eab1a0339724676ef1
-sem nome / PRODUCT / aviso / DOCUMENT	7b04531b201d6931872d8c553ac1afcd294f5211179859605f7f854f43a13fcb
-sem nome / PRODUCT / aviso / LOCATION	1847d0bed29c09fd22f3f63a0c786c8ee5f1090167216ad18615536e49c4bec4
-sem nome / PRODUCT / sem aviso / AUDIO	3def6329cabfefe252950df1945c79fc5100fd30de3c9b58fe1ae095c91e9c59
-sem nome / PRODUCT / sem aviso / STICKER	9e784a27c2fbf4649092048afb0179aff5ed129848cfbf78b615e5b6539f46f9
-sem nome / PRODUCT / sem aviso / IMAGE	ff7c0bafe8fe872c1042f12d96ad37460f680d84447ab3b20142a1e4c4c70327
-sem nome / PRODUCT / sem aviso / IMAGE_WITH_CAPTION	6e4ee652c3bd0fd9bcc1f5addf9bc88c572657b30aa0bda14ec021a4529f9920
-sem nome / PRODUCT / sem aviso / DOCUMENT	89d980a01cd980f3c761efeadbb3bb087dbe3bfcd6c143d638f82d98149f2805
-sem nome / PRODUCT / sem aviso / LOCATION	239aa3f27df07bd6de37e40d69a7bf144cbeb54f40eb37c1314e270288bef247
+sem nome / PRODUCT / aviso / AUDIO	f9d5614631f2ca188c7d7de6ee8577bd59d92458c814504c14d2c5092f2e3f6e
+sem nome / PRODUCT / aviso / STICKER	64ecc7a163258ee374cf1c686e2b0754c367776cd2cf39f3068576baba786c49
+sem nome / PRODUCT / aviso / IMAGE	dc0f4e704087896b4dd9c1f9240760119b07dbbfd4cc72dbb7fde43fcf69b1c1
+sem nome / PRODUCT / aviso / IMAGE_WITH_CAPTION	0125fc9108eac3b3952f0fe9459d2a1ef78bea6c2c1e20b02acf45230911b924
+sem nome / PRODUCT / aviso / DOCUMENT	767b34117e20e80fc16fac9f4553db2782abea4bae87b2a8da9b509e3d8ac0b3
+sem nome / PRODUCT / aviso / LOCATION	a6b8ece2a2df0a32e1c247ef47c7fa0d608cafb2f63bce98adee04af3944939b
+sem nome / PRODUCT / sem aviso / AUDIO	fa3851df971258c28b3a37eacb814746ec1ef4bc3c5036d853ae1173d21b9a92
+sem nome / PRODUCT / sem aviso / STICKER	cd00d60562ea9a1ee53b1ce0200f2636a81eb89b7d4305b91d797d03765e4a6a
+sem nome / PRODUCT / sem aviso / IMAGE	9a1540844dc68cc821e1d67f450cf5c54ba533e9b146e53257601fd49903b602
+sem nome / PRODUCT / sem aviso / IMAGE_WITH_CAPTION	403f92344aa5c9a1af2f2a125aef6dce34ca8fc61a070ce175bffc7b983609da
+sem nome / PRODUCT / sem aviso / DOCUMENT	6f13f5bacaa11cce5201991e71913da0873208d9bd113e3c600f70c573290367
+sem nome / PRODUCT / sem aviso / LOCATION	7fca3b73792ea9be7c6ec61b27b123fc4e1c39dda8342dde1c56bbebd0e088ce
 sem nome / QUANTITY / aviso / AUDIO	46246bd8bd68d119cf96f41e9d843bdbd22bb5ef9f2b32c000f6485aed9e62bb
 sem nome / QUANTITY / aviso / STICKER	6030a5b833870ec2c03fae2ec0d3beb59abb35616d9809bb38f6463b07c2201c
 sem nome / QUANTITY / aviso / IMAGE	7543a747613f61bbd3072bb3d2bd72195d1386c955e5549fc780f53fcacab82a
@@ -562,18 +562,18 @@ sem idade / CATEGORY / sem aviso / IMAGE	23298600c8baeec3376d3531dc6d01edcd364aa
 sem idade / CATEGORY / sem aviso / IMAGE_WITH_CAPTION	d0b597925940d4c5da41de1bfbcfe398454c5fc32784fbd706939d7a7c3be5a5
 sem idade / CATEGORY / sem aviso / DOCUMENT	2c4883864b0844501f57f7b91845b3e9ca9bd3b4c2e31087ae3b837f5ae9c7ef
 sem idade / CATEGORY / sem aviso / LOCATION	395d97e43645066f2fe36453df57afae6d013ccf0aebed0ea4a6301c1014575f
-sem idade / PRODUCT / aviso / AUDIO	439e4d5b3ed07bd8f3414bb9cd1e687f8fee81b734951b616a66ee74c244f885
-sem idade / PRODUCT / aviso / STICKER	bdb4f21d41974db05a393d5e662f1fa57d363cd1729cb84833a37977dc805aab
-sem idade / PRODUCT / aviso / IMAGE	45f21021bbf0a473fea6ee9451983ad97262d6e724cdded554936788d04a6dbf
-sem idade / PRODUCT / aviso / IMAGE_WITH_CAPTION	cd3299754ddd2d16ca47c036730b0ba1cd31f4a91b02f64b992b1f600e193800
-sem idade / PRODUCT / aviso / DOCUMENT	9d743ee0f39cdfc4e79589428714451044e6167e0c58f9d8ae5dc317c4e9947c
-sem idade / PRODUCT / aviso / LOCATION	5a62e71e606c0ec75e300ab769661017e9ef3fc7b64e2f8aa6b6b93a983b070c
-sem idade / PRODUCT / sem aviso / AUDIO	b7bca3f8320a22335ba5401b972b0b9766981d8bb7f7c14bb95ce76afc0631b4
-sem idade / PRODUCT / sem aviso / STICKER	01a027044293c7f83c9abeb7ba7e51879f774e573973626e7b4acfb0be47fc52
-sem idade / PRODUCT / sem aviso / IMAGE	ca1669328e5166f8f5406f23780facd8ddc48d976b611e199f140914204f13be
-sem idade / PRODUCT / sem aviso / IMAGE_WITH_CAPTION	e45854c074d28f8b0f6c094230024b9087ecadc5bfc48c483e32ea8d77fc3542
-sem idade / PRODUCT / sem aviso / DOCUMENT	8ed956d99f066ffa7b1de43d42eb388e734b6f33e19ecc2075e11995935c98ab
-sem idade / PRODUCT / sem aviso / LOCATION	b74cee8defa51121dda325035662b8ab17b55919030921a907e9cac61aee044e
+sem idade / PRODUCT / aviso / AUDIO	050fc2eb83f621256614534ba46f263af70b7ff09d050cb46b86ea44e3f939d6
+sem idade / PRODUCT / aviso / STICKER	394cb4ed9717e4bf80c30f9f7c6d04cdd94e63254d4458c7443a26e0ed51bced
+sem idade / PRODUCT / aviso / IMAGE	4a4b1490f54f1c8a8f5c505ceef643100d45afc14c597ad8a3aa8e1576f501ff
+sem idade / PRODUCT / aviso / IMAGE_WITH_CAPTION	31a55e6767850080ff464a6be8adc91d1641fdebe59d52eb3585c8c7eb9b1a85
+sem idade / PRODUCT / aviso / DOCUMENT	97ed1af57c55aeea140952faa7f45df4e97eb5dc1cf9cd03ffa8ee3aa764c68a
+sem idade / PRODUCT / aviso / LOCATION	369cceff4f17acbe2850767601fe4d0e17d13eb93de68e335ad4dc35ee10d607
+sem idade / PRODUCT / sem aviso / AUDIO	521901d43a45ae5b6c81dcbac009b429c546a97706ee112563c836eb9f3d3010
+sem idade / PRODUCT / sem aviso / STICKER	28a1ae54ea317a9afb934e096a14ccaf99713ffbea4d1e3a90d75aab6c1f8f77
+sem idade / PRODUCT / sem aviso / IMAGE	5d569b7f103d6bdec25cb167025d224e650b0d6f6845588243a7c57e18fb450f
+sem idade / PRODUCT / sem aviso / IMAGE_WITH_CAPTION	50f779bd35d34ee17885c997a7fe28a3d8d16d248d7994f2f80da9c0cbe54def
+sem idade / PRODUCT / sem aviso / DOCUMENT	c892516b63ee494953d404229cec1b953050d2623d03e4a9520a2526fd3db1a5
+sem idade / PRODUCT / sem aviso / LOCATION	fef860b482027c251ae7ff42c624a5cb5292e1739ba801fa8df6039800f1c96e
 sem idade / QUANTITY / aviso / AUDIO	61e7315a331122915324f1736edf823bbe1c42bdd79fc20d81ad124f7075bf73
 sem idade / QUANTITY / aviso / STICKER	513015fb0e1db1b624b0593cd0d57a623b9374be260e737825c8795cfd10e2bd
 sem idade / QUANTITY / aviso / IMAGE	967d17df0c172cbcbd78e4ba44004deaabf133c40d31298e5a97105e56571c59

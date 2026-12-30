@@ -26,6 +26,8 @@ import org.junit.Test
  * [withoutBottleReturnFlag] cobre a 0.4.49: o campo novo `returnToPaymentAfterBottle` entra no `toString` do estado; ele só é retirado do texto
  * quando vale `false` (o valor que a 0.3.4 teria). Se algum caso devolver `true`, o texto muda e a comparação com a 0.3.4 falha.
  * [withoutLighterPhrases] cobre a 0.4.55: só as frases listadas mudaram; qualquer outra diferença de texto continua falhando.
+ * Na 0.4.61 a conversa inteira ganhou emojis: a referência foi refeita no commit publicado da 0.4.60, com este mesmo roteiro, tirando os
+ * emojis do texto ([withoutPictures]). As frases continuam presas à 0.3.4; os emojis são conferidos em RobotTextNeverLooksLikeMediaTest.
  */
 class ClosedStoreMediaAsIn034Test {
     @Test
@@ -126,6 +128,7 @@ class ClosedStoreMediaAsIn034Test {
 
         /** Frases que a 0.4.55 deixou mais leves: a nova volta a ser a antiga só para comparar o resto com a 0.3.4. */
         private val LIGHTER_PHRASES_0455 = listOf(
+            "*Finalizar pedido*" to "*Fechar pedido*", // 0.4.61
             "Pra começar, como posso te chamar? Manda só o seu *nome*." to "Antes de começarmos, qual é o seu *nome*?",
             "*Oi!* Que bom ter você aqui na *" to "*Olá!* Bem-vindo à *",
             "*Oi de novo, " to "*Olá de novo, ",
@@ -219,7 +222,8 @@ class ClosedStoreMediaAsIn034Test {
                 "LGPD_CONFIRM" to inState(OrderStep.LGPD_CONFIRM),
             )
             val out = linkedMapOf<String, String>()
-            for ((ctxName, ctx) in contexts) {
+            for ((ctxName, ctxWithEmojis) in contexts) {
+                val ctx = ctxWithEmojis.copy(withEmojis = false)
                 for ((stateName, base) in states) {
                     for (isWarned in listOf(true, false)) {
                         val state = if (isWarned) warned(base) else base
@@ -239,8 +243,8 @@ class ClosedStoreMediaAsIn034Test {
                                     .append('\n')
                                 val reply = (decision as? OrderDecision.Reply)?.reply
                                 if (reply != null) {
-                                    case.append("[emoji] ").append(withoutLighterPhrases(withoutOrderLocationText(label, withEmojis.format(reply)))).append('\n')
-                                    case.append("[emoji opcoes] ").append(withoutLighterPhrases(withEmojis.options(reply))).append('\n')
+                                    case.append("[emoji] ").append(withoutLighterPhrases(withoutOrderLocationText(label, withoutPictures(withEmojis.format(reply))))).append('\n')
+                                    case.append("[emoji opcoes] ").append(withoutLighterPhrases(withoutPictures(withEmojis.options(reply)))).append('\n')
                                     case.append("[plain] ").append(withoutLighterPhrases(withoutOrderLocationText(label, plain.format(reply)))).append('\n')
                                     case.append("[plain opcoes] ").append(withoutLighterPhrases(plain.options(reply))).append('\n')
                                 }

@@ -63,7 +63,8 @@ internal object SmallTalkCases {
     )
 
     /** Nome de gente que começa parecido: continua sendo nome. */
-    val PEOPLE = listOf("Olavo", "Salvador", "Eloá", "Oilton", "Falcão", "Salvelina", "Bento", "Tainá", "Aloísio", "Valéria", "Blza Maria")
+    val PEOPLE = listOf(
+        "Brígida", "Brígido","Olavo", "Salvador", "Eloá", "Oilton", "Falcão", "Salvelina", "Bento", "Tainá", "Aloísio", "Valéria", "Blza Maria")
 
     /** Produto com nome de cumprimento, e o que o cliente escreve. Quem está no cadastro ganha. */
     val PRODUCTS_LIKE_GREETINGS = listOf(

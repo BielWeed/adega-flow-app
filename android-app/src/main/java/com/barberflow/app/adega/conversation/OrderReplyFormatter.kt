@@ -422,13 +422,13 @@ class OrderReplyFormatter(private val withEmojis: Boolean, catalog: CatalogSnaps
                 "O pedido #$it que já está em andamento segue normalmente até a entrega."
             }.orEmpty()
             joinBlocks(
-                "Seus dados foram apagados deste atendimento. Se quiser fazer um novo pedido no futuro, é só mandar uma mensagem por aqui.",
+                "${prefix("🔒 ")}Seus dados foram apagados deste atendimento. Se quiser fazer um novo pedido no futuro, é só mandar uma mensagem por aqui.",
                 openOrderBlock,
             )
         }
 
         is OrderReply.LgpdKept -> joinBlocks(
-            "Pronto, não apaguei nada: seus dados continuam guardados.",
+            "${prefix("🔒 ")}Pronto, não apaguei nada: seus dados continuam guardados.",
             storeClosedNotice(reply.openingHours),
         )
 
@@ -442,7 +442,7 @@ class OrderReplyFormatter(private val withEmojis: Boolean, catalog: CatalogSnaps
         )
 
         is OrderReply.LoopBreakerHandoff ->
-            "Desculpa, não estou conseguindo te entender. Já avisei a *${safe(reply.storeName)}*, e alguém continua com você por aqui."
+            "${prefix("💬 ")}Desculpa, não estou conseguindo te entender. Já avisei a *${safe(reply.storeName)}*, e alguém continua com você por aqui."
     }
 
     /**

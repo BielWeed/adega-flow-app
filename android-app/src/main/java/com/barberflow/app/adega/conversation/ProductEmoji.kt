@@ -14,12 +14,12 @@ import java.util.Locale
 internal const val NEUTRAL_EMOJI = "🛍️"
 
 private val BY_WORD: Map<String, String> = listOf(
-    "🍺" to "cerveja breja chopp chope litrao",
+    "🍺" to "cerveja breja chopp chope",
     "🍷" to "vinho sangria",
     "🍾" to "espumante frisante champanhe champagne champanha prosecco sidra",
     "🥃" to "destilado whisky whiskey uisque cachaca aguardente pinga conhaque tequila rum licor dose quente bourbon",
     "🍸" to "gin gim vodka vodca",
-    "🍹" to "drink drinque coquetel coqueteis caipirinha caipiroska batida ice copao",
+    "🍹" to "drink drinque coquetel coqueteis caipirinha caipiroska batida copao",
     "🥤" to "refrigerante refri suco isotonico guarana coca fanta sprite pepsi tubaina tonica schweppes",
     "⚡" to "energetico monster",
     "💧" to "agua",
@@ -40,7 +40,7 @@ private val BY_WORD: Map<String, String> = listOf(
 ).flatMap { (emoji, words) -> words.split(' ').map { it to emoji } }.toMap()
 
 private val BY_PHRASE = listOf(
-    "agua de coco" to "🥥", "agua tonica" to "🥤", "red bull" to "⚡", "tira gosto" to "🍟", "queima de estoque" to "🏷️", "sem alcool" to "🥤", "nao alcoolico" to "🥤", "nao alcoolica" to "🥤",
+    "agua ardente" to "🥃", "agua de coco" to "🥥", "agua tonica" to "🥤", "red bull" to "⚡", "tira gosto" to "🍟", "queima de estoque" to "🏷️", "sem alcool" to "🥤", "nao alcoolico" to "🥤", "nao alcoolica" to "🥤",
 )
 
 /** Palavras que vêm antes do que a coisa é: "Nossas cervejas", "Bebidas quentes". */

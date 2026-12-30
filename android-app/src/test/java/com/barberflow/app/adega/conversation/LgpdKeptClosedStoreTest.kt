@@ -39,7 +39,7 @@ class LgpdKeptClosedStoreTest {
 
         val reply = kept.reply as OrderReply.LgpdKept
         for (f in listOf(withEmojis, plain)) {
-            val text = f.format(reply)
+            val text = withoutPictures(f.format(reply))
             assertTrue(text, text.startsWith("Pronto, não apaguei nada: seus dados continuam guardados."))
             assertTrue(text, text.contains("Agora estamos fechados."))
             assertTrue(text, text.contains("*Horário de funcionamento:* todos os dias, das 15:00 às 03:00"))
