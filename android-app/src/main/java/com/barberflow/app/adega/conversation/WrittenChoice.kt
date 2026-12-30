@@ -100,20 +100,21 @@ private class OptionWords(label: String, temperature: Temperature) {
 
     /** A embalagem de verdade: em "Fardo c/ 12 latas" é o fardo. */
     val packaging: String?
-    private val plain: Boolean
+    private val countable: Boolean
 
     /**
-     * "2 latas" são duas destas? "3 latas" não são três de "Pct 12 latas", nem "3 unidades" três de "12 unidades": rótulo com
-     * número solto ou palavra desconhecida deixa dúvida, e a quantidade é perguntada.
+     * "2 latas" são duas destas? "3 latas" não são três de "Pct 12 latas", nem "3 caixas" três de "Meia caixa" ou de "2 caixas
+     * com 12": número solto fora do lugar ou palavra desconhecida no rótulo deixa dúvida, e a quantidade é perguntada.
      */
-    fun counts(word: String?): Boolean = word != null && packaging == word && (word in BUNDLES || plain)
+    fun counts(word: String?): Boolean = word != null && packaging == word && countable
 
     init {
         val list = words(label)
         val found = LinkedHashSet<String>()
         val seen = LinkedHashSet<String>()
         val sizes = HashSet<String>()
-        var looseNumber = false
+        val loose = HashSet<String>()
+        var numberFirst = false
         var i = 0
         while (i < list.size) {
             val word = list[i]
@@ -122,7 +123,10 @@ private class OptionWords(label: String, temperature: Temperature) {
                 isNumber(word) -> {
                     seen += bare(word)
                     val sized = next?.let { size(word, it) }
-                    if (sized == null) looseNumber = true
+                    if (sized == null) {
+                        loose += bare(word)
+                        if (found.none { it in BUNDLES }) numberFirst = true
+                    }
                     if (sized != null) {
                         found += sized
                         sizes += listOf(sized, bare(word))
@@ -148,7 +152,10 @@ private class OptionWords(label: String, temperature: Temperature) {
         all = found
         numbers = seen
         packaging = found.firstOrNull { it in BUNDLES } ?: found.firstOrNull { it in PACKAGE_WORDS }
-        plain = !looseNumber && found.all { it == packaging || it in sizes || it in PLAIN_WORDS || it in TEMPERATURE_WORDS }
+        val bundle = packaging in BUNDLES
+        countable = !numberFirst && found.all {
+            it == packaging || it in sizes || it in PLAIN_WORDS || it in TEMPERATURE_WORDS || (bundle && (it in loose || it in PACKAGE_WORDS))
+        }
     }
 }
 
@@ -240,6 +247,10 @@ internal fun matchWrittenOption(
         ownName.containsAll(nameWords) && written.containsAll(ownName) &&
             otherNames.map(::signature).none { it.size >= ownName.size && written.containsAll(it) }
         )
+    // A busca tolera palavra que não conhece; aqui não: "coca zero" sem Coca Zero no cardápio não é a Coca-Cola da tela.
+    fun ofThisName(word: String) = word in ownName ||
+        (word.length >= MIN_SLIP_LETTERS && ownName.any { it.length >= MIN_SLIP_LETTERS && oneSlip(word, it) })
+    if (!nameWords.all(::ofThisName)) return WrittenMatch.NotAboutOptions
     // As palavras do nome sozinhas e o texto inteiro: em "2 fardos de coca" o 2 acharia a "Coca 2 L".
     if (!fullName && !(onlyThisProduct(nameWords.joinToString(" ") { it.replace(':', ' ') }) && onlyThisProduct(text))) return WrittenMatch.NotAboutOptions
     if (doubt) return WrittenMatch.Options(emptyList())
@@ -318,10 +329,13 @@ internal fun chooseByWords(
     }
     val screen = openQuantityForOffer(state, ctx, only)
     val quantity = options.quantity ?: return screen
-    // "2 fardo gelada" copiado da linha 2 da lista, desta ou da inteira que veio antes, é a opção, não a quantidade.
+    // "2 fardo gelada" copiado da linha 2 da lista, desta ou da inteira que veio antes, é a opção, não a quantidade. "2 fardos"
+    // não é cópia de "Fardo com 12".
     val line = quantity - 1
-    val copiedNumber = state.menu.getOrNull(line) in setOf(encodeOfferToken(only), "var:${only.variant.id}") ||
-        (if (usesCombinedList(all)) all.getOrNull(line) == only else all.map { it.variant.id }.distinct().getOrNull(line) == only.variant.id)
+    val label = words(only.variant.label)
+    val sameWords = words(input.text).all { canonical(it) !in PACKAGE_WORDS || it in label }
+    val copiedNumber = sameWords && (state.menu.getOrNull(line) in setOf(encodeOfferToken(only), "var:${only.variant.id}") ||
+        (if (usesCombinedList(all)) all.getOrNull(line) == only else all.map { it.variant.id }.distinct().getOrNull(line) == only.variant.id))
     // Já está no carrinho: mensagem reenviada, ou outro robô repetindo, não soma de novo sem o número.
     val repeated = state.cart.any { it.productId == productId && it.variantId == only.variant.id && it.temperature == only.temperature }
     if (screen.next.step != OrderStep.QUANTITY || screen.menuRebuilt || copiedNumber || repeated) return screen
