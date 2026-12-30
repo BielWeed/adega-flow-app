@@ -458,6 +458,7 @@ class OrderReplyFormatterTest {
         val reply = OrderReply.AskQuantity("Skol Litrão 1 L · gelada")
         val expected = "Quantas unidades de *Skol Litrão 1 L · gelada* você quer?\n\n" +
             "Manda só o *número* da quantidade (ex.: *2*, *3*, *6*).\n" +
+            "Pra deixar como está, mande *voltar*.\n" +
             "0️⃣ Menu principal"
         assertEquals(expected, withEmojis.format(reply))
         assertEquals(expected, plain.format(reply))
@@ -467,6 +468,7 @@ class OrderReplyFormatterTest {
     fun `quantity_invalid matches roteiro identically in both styles`() {
         val expected = "*Opa, não entendi a quantidade.*\n\n" +
             "Manda só o *número* (ex.: *2*, *3*, *6*).\n" +
+            "Se mudou de ideia, mande *voltar*.\n" +
             "0️⃣ Menu principal"
         assertEquals(expected, withEmojis.format(OrderReply.QuantityInvalid))
         assertEquals(expected, plain.format(OrderReply.QuantityInvalid))
@@ -476,7 +478,7 @@ class OrderReplyFormatterTest {
     fun `quantity_too_high matches roteiro identically in both styles`() {
         val reply = OrderReply.QuantityTooHigh(50)
         val expected = "Por aqui o limite é de até *50 unidades* por item. Para quantidades maiores, mande *0* e depois *4* para falar com a loja.\n\n" +
-            "Manda outra quantidade, ou *0* para o menu."
+            "Manda outra quantidade, ou *voltar*."
         assertEquals(expected, withEmojis.format(reply))
         assertEquals(expected, plain.format(reply))
     }
@@ -2342,7 +2344,7 @@ class OrderReplyFormatterTest {
 
         val aboveStock = OrderReply.QuantityAboveStock(4)
         val expectedAboveStock = "Só temos *4*. Quantas você quer?\n\n" +
-            "Manda o número, ou *0* para o menu."
+            "Manda o número, ou *voltar*."
         assertEquals(expectedAboveStock, withEmojis.format(aboveStock))
         assertEquals(expectedAboveStock, plain.format(aboveStock))
 

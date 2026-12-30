@@ -506,17 +506,17 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
         is OrderReply.AskQuantity -> if (reply.unitPriceCents != null) {
             "Quantos você quer? Manda só o número.\nPra trocar o item, mande *voltar*.\n0️⃣ Menu principal"
         } else {
-            "Manda só o *número* da quantidade (ex.: *2*, *3*, *6*).\n0️⃣ Menu principal"
+            "Manda só o *número* da quantidade (ex.: *2*, *3*, *6*).\nPra deixar como está, mande *voltar*.\n0️⃣ Menu principal"
         }
 
         OrderReply.QuantityInvalid ->
-            "Manda só o *número* (ex.: *2*, *3*, *6*).\n0️⃣ Menu principal"
+            "Manda só o *número* (ex.: *2*, *3*, *6*).\nSe mudou de ideia, mande *voltar*.\n0️⃣ Menu principal"
 
         is OrderReply.QuantityTooHigh ->
-            "Manda outra quantidade, ou *0* para o menu."
+            "Manda outra quantidade, ou *voltar*."
 
         is OrderReply.QuantityAboveStock ->
-            "Manda o número, ou *0* para o menu."
+            "Manda o número, ou *voltar*."
 
         is OrderReply.MinOrderNotMet -> {
             val actions = joinBands(
@@ -558,7 +558,8 @@ class OrderReplyFormatter(private val withEmojis: Boolean) {
         }
 
         is OrderReply.AddressChoice -> joinBlocks(
-            "1️⃣ *Entregar neste endereço*\n2️⃣ *${otherAddressLabel(reply.offersPickup)}*",
+            "1️⃣ *Entregar neste endereço*\n2️⃣ *Informar outro endereço*" +
+                if (reply.offersPickup) "\n3️⃣ *Retirar na loja* (sem taxa)" else "",
             FOOTER_OPTION_WITH_MENU,
         )
 

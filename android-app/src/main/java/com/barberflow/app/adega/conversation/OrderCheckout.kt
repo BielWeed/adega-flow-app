@@ -757,6 +757,10 @@ internal object OrderCheckout {
                 afterLocation = false,
             )
 
+            // Só existe na tela quando a loja oferece retirada: quem tem endereço salvo não passa pela lista de bairros.
+            3 -> ctx.neighborhoods.firstOrNull { it.active && it.isPickup }?.let { selectPickup(state, it, ctx) }
+                ?: invalidForCurrentStep(state, ctx)
+
             else -> invalidForCurrentStep(state, ctx)
         }
     }

@@ -193,9 +193,26 @@ class RetiradaNaLoja0454Test {
         )
         val start = OrderConversationState(step = OrderStep.CART, orderKey = "k", cart = cart)
         val with = reply(start, "1", AdegaTestFixture.context(customer = home, neighborhoods = withPickup))
-        assertTrue(formatter.format(with.reply!!).contains("Outro endereço ou retirar na loja"))
+        assertTrue(formatter.format(with.reply!!).contains("3️⃣ *Retirar na loja* (sem taxa)"))
         val without = reply(start, "1", AdegaTestFixture.context(customer = home))
-        assertTrue(formatter.format(without.reply!!).contains("*Informar outro endereço*"))
+        val withoutText = formatter.format(without.reply!!)
+        assertTrue(withoutText.contains("*Informar outro endereço*") && !withoutText.contains("Retirar"))
+        val refused = reply(without.next, "3", AdegaTestFixture.context(customer = home))
+        assertEquals("sem retirada na loja o 3 não existe", OrderStep.ADDRESS_CHOICE, refused.next.step)
+        assertTrue(refused.unrecognizedInput)
+    }
+
+    @Test
+    fun `who has a saved address goes straight to pickup without the neighborhood list`() {
+        val home = AdegaTestFixture.confirmedCustomer(
+            savedAddress = "Av. Brasil, 450", savedNeighborhoodId = AdegaTestFixture.nbVilaNova.id,
+        )
+        val ctx = AdegaTestFixture.context(customer = home, neighborhoods = withPickup)
+        val choice = reply(OrderConversationState(step = OrderStep.CART, orderKey = "k", cart = cart), "1", ctx)
+        val payment = reply(choice.next, "3", ctx)
+        assertEquals(OrderStep.PAYMENT, payment.next.step)
+        assertEquals(PICKUP_ADDRESS, payment.next.address)
+        assertEquals(pickup.id, payment.next.neighborhoodId)
     }
 
     @Test

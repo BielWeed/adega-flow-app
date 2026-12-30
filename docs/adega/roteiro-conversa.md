@@ -388,6 +388,7 @@ Pra trocar o item, mande *voltar*.
 Quantas unidades de *{{item_name}}* você quer?{{remaining_suffix}}
 
 Manda só o *número* da quantidade (ex.: *2*, *3*, *6*).
+Pra deixar como está, mande *voltar*.
 0️⃣ Menu principal
 ```
 - **Sem emojis:** *(idêntico)*
@@ -396,7 +397,7 @@ Manda só o *número* da quantidade (ex.: *2*, *3*, *6*).
 ```text
 Só temos *{{available}}*. Quantas você quer?
 
-Manda o número, ou *0* para o menu.
+Manda o número, ou *voltar*.
 ```
 *(O cliente continua em `QUANTITY`; o robô não corta a quantidade sozinho.)*
 
@@ -406,13 +407,14 @@ Manda o número, ou *0* para o menu.
 *Opa, não entendi a quantidade.*
 
 Manda só o *número* (ex.: *2*, *3*, *6*).
+Se mudou de ideia, mande *voltar*.
 0️⃣ Menu principal
 ```
 - **Acima do limite (`{{max_qty}}`):**
 ```text
 Por aqui o limite é de até *{{max_qty}} unidades* por item. Para quantidades maiores, mande *0* e depois *4* para falar com a loja.
 
-Manda outra quantidade, ou *0* para o menu.
+Manda outra quantidade, ou *voltar*.
 ```
 
 #### `min_order_not_met` (tentou fechar pedido abaixo do mínimo)
@@ -556,6 +558,7 @@ Responda com o *número* da opção.
 ### 2.6 Endereço e localização 📍
 
 #### `address_choice` (tela `ADDRESS_CHOICE` — cliente com endereço salvo)
+*(Com a retirada ligada em Bairros e taxas, a tela ganha `3️⃣ *Retirar na loja* (sem taxa)`, que vai direto ao pagamento.)*
 - **Com emojis:**
 ```text
 *Endereço de entrega* 📍

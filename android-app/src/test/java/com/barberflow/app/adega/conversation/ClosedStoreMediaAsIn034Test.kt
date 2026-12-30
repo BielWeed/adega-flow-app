@@ -140,8 +140,8 @@ class ClosedStoreMediaAsIn034Test {
             "Manda só o *número* (ex." to "Digite apenas um *número* (ex.",
             "Quantos você quer? Manda só o número." to "Quantos você quer? Responda com o número.",
             "Manda só o *número* da quantidade" to "Digite só o *número* da quantidade",
-            "Manda outra quantidade, ou *0* para o menu." to "Digite outra quantidade ou responda *0* para o menu.",
-            "Manda o número, ou *0* para o menu." to "Responda com o número ou *0* para o menu.",
+            "Manda outra quantidade, ou *voltar*." to "Digite outra quantidade ou responda *0* para o menu.",
+            "Manda o número, ou *voltar*." to "Responda com o número ou *0* para o menu.",
             "*Opa, essa eu não entendi.*" to "*Não consegui entender sua resposta.*",
             "Desculpa, não estou conseguindo te entender. Já avisei a *" to "Não consegui entender sua escolha. Já avisei a *",
             "*, e alguém continua com você por aqui." to "* para continuar seu atendimento por aqui.",
@@ -163,8 +163,15 @@ class ClosedStoreMediaAsIn034Test {
             "Logo alguém te responde por aqui." to "Alguém vai te responder por aqui em breve.",
         )
 
+        /** Linhas que a 0.4.55 acrescentou à tela de quantidade (antes a única saída escrita era o 0, que esvazia o carrinho). */
+        private val BACK_LINES_0455 = listOf(
+            "\nPra trocar o item, mande *voltar*.",
+            "\nPra deixar como está, mande *voltar*.",
+            "\nSe mudou de ideia, mande *voltar*.",
+        )
+
         private fun withoutLighterPhrases(text: String): String =
-            LIGHTER_PHRASES_0455.fold(text.replace("\nPra trocar o item, mande *voltar*.", "")) { acc, (new, old) -> acc.replace(new, old) }
+            LIGHTER_PHRASES_0455.fold(BACK_LINES_0455.fold(text) { acc, line -> acc.replace(line, "") }) { acc, (new, old) -> acc.replace(new, old) }
 
         /** Para cada caso do roteiro (rótulo), o texto estável de tudo que a máquina decide para a mídia com a loja fechada. */
         fun cases(): Map<String, String> {
