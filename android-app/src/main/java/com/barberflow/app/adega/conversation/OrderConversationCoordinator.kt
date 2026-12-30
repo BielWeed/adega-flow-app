@@ -275,17 +275,9 @@ class OrderConversationCoordinator(
             screen = Screen.REACHED
         }
 
-        // "Oi" e logo "tem skol?": o pedido passa na frente do menu que ainda não saiu. Só quando o texto diz um produto do cardápio e
-        // a fila é o menu puro; o resto da rajada ("tudo bem?") continua recebendo um menu só.
-        val requestOverMenu = pendingPrompt != null && stored != null && turn.mediaKind == MediaKind.TEXT && screen != Screen.LOST &&
-            stored.state.step == OrderStep.MAIN_MENU && pendingPrompt.deduplicationKey == pendingPrompt.id &&
-            isPlainMenu(pendingPrompt.body) && runner.storeOpen(turn.now) &&
-            runner.requestsAProduct(turn.clientId, turn.body, turn.now)
-        if (requestOverMenu) screen = Screen.REACHED
-
         // f. Prompt pendente preservado durante rajadas antes do envio. Tela que não vai mais sair segue para a máquina,
         // que a reapresenta.
-        if (pendingPrompt != null && stored != null && !requestOverMenu && turn.mediaKind == MediaKind.TEXT && screen != Screen.LOST) {
+        if (pendingPrompt != null && stored != null && turn.mediaKind == MediaKind.TEXT && screen != Screen.LOST) {
             val state = stored.state
             val normalized = normalizeCommand(turn.body)
 
@@ -438,8 +430,6 @@ class OrderConversationCoordinator(
                     "$CONFIRMATION_DEDUP_PREFIX${turn.eventId}$CONFIRMATION_ORDER_MARKER${outcome.orderId}"
                 else -> "$CONFIRMATION_DEDUP_PREFIX${turn.eventId}"
             }
-            // O pedido sai na linha do menu: se o cliente apagar o balão do pedido antes do envio, o "oi" continua com resposta.
-            if (requestOverMenu && deduplicationKey == id && dao.replaceQueuedReply(pendingPrompt!!.id, text) == 1) return@let pendingPrompt.id
             check(
                 dao.enqueue(
                     OutboxEntity(
@@ -486,11 +476,7 @@ class OrderConversationCoordinator(
             // Lista refeita ou tela reapresentada: só vale depois de SAIR, nem como digitação adiantada. Sem outbox, id
             // que nunca sai: segura até reenviar.
             outcome.menuRebuilt -> {
-                outboxId?.let {
-                    // A linha pode ser a do menu, que valia como digitação adiantada (ver requestOverMenu): a lista nova não vale.
-                    typedAheadScreens -= it
-                    heldScreens += it
-                }
+                outboxId?.let { heldScreens += it }
                 closedTrackedState.copy(screenOutboxId = outboxId ?: SCREEN_UNSENT)
             }
             // Mídia ou localização sobre um carrinho que não chegou: a resposta traz só as opções, sem os itens, mesmo

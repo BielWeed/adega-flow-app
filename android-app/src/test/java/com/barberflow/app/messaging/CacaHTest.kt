@@ -486,30 +486,6 @@ class CacaHTest : OwnerNoticeHarness() {
         assertTrue(sent().isEmpty())
     }
 
-    /** Pedido em outro balão com o menu na fila: sai na linha do menu, com ou sem o balão do pedido apagado, e o próximo é ouvido. */
-    private suspend fun assertProductAnswersInThePlaceOfTheMenu(key: String, delete: Boolean) {
-        val events = threeBubblesWaiting(key, "Oi", "tudo bem?", "quero cerveja")
-        t += 1_000L
-        val third = if (delete) deleted("$key-e3-del", events[2]) else events[2]
-        assertEquals(SendResult.Sent, proc().process(batch(chat, events[0], events[1], third)))
-        assertEquals("SENT", db.dao().outboxMessage("reply:$key-e1")?.state)
-        assertEquals(1, sent().size)
-        assertFalse("é a resposta do pedido, não o menu: ${sent().last()}", sent().last().contains("Ver produtos"))
-
-        t += 5_000L
-        proc().process(batch(chat, events[0], events[1], third, event("$key-e4", "tem heineken?", t)))
-        assertEquals(2, sent().size)
-        assertTrue(sent().last(), sent().last().contains("Heineken"))
-    }
-
-    @Test fun `caca H9 - a product named in the burst answers in the place of the menu`() = runBlocking {
-        assertProductAnswersInThePlaceOfTheMenu("h9p", delete = false)
-    }
-
-    @Test fun `caca H9 - deleting the product balloon while waiting still answers and the next request is heard`() = runBlocking {
-        assertProductAnswersInThePlaceOfTheMenu("h9q", delete = true)
-    }
-
     // ---------- H8 (38db740 do BF): confirmação de pedido já gravado cancelada sem avisar a loja ----------
 
     @Test fun `caca H8 - global hourly limit during the wait - the saved order confirmation that is cancelled warns the owner`() = runBlocking {

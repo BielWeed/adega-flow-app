@@ -138,9 +138,9 @@ class SameBatchSideReplyTest {
     private suspend fun client(chat: Chat) = requireNotNull(db.dao().client(chat.clientId))
 
     /** Cliente conhecido (um pedido entregue) com [count] pedidos em andamento, gravados direto na loja. */
-    private suspend fun withOpenOrders(chat: Chat, count: Int, known: Boolean = true) {
+    private suspend fun withOpenOrders(chat: Chat, count: Int) {
         val store = OrderStore(db)
-        for (n in (if (known) 0 else 1)..count) {
+        for (n in 0..count) {
             val created = store.createOrder(
                 draft = OrderDraft(
                     orderKey = "${chat.clientId}-$n",
@@ -169,87 +169,6 @@ class SameBatchSideReplyTest {
                     assertTrue(store.moveStatus(order.id, to, clockMs, null) is StatusChangeResult.Moved)
                 }
             }
-        }
-    }
-
-    // ---------- "oi" e logo o pedido, em dois balões ----------
-
-    private suspend fun greetingThenRequest(chat: Chat, greeting: String, request: String, sameBatch: Boolean): InboundTurnResult {
-        val one = batch()
-        val menu = requireNotNull(turn(chat, greeting, on = one).outboxId)
-        val answer = turn(chat, request, on = if (sameBatch) one else batch())
-        val label = "$greeting / $request / mesmo lote: $sameBatch"
-        assertNotNull("$label: o pedido se perdeu", answer.reply)
-        assertEquals("$label: sai no lugar do menu", menu, answer.outboxId)
-        assertEquals(label, answer.reply, db.dao().outboxMessage(menu)?.body)
-        assertEquals("$label: uma mensagem só", listOf(menu), db.dao().pendingOutboxForConversation(chat.id).map { it.id })
-        assertTrue(label, state(chat).step == OrderStep.PRODUCT || state(chat).step == OrderStep.VARIANT)
-        assertTrue(answer.reply.orEmpty(), answer.reply.orEmpty().contains("Heineken"))
-        return answer
-    }
-
-    @Test
-    fun `greeting and product in two balloons of the same batch - the product answers`() = runBlocking<Unit> {
-        for (request in listOf("tem heineken?", "heineken", "opa, me vê uma heineken")) {
-            greetingThenRequest(newChat(), "Oi", request, sameBatch = true)
-        }
-    }
-
-    @Test
-    fun `greeting and product in two batches with the menu still queued - the product answers`() = runBlocking<Unit> {
-        for (greeting in listOf("Oi", "opa")) greetingThenRequest(newChat(), greeting, "tem heineken?", sameBatch = false)
-    }
-
-    @Test
-    fun `request over the queued menu blocked by an open order - the number it suggests works`() = runBlocking<Unit> {
-        // Cliente novo com um pedido em andamento: a resposta é outra tela do mesmo passo, que manda responder 3 ou 4.
-        for (sameBatch in listOf(true, false)) {
-            val chat = newChat()
-            withOpenOrders(chat, 1, known = false)
-            val one = batch()
-            turn(chat, "Oi", on = one)
-            val answer = turn(chat, "tem heineken?", on = if (sameBatch) one else batch())
-            assertTrue(answer.reply.orEmpty(), answer.reply.orEmpty().contains("em andamento"))
-            assertEquals(OrderStep.MAIN_MENU, state(chat).step)
-            finish(requireNotNull(answer.outboxId), "SENT")
-            val status = turn(chat, "3").reply.orEmpty()
-            assertTrue("mesmo lote: $sameBatch: $status", status.contains("#") && !status.contains("Que bom te ver"))
-        }
-    }
-
-    @Test
-    fun `greeting, product and a number at once - the number never chooses from a list not yet seen`() = runBlocking<Unit> {
-        for (numbers in listOf(listOf("2"), listOf("2", "1"))) for (sameBatch in listOf(true, false)) {
-            val chat = newChat()
-            val one = batch()
-            val menu = turn(chat, "Oi", on = one).outboxId
-            val list = turn(chat, "me vê heineken", on = if (sameBatch) one else batch()).reply
-            val asked = state(chat)
-            for (number in numbers) assertNull(turn(chat, number, on = if (sameBatch) one else batch()).reply)
-            val label = "$numbers / mesmo lote: $sameBatch"
-            assertEquals(label, asked.step, state(chat).step)
-            assertNull(label, state(chat).selectedVariantId)
-            assertTrue(label, state(chat).cart.isEmpty())
-            val row = db.dao().outboxMessage(requireNotNull(menu))
-            assertEquals(label, "PENDING" to list, row?.state to row?.body)
-            // Depois que a lista sai, o número escolhe.
-            finish(menu, "SENT")
-            say(chat, "2")
-            assertTrue(label, state(chat).step != asked.step)
-        }
-    }
-
-    @Test
-    fun `what does not name a product keeps the queued menu, once`() = runBlocking<Unit> {
-        for (second in listOf("tudo bem?", "boa noite", "xyzabc", "obrigado", "vou querer sim")) for (sameBatch in listOf(true, false)) {
-            val chat = newChat()
-            val one = batch()
-            val menu = turn(chat, "Oi", on = one).outboxId
-            val rest = turn(chat, second, on = if (sameBatch) one else batch())
-            assertNull("$second / $sameBatch", rest.reply)
-            assertEquals("$second / $sameBatch", menu, rest.outboxId)
-            assertEquals("PENDING", db.dao().outboxMessage(requireNotNull(menu))?.state)
-            assertEquals(OrderStep.MAIN_MENU, state(chat).step)
         }
     }
 

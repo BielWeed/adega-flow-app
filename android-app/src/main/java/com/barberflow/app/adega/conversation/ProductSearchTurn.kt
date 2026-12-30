@@ -33,8 +33,6 @@ private val COUNTED_PACKAGES = setOf(
 private val SMALL_AMOUNTS = (1 until MIN_BRAND_NUMBER).map { "$it" }.toSet() +
     setOf("dois", "duas", "tres", "quatro", "cinco", "seis", "sete", "oito", "nove", "dez", "onze", "doze")
 
-private val ASKING = setOf("vou", "querer")
-
 /** Telas do produto já escolhido: falta só a embalagem ou a temperatura. */
 private val CHOICE_STEPS = setOf(OrderStep.VARIANT, OrderStep.TEMPERATURE)
 
@@ -177,32 +175,11 @@ internal fun withoutGreeting(input: OrderInput, talk: SmallTalk): OrderInput =
 
 /** Primeira mensagem que já diz o produto ("opa, tem skol?"): abre ele direto. `null` = segue o menu de sempre. */
 internal fun searchFromFirstMessage(menu: OrderConversationState, input: OrderInput, ctx: OrderTurnContext): OrderDecision.Reply? {
-    if (menu.step != OrderStep.MAIN_MENU || !namesAProduct(input.text, ctx)) return null
+    if (menu.step != OrderStep.MAIN_MENU || parseMenuNumber(input.text) != null) return null
+    val search = ProductSearch(withoutSmallTalk(recognizedProductQuery(input.text), ctx), ctx, includeAlcohol = true)
+    // Na dúvida, o menu: a primeira mensagem pode não ser para o robô.
+    if (search.found.isEmpty() || search.match is NameMatch.Maybe) return null
     return searchByName(menu, input, ctx)
-}
-
-/**
- * [namesAProduct] para quem escreveu logo depois do "oi": o menu que ainda não saiu só cede a vez a um pedido de verdade. "Vou querer duas
- * brahma" é; "2 geladas", "fardo" e "a heineken veio quente" não.
- */
-internal fun asksForAProduct(text: String, ctx: OrderTurnContext): Boolean {
-    if (parseMenuNumber(text) != null) return false
-    val words = withoutSmallTalk(recognizedProductQuery(text), ctx).split(' ').filter { it.isNotEmpty() && it !in ASKING && it !in SMALL_AMOUNTS }
-    if (words.all { it in COUNTED_PACKAGES || it in ADEGA_DETAIL_WORDS }) return false
-    val search = ProductSearch(words.joinToString(" "), ctx, includeAlcohol = true)
-    return search.found.isNotEmpty() && when (search.match) {
-        is NameMatch.Maybe -> false
-        // Achou pelo rótulo da embalagem: "200" ou "12" não bastam.
-        is NameMatch.Related -> words.any { it.length >= 4 && it.all(Char::isLetter) && it !in COUNTED_PACKAGES && it !in ADEGA_DETAIL_WORDS }
-        else -> true
-    }
-}
-
-/** O texto diz, sem dúvida, algo que existe no cardápio. Na dúvida, `false`: a mensagem pode não ser para o robô. */
-internal fun namesAProduct(text: String, ctx: OrderTurnContext): Boolean {
-    if (parseMenuNumber(text) != null) return false
-    val search = ProductSearch(withoutSmallTalk(recognizedProductQuery(text), ctx), ctx, includeAlcohol = true)
-    return search.found.isNotEmpty() && search.match !is NameMatch.Maybe
 }
 
 private fun searchScreen(

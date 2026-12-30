@@ -52,18 +52,7 @@ class OrderStateMachine(
     ): OrderDecision {
         val decision = decide(state, input, ctx)
         if (decision !is OrderDecision.Reply) return decision
-        return withPrivacyNotice(withClosedNotice(state, keepsWeightGoingBack(state, input, decision), ctx), ctx)
-    }
-
-    /**
-     * "Voltar" do bairro ou do casco para o carrinho devolve o peso que [closedByText] guardou pela metade, sempre um pouco maior:
-     * "só isso", "voltar", "só isso"... para.
-     */
-    private fun keepsWeightGoingBack(state: OrderConversationState, input: OrderInput, decision: OrderDecision.Reply): OrderDecision.Reply {
-        val back = input.mediaKind == MediaKind.TEXT && isBackCommand(normalizeCommand(input.text))
-        val toCart = decision.next.step == OrderStep.CART && state.step != OrderStep.CART && state.step !in STEPS_BESIDE_THE_CART
-        if (!back || !toCart || state.softErrorCount <= decision.next.softErrorCount) return decision
-        return decision.copy(next = decision.next.copy(softErrorCount = state.softErrorCount * 2))
+        return withPrivacyNotice(withClosedNotice(state, decision, ctx), ctx)
     }
 
     private fun withClosedNotice(
@@ -219,9 +208,7 @@ class OrderStateMachine(
             val menu = handleTimeout(state, ctx)
             // Pedido abandonado: o aviso de que ele recomeçou do zero vem antes de qualquer produto.
             if (state.cart.isNotEmpty()) return menu
-            val greeting = splitSmallTalk(input.text, registeredNames(ctx))
-            if (greeting.isAll()) return menu
-            return searchFromFirstMessage(menu.next, withoutGreeting(input, greeting), ctx) ?: menu
+            return searchFromFirstMessage(menu.next, withoutGreeting(input, splitSmallTalk(input.text, registeredNames(ctx))), ctx) ?: menu
         }
 
         // A tela do passo atual não chegou: nada do que o cliente mandou escolhe, grava ou conta erro. Comandos, mídia e tempo
@@ -268,7 +255,7 @@ class OrderStateMachine(
 
         // 9. Passo atual.
         return when (state.step) {
-            OrderStep.START -> handleStart(state, ctx).let { if (talk.isAll()) it else searchFromFirstMessage(it.next, named, ctx) ?: it }
+            OrderStep.START -> handleStart(state, ctx).let { searchFromFirstMessage(it.next, named, ctx) ?: it }
             OrderStep.ASK_NAME -> handleAskName(state, input, ctx)
             OrderStep.ASK_AGE_18 -> handleAskAge18(state, input, ctx)
             OrderStep.MAIN_MENU -> handleMainMenu(state, named, ctx)
@@ -315,15 +302,6 @@ class OrderStateMachine(
             state
         }
 
-    /** Tirado o cumprimento, a mensagem pede um produto do cardápio? */
-    internal fun requestsAProduct(text: String, ctx: OrderTurnContext): Boolean {
-        val talk = splitSmallTalk(text, registeredNames(ctx))
-        return !talk.isAll() && asksForAProduct(withoutGreeting(OrderInput(text), talk).text, ctx)
-    }
-
-    /** A mensagem é só cumprimento: "boa noite" não procura a "Antarctica Boa". */
-    private fun SmallTalk.isAll(): Boolean = kind != null && rest.isEmpty()
-
     /** O que está no cadastro ganha do cumprimento: produto, opção ("Tinto Suave") e categoria. */
     private fun registeredNames(ctx: OrderTurnContext): List<String> =
         ctx.catalog.products.filter { it.active }.map { it.name } + ctx.catalog.variants.map { it.label } + ctx.catalog.categories.map { it.name }
@@ -344,8 +322,8 @@ class OrderStateMachine(
     }
 
     /**
-     * Fechou escrevendo: não zera os contadores e pesa como conversa curta, mesmo quando avança (o "voltar" traria o carrinho de novo,
-     * ver [keepsWeightGoingBack]), senão outro robô que repete a frase nunca para. Só o número zera.
+     * Fechou escrevendo, mas a tela seguinte ainda é o carrinho (falta para o mínimo, por exemplo): não zera os contadores e pesa como
+     * conversa curta, senão outro robô que repete a frase nunca para. Só o número zera.
      */
     private fun closedByText(
         state: OrderConversationState,
@@ -353,14 +331,8 @@ class OrderStateMachine(
         close: () -> OrderDecision.Reply,
     ): OrderDecision.Reply {
         val closed = close()
-        if (closed.next.step == OrderStep.HANDOFF) return closed
+        if (closed.next.step != OrderStep.CART) return closed
         val weight = state.softErrorCount + 2
-        if (closed.next.step != OrderStep.CART) {
-            // Avançou: quem procurou o que a loja não tem e agora fecha não vai para o atendente, nem por um "obrigado" no bairro (o peso
-            // segue pela metade); só quem já fechou e voltou várias vezes.
-            if (state.softErrorCount > MAX_SEARCH_WEIGHT) return loopBreaker(state, ctx)
-            return closed.copy(next = closed.next.copy(softErrorCount = state.softErrorCount / 2 + 1))
-        }
         if (weight > MAX_SEARCH_WEIGHT) return loopBreaker(state, ctx)
         return closed.copy(next = closed.next.copy(invalidCount = state.invalidCount, softErrorCount = weight))
     }
