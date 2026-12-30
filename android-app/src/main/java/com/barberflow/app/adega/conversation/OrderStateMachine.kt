@@ -219,8 +219,8 @@ class OrderStateMachine(
             val menu = handleTimeout(state, ctx)
             // Pedido abandonado: o aviso de que ele recomeçou do zero vem antes de qualquer produto.
             if (state.cart.isNotEmpty()) return menu
-            val greeting = splitSmallTalk(input.text, registeredNames(ctx))
-            if (greeting.isAll()) return menu
+            val greeting = splitSmallTalk(input.text, catalogNames(ctx))
+            if (greeting.isAll() || productTalk(input.text, catalogNames(ctx)) != null) return menu
             return searchFromFirstMessage(menu.next, withoutGreeting(input, greeting), ctx) ?: menu
         }
 
@@ -231,9 +231,12 @@ class OrderStateMachine(
         }
 
         // Só cumprimento, "obrigado" ou "tchau": nunca é produto, nome, endereço nem confirmação. Responde curto e mostra a tela.
-        val names = if (state.step in SEARCH_STEPS) registeredNames(ctx) else emptyList()
+        val names = if (state.step in SEARCH_STEPS) catalogNames(ctx) else emptyList()
         val talk = splitSmallTalk(input.text, names)
+        // "Adorei a skol" agradece e mostra a tela; "a skol chegou rapidinho, valeu" é só o agradecimento. Nenhum dos dois é busca.
+        val about = if (state.step in SEARCH_STEPS) productTalk(input.text, names) else null
         val only = smallTalkOnly(input.text, names, yesCounts = state.step in STEPS_WITHOUT_YES)
+            ?: about?.let { it.kind ?: talk.kind?.takeIf { kind -> kind == SmallTalkKind.THANKS } }
         val named = withoutGreeting(input, talk)
         // "Só isso", "fechar pedido" com itens no carrinho e outra tela aberta: volta ao carrinho, onde se finaliza.
         if (state.step in STEPS_BESIDE_THE_CART && state.cart.isNotEmpty() && ctx.storeStatus.open && isCloseOrder(named.text)) {
@@ -268,7 +271,7 @@ class OrderStateMachine(
 
         // 9. Passo atual.
         return when (state.step) {
-            OrderStep.START -> handleStart(state, ctx).let { if (talk.isAll()) it else searchFromFirstMessage(it.next, named, ctx) ?: it }
+            OrderStep.START -> handleStart(state, ctx).let { if (talk.isAll() || about != null) it else searchFromFirstMessage(it.next, named, ctx) ?: it }
             OrderStep.ASK_NAME -> handleAskName(state, input, ctx)
             OrderStep.ASK_AGE_18 -> handleAskAge18(state, input, ctx)
             OrderStep.MAIN_MENU -> handleMainMenu(state, named, ctx)
@@ -289,6 +292,7 @@ class OrderStateMachine(
             OrderStep.REVIEW -> OrderCheckout.handleReview(state, input, ctx, newOrderKey)
             OrderStep.COMPLETE -> handleComplete(state, ctx).let { menu ->
                 when {
+                    about != null -> menu
                     talk.kind == null || talk.rest.isNotEmpty() -> searchFromFirstMessage(menu.next, named, ctx) ?: menu
                     talk.kind != SmallTalkKind.GREETING && menu.reply is OrderReply.MainMenu ->
                         menu.copy(reply = OrderReply.WithSmallTalk(talk.kind, menu.reply))
@@ -317,16 +321,12 @@ class OrderStateMachine(
 
     /** Tirado o cumprimento, a mensagem pede um produto do cardápio? */
     internal fun requestsAProduct(text: String, ctx: OrderTurnContext): Boolean {
-        val talk = splitSmallTalk(text, registeredNames(ctx))
-        return !talk.isAll() && asksForAProduct(withoutGreeting(OrderInput(text), talk).text, ctx)
+        val talk = splitSmallTalk(text, catalogNames(ctx))
+        return !talk.isAll() && productTalk(text, catalogNames(ctx)) == null && asksForAProduct(withoutGreeting(OrderInput(text), talk).text, ctx)
     }
 
     /** A mensagem é só cumprimento: "boa noite" não procura a "Antarctica Boa". */
     private fun SmallTalk.isAll(): Boolean = kind != null && rest.isEmpty()
-
-    /** O que está no cadastro ganha do cumprimento: produto, opção ("Tinto Suave") e categoria. */
-    private fun registeredNames(ctx: OrderTurnContext): List<String> =
-        ctx.catalog.products.filter { it.active }.map { it.name } + ctx.catalog.variants.map { it.label } + ctx.catalog.categories.map { it.name }
 
     /**
      * Mesma tela de agora, sem escolher, gravar nem contar erro. Pesa como busca sem número: outro robô que só cumprimenta
@@ -1531,7 +1531,7 @@ class OrderStateMachine(
         if (textCommand == "anteriores" && "prev" in state.menu) {
             return openCart(state, state.cart, ctx, feedback = "", page = (state.page - 1).coerceAtLeast(0)).asPageChangeFrom(state)
         }
-        if (finishesCart(input.text, registeredNames(ctx))) {
+        if (finishesCart(input.text, catalogNames(ctx))) {
             return closedByText(state, ctx) { handleCart(state, input.copy(text = "1"), "1", ctx) }
         }
         val choice = parseMenuNumber(input.text) ?: return nameOrInvalid(state, input, ctx)

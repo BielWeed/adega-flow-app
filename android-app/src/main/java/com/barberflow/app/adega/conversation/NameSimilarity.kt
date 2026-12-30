@@ -130,7 +130,7 @@ private fun repeatWithout(text: String, stops: Set<String>): List<String> {
     return out
 }
 
-private fun tokens(text: String): List<String> =
+internal fun tokens(text: String): List<String> =
     COMBINING_MARKS.replace(Normalizer.normalize(text, Normalizer.Form.NFD), "").lowercase(Locale.ROOT)
         .split(NOT_WORD).filter { it.isNotEmpty() }
 
@@ -318,8 +318,20 @@ private class Search(private val items: List<Item>, words: List<String>, detailW
             namesOnly && required.indices.any { hit.levels[it] < Level.CLOSE && hit.item.mayContain(required[it]) }
         }
         val near = safe.filter { hit -> hit.levels.any { it >= Level.CLOSE } || hit.levels.all { it >= Level.DOUBT } }
-            .sortedByDescending { it.points }.take(MAX_MAYBE)
-        return if (near.isEmpty()) NameMatch.None else NameMatch.Maybe(near.map { it.item.entry.id })
+            .sortedByDescending { it.points }
+        if (near.isEmpty()) return NameMatch.None
+        // Falta uma palavra em todos: parecido é quem divide mais do nome. Carvão só divide a categoria ("Gelo e Carvão") com "gelo de uva".
+        val most = near.maxOf(::namedWords)
+        val alike = if (near.any { !lacks(it) }) near else near.filter { namedWords(it) == most }
+        return NameMatch.Maybe(alike.take(MAX_MAYBE).map { it.item.entry.id })
+    }
+
+    private fun namedWords(hit: Hit): Int = required.indices.count { maxOf(hit.mainLevels[it], hit.sideLevels[it]) >= Level.CLOSE }
+
+    /** Palavra escrita certa em outro produto não é erro de escrita deste: "coco" (Gelo de coco) não é "coca". */
+    private fun lacks(hit: Hit): Boolean = required.withIndex().any { (i, word) ->
+        (hit.levels[i] == Level.NO || (hit.levels[i] == Level.DOUBT && hits.any { maxOf(it.mainLevels[i], it.sideLevels[i]) >= Level.KIN })) &&
+            !hit.item.inExtras(word)
     }
 }
 

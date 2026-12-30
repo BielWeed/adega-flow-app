@@ -10,7 +10,7 @@ import java.util.Locale
  */
 
 /** [ACK] = "beleza", "ok" onde não há nada para confirmar: veja [smallTalkOnly]. */
-enum class SmallTalkKind { ACK, GREETING, THANKS, GOODBYE }
+enum class SmallTalkKind { ACK, GREETING, THANKS, GOODBYE, PRAISE }
 
 /** [kind] nulo = não havia conversa curta. [rest] = o que sobra sem ela, como o cliente escreveu; vazio = era a mensagem inteira. */
 internal class SmallTalk(val kind: SmallTalkKind?, val rest: String)
@@ -188,6 +188,62 @@ internal fun splitSmallTalk(text: String, names: List<String> = emptyList()): Sm
 
 private fun plainWords(text: String): List<String> = WORD.findAll(text).map { plain(it.value) }.toList()
 private fun List<String>.has(phrase: List<String>): Boolean = windowed(phrase.size).any { it == phrase }
+
+private val PRAISES = (
+    phrases(
+        "adorei", "adoro", "adoramos", "amei", "amo", "amamos", "gostei", "gostamos", "delicia", "delicioso", "deliciosa", "gostoso", "gostosa",
+        "maravilha", "maravilhoso", "maravilhosa", "otimo", "otima", "otimos", "otimas", "excelente", "parabens", "sensacional", "espetacular",
+        "incrivel", "top demais", "saborosa", "saboroso", "viciante", "sucesso", "surpreendeu", "perfeita", "nota dez", "arrasou", "no ponto", "e o melhor", "e a melhor",
+    ) + listOf("bom", "boa", "bons", "boas").flatMap { phrases("$it demais", "muito $it", "mt $it", "mto $it") }
+    )
+private val BEST_OF = phrases("da cidade", "do mundo", "da regiao", "do bairro", "do brasil")
+private val BEST = plain("melhor")
+
+/** Conta o que aconteceu: "a skol chegou rapidinho". No começo é pergunta: "chegou skol". */
+private val HAPPENED = listOf("chegou", "chegaram", "veio", "vieram", "estava", "estavam", "tava", "tavam", "deu", "foi", "fez", "ficou", "entregue").map(::plain).toSet()
+
+/** "O carvão acendeu rápido", "o motoboy entregou o red bull": verbo no passado também conta o que aconteceu. */
+private val PAST = Regex("\\p{L}{2,}(ou|eu|iu|aram|eram|iram|avam?)")
+private val NOT_A_REPORT = listOf("estou", "pediu", "pediram", "falou", "mandou", "acabou", "acabaram", "escolheu").map(::plain).toSet()
+private val RECEIVED = listOf("recebi", "recebemos", "veio", "vieram").map(::plain).toSet()
+private val THE = listOf("a", "o", "as", "os", "essa", "esse", "essas", "esses", "esta", "este", "aquela", "aquele", "meu", "minha", "meus", "minhas").toSet()
+private val GOOD = listOf("bom", "boa", "bons", "boas").toSet()
+
+/** Resposta curta antes de pedir: "ótimo, skol" não elogia a Skol. */
+private val JUST_FINE = listOf("otimo", "maravilha", "excelente", "perfeito").map(::plain).toSet()
+private val AMOUNTS = listOf("um", "uma", "uns", "umas", "dois", "duas", "tres", "quatro", "cinco", "seis").map(::plain).toSet()
+
+/** Quem pede, pergunta ou reclama não está elogiando: "a melhor vodka que vocês têm", "gostei, quero mais". */
+private val ASKS = listOf(
+    "quero", "queria", "quer", "querer", "queremos", "gostaria", "vou", "tem", "manda", "mande", "traz", "ve", "preciso", "pode", "qual", "quais",
+    "quanto", "vende", "vendem", "mais", "outra", "outro", "separa", "bota", "coloca", "pega", "reserva", "preco", "valor",
+).map(::plain).toSet()
+private val DENIES = listOf("nao", "nem", "mas", "nunca").map(::plain).toSet()
+
+/** O texto fala de um produto sem pedir: elogio ([SmallTalkKind.PRAISE]) ou relato (`null` em [kind]). */
+internal class ProductTalk(val kind: SmallTalkKind?)
+
+/** "Adorei a skol" e "a heineken veio quente" não são busca. [names]: palavra que está num nome do cadastro não é elogio. */
+internal fun productTalk(text: String, names: List<String>): ProductTalk? {
+    if ('?' in text) return null
+    val said = plainWords(text)
+    if (said.isEmpty() || said.size > MAX_WORDS || said.any { it in ASKS }) return null
+    // "E", "o", "de" de um nome ("Gelo e Carvão") não são o nome.
+    val taken = names.flatMap(::plainWords).filter { it.length > 2 || it.any(Char::isDigit) }.toSet()
+    val telling = said[0] in THE
+    // Quantidade é pedido ("gostei, uma skol", "2 skol"), a não ser no meio de um relato ou no nome ("Cachaça 51").
+    if (!telling && said[0] !in RECEIVED && said[0] != "faltou" && said.any(AMOUNTS::contains)) return null
+    val inNames = names.map(::plainWords)
+    if (said.withIndex().any { (i, word) -> word.any(Char::isDigit) && (i == 0 || inNames.none { it.has(listOf(said[i - 1], word)) }) }) return null
+    val opinion = if (said[0] in JUST_FINE) said.drop(1) else said
+    val praised = PRAISES.any { opinion.has(it) && it.none(taken::contains) } ||
+        (said[0] == "que" && said.any { it in GOOD && it !in taken }) ||
+ (BEST in said && BEST !in taken && BEST_OF.any(said::has))
+    if (praised && said.none { it in DENIES }) return ProductTalk(SmallTalkKind.PRAISE)
+    val happened = said.drop(1).any { it in HAPPENED && it !in taken } || said[0] in RECEIVED || said[0] == "faltou" ||
+        (telling && said.any { PAST.matches(it) && it !in taken && it !in NOT_A_REPORT })
+    return if (praised || happened) ProductTalk(null) else null
+}
 
 /** Não confirmam nada (ClearYes.kt), mas também não são nome nem endereço. */
 private val AGREES = phrases(

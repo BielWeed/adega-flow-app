@@ -46,6 +46,12 @@ sealed interface SearchNotice {
     data object Maybe : SearchNotice
     data object NotFound : SearchNotice
 
+    /** O pedido não existe na loja; a tela mostra o parecido. [product] nulo = são vários. */
+    data class Similar(val product: String?) : SearchNotice
+
+    /** Tem o nome do produto e mais alguma coisa que não se sabe se é parte do pedido. */
+    data class Closest(val product: String) : SearchNotice
+
     /** Existe, mas nada está à venda agora. [name] nulo = eram vários. */
     data class OutOfStock(val name: String?) : SearchNotice
     data object AlcoholForMinor : SearchNotice
@@ -70,6 +76,7 @@ private class ProductSearch(query: String, ctx: OrderTurnContext, includeAlcohol
 
     /** O que casou e existe no cardápio, mesmo em falta ou proibido para este cliente agora. */
     val found: List<Product>
+
     val allowed: List<Product>
 
     /** Ofertas à venda, um grupo por produto. */
@@ -108,6 +115,7 @@ internal fun searchFindsOnly(productId: String, text: String, ctx: OrderTurnCont
  * produto (saudação, número de opção, texto longo, link, a mesma busca de novo): vale o "não entendi" de sempre.
  */
 internal fun searchByName(state: OrderConversationState, input: OrderInput, ctx: OrderTurnContext): OrderDecision.Reply? {
+    if (productTalk(input.text, catalogNames(ctx)) != null) return null
     val choosing = state.step in CHOICE_STEPS
     if (choosing && isClearYes(input.text)) return askAgain(state, ctx)
     val number = parseMenuNumber(input.text)
@@ -138,8 +146,8 @@ internal fun searchByName(state: OrderConversationState, input: OrderInput, ctx:
     val blocked = if (fromMainMenu) newOrderBlocked(state, ctx) else null
     val shown = when {
         blocked != null -> blocked
-        fromMainMenu -> withOpenOrderNotice(searchScreen(state.forNewOrder(), ctx, search, categoryId, wantsCatalog), ctx)
-        else -> searchScreen(state, ctx, search, categoryId, wantsCatalog)
+        fromMainMenu -> withOpenOrderNotice(searchScreen(state.forNewOrder(), ctx, search, categoryId, wantsCatalog, input.text), ctx)
+        else -> searchScreen(state, ctx, search, categoryId, wantsCatalog, input.text)
     }
     if (shown.next.step == OrderStep.HANDOFF) return shown
     // Só escolher um número zera a contagem: outro robô que escreve nomes também tem de parar.
@@ -147,6 +155,10 @@ internal fun searchByName(state: OrderConversationState, input: OrderInput, ctx:
         next = shown.next.copy(invalidCount = state.invalidCount, softErrorCount = weight, mediaCount = 0),
     ).let { if (it.next.step == state.step && it.next.menu == state.menu) it else it.asRebuiltMenu() }
 }
+
+/** O que está no cadastro ganha da conversa: produto, opção ("Tinto Suave") e categoria. */
+internal fun catalogNames(ctx: OrderTurnContext): List<String> =
+    ctx.catalog.products.filter { it.active }.map { it.name } + ctx.catalog.variants.map { it.label } + ctx.catalog.categories.map { it.name }
 
 /** "Boa noite, tem cerveja?" procura "cerveja". Só saudação fica como está, e palavra que é nome de produto nunca sai. */
 private fun withoutSmallTalk(query: String, ctx: OrderTurnContext): String {
@@ -211,8 +223,10 @@ private fun searchScreen(
     search: ProductSearch,
     categoryId: String,
     wantsCatalog: Boolean,
+    text: String,
 ): OrderDecision.Reply {
     val maybe = search.match is NameMatch.Maybe
+    val extra = if (maybe) extraIn(text, search.sellable.map { it.first().product }, ctx) else Extra.NONE
     val only = search.sellable.singleOrNull()
     return when {
         wantsCatalog -> openCatalogOrCart(state, ctx)
@@ -225,13 +239,19 @@ private fun searchScreen(
             } else {
                 advanceAfterProductChosen(state.copy(categoryId = product.categoryId), ctx, product.id, only)
             }
-            screen.withNotice(SearchNotice.Confirm(product.name, exact))
+            screen.withNotice(
+                when (extra) {
+                    Extra.NOT_SOLD -> SearchNotice.Similar(product.name)
+                    Extra.UNKNOWN -> SearchNotice.Closest(product.name)
+                    Extra.NONE -> SearchNotice.Confirm(product.name, exact)
+                },
+            )
         }
 
         search.sellable.isNotEmpty() -> {
             val list = openProducts(state, ctx, categoryId = categoryId, page = 0)
             when (search.match) {
-                is NameMatch.Maybe -> list.withNotice(SearchNotice.Maybe)
+                is NameMatch.Maybe -> list.withNotice(if (extra == Extra.NOT_SOLD) SearchNotice.Similar(null) else SearchNotice.Maybe)
                 is NameMatch.Several -> list.withNotice(SearchNotice.Several)
                 else -> list
             }

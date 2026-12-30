@@ -371,7 +371,7 @@ class OrderReplyFormatter(private val withEmojis: Boolean, catalog: CatalogSnaps
 
         is OrderReply.WithSearchNotice -> {
             // A pergunta já diz o produto: o título da tela de dentro repetiria.
-            val asksWhich = reply.notice is SearchNotice.Confirm ||
+            val asksWhich = reply.notice is SearchNotice.Confirm || reply.notice is SearchNotice.Similar || reply.notice is SearchNotice.Closest ||
                 reply.notice == SearchNotice.Several || reply.notice == SearchNotice.Maybe
             val listOnly = asksWhich && (reply.inner is OrderReply.ChooseProduct || reply.inner is OrderReply.ChooseVariant)
             joinBlocks(searchNoticeText(reply.notice), if (listOnly) options(reply.inner) else format(reply.inner))
@@ -1249,6 +1249,7 @@ class OrderReplyFormatter(private val withEmojis: Boolean, catalog: CatalogSnaps
         SmallTalkKind.ACK -> "${prefix("👍 ")}Combinado!"
         SmallTalkKind.THANKS -> "${prefix("😊 ")}Por nada!"
         SmallTalkKind.GOODBYE -> "${prefix("👋 ")}Até mais!"
+        SmallTalkKind.PRAISE -> "${prefix("😊 ")}Que bom que gostou!"
     }
 
     private fun searchNoticeText(notice: SearchNotice): String = when (notice) {
@@ -1257,6 +1258,9 @@ class OrderReplyFormatter(private val withEmojis: Boolean, catalog: CatalogSnaps
         SearchNotice.Several -> "${prefix("🔎 ")}Temos mais de um. Qual você quer?"
         SearchNotice.Maybe -> "${prefix("🤔 ")}Não entendi bem. É uma dessas opções?"
         SearchNotice.NotFound -> "${prefix("😕 ")}Não achei esse produto por aqui."
+        is SearchNotice.Similar -> "${prefix("😕 ")}Não achei exatamente isso por aqui. " +
+            (notice.product?.let { "O mais parecido que temos é *${safe(it)}*:" } ?: "O que temos de parecido:")
+        is SearchNotice.Closest -> "${prefix("🤔 ")}O mais próximo que temos é *${safe(notice.product)}*. É esse?"
         is SearchNotice.OutOfStock ->
             notice.name?.let { "${prefix("😕 ")}Estamos sem *${safe(it)}* agora." } ?: "${prefix("😕 ")}Esses produtos estão em falta agora."
         SearchNotice.AlcoholForMinor -> "${prefix("🔞 ")}Esse produto é só para maiores de 18 anos."
