@@ -456,7 +456,7 @@ class CacaHTest : OwnerNoticeHarness() {
     }
 
     @Test fun `caca H9 - three bubble burst - deleting the third bubble while waiting still delivers the reply of the first`() = runBlocking {
-        assertFirstReplyGoesOutOnce("h9a", threeBubblesWaiting("h9a", "Oi", "tudo bem?", "quero cerveja"))
+        assertFirstReplyGoesOutOnce("h9a", threeBubblesWaiting("h9a", "Oi", "tudo bem?", "vou querer sim"))
     }
 
     @Test fun `caca H9 - store request - deleting the third bubble while waiting still delivers the notice of the first`() = runBlocking {
@@ -479,11 +479,38 @@ class CacaHTest : OwnerNoticeHarness() {
     }
 
     @Test fun `caca H9 control - deleting the three bubbles while waiting sends nothing`() = runBlocking {
-        val events = threeBubblesWaiting("h9d", "Oi", "tudo bem?", "quero cerveja")
+        val events = threeBubblesWaiting("h9d", "Oi", "tudo bem?", "vou querer sim")
         t += 1_000L
         val all = events.mapIndexed { i, e -> deleted("h9d-e${i + 1}-del", e) }
         assertNull(proc().process(batch(chat, *all.toTypedArray())))
         assertTrue(sent().isEmpty())
+    }
+
+    @Test fun `caca H9 - a product named in the burst takes the place of the menu, and deleting it never freezes the chat`() = runBlocking {
+        for (delete in listOf(false, true)) {
+            val key = "h9p-$delete"
+            var valid = true
+            val events = mutableListOf<OperationalEvent>()
+            for ((i, body) in listOf("Oi", "tudo bem?", "quero cerveja").withIndex()) {
+                t += 2_000L
+                valid = true
+                events += event("$key-e${i + 1}", body, t)
+                proc(pacing = ReplyPacing { valid = false }, snapshotCurrent = { valid }).process(batch(chat, *events.toTypedArray()))
+            }
+            if (!delete) {
+                assertEquals("PENDING", db.dao().outboxMessage("reply:$key-e3")?.state)
+                assertEquals("CANCELLED", db.dao().outboxMessage("reply:$key-e1")?.state)
+            }
+            val before = sent().size
+            t += 1_000L
+            val third = if (delete) deleted("$key-e3-del", events[2]) else events[2]
+            proc().process(batch(chat, events[0], events[1], third))
+            if (!delete) assertEquals("a resposta do pedido sai uma vez", before + 1, sent().size)
+
+            t += 5_000L
+            proc().process(batch(chat, events[0], events[1], third, event("$key-e4", "0", t)))
+            assertTrue("a mensagem seguinte é respondida", sent().size > before + (if (delete) 0 else 1))
+        }
     }
 
     // ---------- H8 (38db740 do BF): confirmação de pedido já gravado cancelada sem avisar a loja ----------
