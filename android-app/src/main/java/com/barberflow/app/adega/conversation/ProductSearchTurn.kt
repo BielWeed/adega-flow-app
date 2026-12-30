@@ -95,6 +95,12 @@ private class ProductSearch(query: String, ctx: OrderTurnContext, includeAlcohol
     }
 }
 
+/** O texto, procurado no cardápio inteiro, só acha este produto (mesmo contando os que estão em falta). */
+internal fun searchFindsOnly(productId: String, text: String, ctx: OrderTurnContext): Boolean {
+    val query = withoutSmallTalk(recognizedProductQuery(text), ctx)
+    return query.isNotEmpty() && ProductSearch(query, ctx, includeAlcohol = true).found.map { it.id } == listOf(productId)
+}
+
 /**
  * Resposta para quem escreveu um nome nas telas de menu, categorias, produtos, embalagens e carrinho. `null` = não é nome de
  * produto (saudação, número de opção, texto longo, link, a mesma busca de novo): vale o "não entendi" de sempre.

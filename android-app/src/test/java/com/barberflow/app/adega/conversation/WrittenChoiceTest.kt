@@ -160,6 +160,71 @@ class WrittenChoiceTest {
         assertEquals("gelo", reply(ask("spaten"), "gelo").next.menu.first().removePrefix("prod:"))
     }
 
+    /** Cardápio inventado, um produto por linha: "Nome|Embalagem;Embalagem". */
+    private fun menuOf(vararg lines: String): OrderTurnContext {
+        val names = lines.map { it.substringBefore('|') }
+        return AdegaTestFixture.context(
+            catalog = CatalogSnapshot(
+                categories,
+                names.mapIndexed { i, name -> Product("p$i", "c1", name, temperatureApplies = true, sortOrder = i) },
+                lines.flatMapIndexed { i, line ->
+                    line.substringAfter('|').split(';').mapIndexed { j, label -> ProductVariant("p$i-$j", "p$i", label, 500L, 600L, sortOrder = j) }
+                },
+            ),
+        )
+    }
+
+    @Test
+    fun `the name of another product never becomes the one on the screen`() {
+        val names = listOf(
+            "Água sem gás", "Água com gás", "Brahma", "Brahma Duplo Malte", "Coca-Cola", "Coca-Cola Zero", "Heineken", "Heineken 0.0",
+            "Heineken Long Neck", "Skol", "Skol Latão", "Skol Beats", "Guaraná", "Guaraná Zero", "Red Bull", "Red Bull Tropical", "Coca-Cola 2 L",
+        )
+        val ctx = menuOf(*names.map { "$it|Garrafa 500 ml;Lata 350 ml;Fardo com 12" }.toTypedArray())
+        for ((i, onScreen) in names.withIndex()) for ((j, other) in names.withIndex()) {
+            if (i == j) continue
+            for (text in listOf(other, "$other gelada", "quero $other", "2 fardos de $other gelados", "2 latas de $other geladas", "fardo $other")) {
+                val next = reply(ask("p$i", ctx), text, ctx).next
+                assertTrue("[$onScreen] $text -> ${next.cart}", next.cart.isEmpty())
+                assertFalse("[$onScreen] $text", next.step == OrderStep.QUANTITY && next.selectedProductId == "p$i")
+            }
+        }
+        for ((i, name) in names.withIndex()) {
+            val next = reply(ask("p$i", ctx), "$name fardo gelado", ctx).next
+            assertTrue(name, next.selectedProductId == "p$i" || "prod:p$i" in next.menu)
+        }
+        // "Latão" não é opção da Skol daqui, mas é o nome de outro produto.
+        val cans = menuOf("Skol|Unidade;Fardo", "Skol Latão 473 ml|Unidade")
+        assertTrue(said(reply(ask("p0", cans), "skol latão", cans)), "Skol Latão 473 ml" in said(reply(ask("p0", cans), "skol latão", cans)))
+    }
+
+    @Test
+    fun `cans are never counted as packs of cans`() {
+        for (label in listOf("Fd 12 latas", "Pct 12 latas", "Engradado 12 latas", "Lata 350 ml (fardo c/ 12)", "12 latas", "Kit latas")) {
+            val ctx = menuOf("Skol|Garrafa 600 ml;$label")
+            assertTrue(label, reply(ask("p0", ctx), "5 latas geladas", ctx).next.cart.isEmpty())
+        }
+        val units = menuOf("Skol|Lata;12 unidades")
+        assertTrue(reply(ask("p0", units), "5 unidades geladas", units).next.cart.isEmpty())
+        val packs = menuOf("Skol|Lata 350 ml;Lata 350 ml (fardo c/ 12)")
+        assertEquals("p0-1", reply(ask("p0", packs), "5 fardos gelados", packs).next.cart.single().variantId)
+    }
+
+    @Test
+    fun `a question or a repeated message never adds`() {
+        for (text in listOf("tem 5 fardos gelados", "5 fardos gelados?")) assertTrue(text, reply(ask("spaten"), text).next.cart.isEmpty())
+        val screen = reply(ask("spaten"), "fardo").next
+        assertTrue("número da lista anterior", reply(screen, "3 fardo gelada").next.cart.isEmpty())
+        for (texts in listOf(listOf("2 fardos de spaten gelados"), listOf("spaten", "2 fardos gelados"))) {
+            var state = menu
+            var turns = 0
+            while (state.step != OrderStep.HANDOFF && turns < 40) state = reply(state, texts[turns++ % texts.size]).next
+            assertEquals("$texts", OrderStep.HANDOFF, state.step)
+            assertTrue("$texts parou em $turns", turns <= 12)
+            assertTrue("$texts ${state.cart}", state.cart.sumOf { it.quantity } <= 2)
+        }
+    }
+
     @Test
     fun `temperature screen understands the option in a sentence`() {
         val screen = openTemperatures(menu, ctx(), "spaten", "s2").next

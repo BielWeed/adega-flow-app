@@ -25,7 +25,8 @@ private val WORD_GROUPS = listOf(
     listOf("natural", "naturais", "quente", "quentes", "ambiente"),
     listOf("lata", "latas", "latinha", "latinhas"),
     listOf("latao", "latoes"),
-    listOf("fardo", "fardos", "fardinho", "fardinhos"),
+    listOf("fardo", "fardos", "fardinho", "fardinhos", "fd", "fds"),
+    listOf("engradado", "engradados"),
     listOf("caixa", "caixas", "cx"),
     listOf("unidade", "unidades", "un", "und", "unid"),
     listOf("garrafa", "garrafas"),
@@ -45,6 +46,10 @@ private const val COLD_WORD = "gelada"
 private const val NATURAL_WORD = "natural"
 private val TEMPERATURE_WORDS = setOf(COLD_WORD, NATURAL_WORD)
 private val PACKAGE_WORDS = CANONICAL.values.toSet() - TEMPERATURE_WORDS
+
+/** Embalagens que juntam várias: "Lata 350 ml (fardo c/ 12)" é um fardo. */
+private val BUNDLES = setOf("fardo", "engradado", "caixa", "pack", "pacote")
+private val PLAIN_WORDS = setOf("long", "neck", "retornavel", "descartavel")
 private val PLURAL_TEMPERATURES = setOf("geladas", "gelados", "geladinhas", "geladinhos", "frias", "frios", "naturais", "quentes")
 
 private val WRITTEN_NUMBERS = listOf("dois", "tres", "quatro", "cinco", "seis", "sete", "oito", "nove", "dez", "onze", "doze")
@@ -95,11 +100,20 @@ private class OptionWords(label: String, temperature: Temperature) {
 
     /** A embalagem de verdade: em "Fardo c/ 12 latas" é o fardo. */
     val packaging: String?
+    private val plain: Boolean
+
+    /**
+     * "2 latas" são duas destas? "3 latas" não são três de "Pct 12 latas", nem "3 unidades" três de "12 unidades": rótulo com
+     * número solto ou palavra desconhecida deixa dúvida, e a quantidade é perguntada.
+     */
+    fun counts(word: String?): Boolean = word != null && packaging == word && (word in BUNDLES || plain)
 
     init {
         val list = words(label)
         val found = LinkedHashSet<String>()
         val seen = LinkedHashSet<String>()
+        val sizes = HashSet<String>()
+        var looseNumber = false
         var i = 0
         while (i < list.size) {
             val word = list[i]
@@ -108,8 +122,10 @@ private class OptionWords(label: String, temperature: Temperature) {
                 isNumber(word) -> {
                     seen += bare(word)
                     val sized = next?.let { size(word, it) }
+                    if (sized == null) looseNumber = true
                     if (sized != null) {
                         found += sized
+                        sizes += listOf(sized, bare(word))
                         i++
                     }
                     // "2 geladas" nunca pode achar a garrafa de "2 L"; "350 gelada" acha a lata de 350 ml.
@@ -131,13 +147,15 @@ private class OptionWords(label: String, temperature: Temperature) {
         }
         all = found
         numbers = seen
-        packaging = found.firstOrNull { it in PACKAGE_WORDS }
+        packaging = found.firstOrNull { it in BUNDLES } ?: found.firstOrNull { it in PACKAGE_WORDS }
+        plain = !looseNumber && found.all { it == packaging || it in sizes || it in PLAIN_WORDS || it in TEMPERATURE_WORDS }
     }
 }
 
 /**
- * Compara [text] com as [offers]. [productName] pode vir junto ("spaten gelada"). [otherNames] são os nomes do resto do
- * cardápio: escrever um deles é pedir outro produto. [otherLabels] são as embalagens dos outros produtos: "com gás" na tela
+ * Compara [text] com as [offers]. Palavra que não é de opção pode ser nome: só continua se for o nome inteiro deste produto e de
+ * mais nenhum, ou se a busca por nome ([onlyThisProduct]) achar só ele. "Água com gás" na tela da "Água sem gás" é outro
+ * pedido. [otherNames] são os nomes do resto do cardápio. [otherLabels] são as embalagens dos outros produtos: "com gás" na tela
  * da Coca-Cola é opção que ela não tem, e não um pedido de água.
  */
 internal fun matchWrittenOption(
@@ -146,12 +164,13 @@ internal fun matchWrittenOption(
     productName: String,
     otherNames: List<String> = emptyList(),
     otherLabels: List<String> = emptyList(),
+    onlyThisProduct: (String) -> Boolean = { true },
 ): WrittenMatch {
     if (text.length > MAX_TEXT || offers.isEmpty()) return WrittenMatch.NotAboutOptions
     val options = offers.map { OptionWords(it.variant.label, it.temperature) }
     val known = options.flatMap { it.all }.toSet()
     val labelNumbers = options.flatMap { it.numbers }.toSet()
-    val ownName = words(productName).map(::canonical).toSet()
+    val ownName = signature(productName)
     val names = otherNames.flatMap(::words).map(::canonical).toSet()
     val optionWords = PACKAGE_WORDS + TEMPERATURE_WORDS + "long" +
         otherLabels.flatMap(::words).filterNot { isNumber(it) || it in FILLERS || it == WITHOUT }.map(::canonical).filterNot { it in names }
@@ -166,6 +185,7 @@ internal fun matchWrittenOption(
     val list = words(text).flatMap { if (it == "longneck" || it == "longnecks") listOf("long", "neck") else listOf(it) }
         .map { WRITTEN_NUMBERS[it]?.toString() ?: it }
     val wanted = LinkedHashSet<String>()
+    val nameWords = LinkedHashSet<String>()
     var doubt = false
     var unclearNumber = false
     var counted: String? = null
@@ -196,33 +216,49 @@ internal fun matchWrittenOption(
                     // "12 geladas" pode ser doze unidades: a quantidade é perguntada depois.
                     leading && after in PLURAL_TEMPERATURES -> extraNumber = true
                     leading && number != null && number <= MAX_SMALL_NUMBER && bare(word) !in known -> extraNumber = true
+                    bare(word) !in known && (word in names || bare(word) in ownName) -> nameWords += bare(word)
                     else -> wanted += bare(word)
                 }
             }
-            word == WITHOUT -> if (next == null || next in FILLERS) doubt = true else {
-                if ("$WITHOUT:${canonical(next)}" !in known && canonical(next) !in optionWords) return WrittenMatch.NotAboutOptions
-                wanted += "$WITHOUT:${canonical(next)}"
+            word == WITHOUT -> if (next == null || next in FILLERS || next in DOUBT_WORDS) doubt = true else {
+                val without = "$WITHOUT:${canonical(next)}"
+                if (without in known || canonical(next) in optionWords) wanted += without else nameWords += without
                 i++
             }
             word in DOUBT_WORDS -> doubt = true
             key in known -> wanted += key
-            word in FILLERS || key in ownName -> Unit
+            word in FILLERS -> Unit
+            key in ownName || key in names -> nameWords += key
             key in optionWords -> wanted += key
-            else -> wanted += misspelled(key) ?: return WrittenMatch.NotAboutOptions
+            else -> misspelled(key).let { if (it != null) wanted += it else nameWords += key }
         }
         i++
     }
     if (wanted.isEmpty()) return WrittenMatch.NotAboutOptions
+    val written = signature(list.joinToString(" "))
+    val fullName = nameWords.isEmpty() || (
+        ownName.containsAll(nameWords) && written.containsAll(ownName) &&
+            otherNames.map(::signature).none { it.size >= ownName.size && written.containsAll(it) }
+        )
+    // As palavras do nome sozinhas e o texto inteiro: em "2 fardos de coca" o 2 acharia a "Coca 2 L".
+    if (!fullName && !(onlyThisProduct(nameWords.joinToString(" ") { it.replace(':', ' ') }) && onlyThisProduct(text))) return WrittenMatch.NotAboutOptions
     if (doubt) return WrittenMatch.Options(emptyList())
     val matching = options.indices.filter { options[it].all.containsAll(wanted) }
+    // Com nome no texto e nenhuma opção assim ("skol latão"), pode ser outro produto: quem responde é a busca.
+    if (matching.isEmpty() && nameWords.isNotEmpty()) return WrittenMatch.NotAboutOptions
     // "Lata gelada" é a lata, não o fardo de latas; já "12 latas" pode ser qualquer um dos dois.
     val direct = matching.filter { options[it].packaging in wanted }
-    // "2 latas" não são 2 fardos de latas, e com dois números não se sabe qual é a quantidade.
-    val clear = quantity != null && !extraNumber && list.none { it == "um" || it == "uma" } && direct.all { options[it].packaging == counted }
-    return WrittenMatch.Options(if (unclearNumber || direct.isEmpty()) matching else direct, quantity.takeIf { clear && direct.isNotEmpty() })
+    // "3 latas" onde só há fardo de latas: nem a opção é certa.
+    if (quantity != null && direct.isEmpty()) return WrittenMatch.Options(emptyList())
+    // Só vai junto a quantidade sem dúvida: um número só, nome inteiro ou nenhum, e sem jeito de pergunta ("tem 2 fardos?").
+    val clear = !unclearNumber && !extraNumber && fullName && '?' !in text && list.none { it in ASKING } && direct.all { options[it].counts(counted) }
+    return WrittenMatch.Options(if (unclearNumber || direct.isEmpty()) matching else direct, quantity.takeIf { clear })
 }
 
+private val ASKING = setOf("um", "uma", "tem")
 private const val MIN_SLIP_LETTERS = 5
+
+private fun signature(name: String): Set<String> = OptionWords(name, Temperature.NONE).all
 
 /** Uma letra a mais, a menos, trocada ou fora do lugar ("gelda", "frado"). */
 private fun oneSlip(a: String, b: String): Boolean {
@@ -263,24 +299,32 @@ internal fun chooseByWords(
     }
     val otherNames = ctx.catalog.products.filter { it.id != productId }.map { it.name } + ctx.catalog.categories.map { it.name }
     val otherLabels = ctx.catalog.variants.filter { it.productId != productId }.map { it.label }
-    fun match(offers: List<MenuOffer>) = matchWrittenOption(input.text, offers, product.name, otherNames, otherLabels)
+    fun match(offers: List<MenuOffer>) = matchWrittenOption(input.text, offers, product.name, otherNames, otherLabels) { searchFindsOnly(productId, it, ctx) }
 
     var offers = shown
     var found = match(shown)
-    // A lista já foi encurtada, ou tem outra página: "unidade" ainda é opção deste produto.
-    if (state.step == OrderStep.VARIANT && all.size > shown.size && (found as? WrittenMatch.Options)?.indexes?.isEmpty() != false) {
+    // A lista já foi encurtada ("unidade" ainda é opção deste produto) ou tem outra página, que a resposta não pode esconder.
+    val paged = "more" in state.menu || "prev" in state.menu
+    if (state.step == OrderStep.VARIANT && all.size > shown.size && (paged || (found as? WrittenMatch.Options)?.indexes?.isEmpty() != false)) {
         offers = all
         found = match(all)
     }
     val options = found as? WrittenMatch.Options ?: return null
     val chosen = options.indexes.map(offers::get)
     val only = chosen.singleOrNull()
-    if (only == null) return if (chosen.isEmpty() || chosen == shown) askAgain(state, ctx) else narrowedList(state, ctx, chosen)
+    if (only == null) {
+        val tooMany = chosen.map { it.variant.id }.distinct().size > MAX_NARROWED
+        return if (chosen.isEmpty() || chosen == offers || tooMany) askAgain(state, ctx) else narrowedList(state, ctx, chosen)
+    }
     val screen = openQuantityForOffer(state, ctx, only)
     val quantity = options.quantity ?: return screen
-    // "2 fardo gelada" copiado da linha 2 da lista é a opção, não a quantidade.
-    val copiedNumber = state.menu.getOrNull(quantity - 1) in setOf(encodeOfferToken(only), "var:${only.variant.id}")
-    if (screen.next.step != OrderStep.QUANTITY || screen.menuRebuilt || copiedNumber) return screen
+    // "2 fardo gelada" copiado da linha 2 da lista, desta ou da inteira que veio antes, é a opção, não a quantidade.
+    val line = quantity - 1
+    val copiedNumber = state.menu.getOrNull(line) in setOf(encodeOfferToken(only), "var:${only.variant.id}") ||
+        (if (usesCombinedList(all)) all.getOrNull(line) == only else all.map { it.variant.id }.distinct().getOrNull(line) == only.variant.id)
+    // Já está no carrinho: mensagem reenviada, ou outro robô repetindo, não soma de novo sem o número.
+    val repeated = state.cart.any { it.productId == productId && it.variantId == only.variant.id && it.temperature == only.temperature }
+    if (screen.next.step != OrderStep.QUANTITY || screen.menuRebuilt || copiedNumber || repeated) return screen
     return addQuantity(screen.next, quantity).takeIf { it.next.step == OrderStep.CART } ?: screen
 }
 
