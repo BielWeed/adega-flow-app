@@ -123,7 +123,7 @@ class ProductSearchTurnTest {
             val said = text(reply(menu, asked, shop(common + listOf(sub, beats, real))))
             assertTrue("$asked -> $said", "Achei: *$beats*" in said)
         }
-        for (asked in listOf("heineken 0,0%", "heineken 0.0", "heineken zero")) assertTrue(asked, "Achei: *$real*" in text(reply(menu, asked, shop(common + listOf(sub, beats, real)))))
+        for (asked in listOf("heineken 0,0%", "heineken 0.0", "heineken zero", "heineken 0")) assertTrue(asked, "Achei: *$real*" in text(reply(menu, asked, shop(common + listOf(sub, beats, real)))))
     }
 
     @Test

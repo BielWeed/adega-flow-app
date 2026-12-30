@@ -81,7 +81,7 @@ fun searchProductByName(
         text = ZERO_PERCENT.replace(text, " zero "),
         entries = products.map { product ->
             fun read(written: String): String =
-                ZERO_PERCENT.replace(if (zeroMeansSugarOnly(product, said)) ZERO_SUGAR.replace(written, "zeroacucar") else written, " zero ")
+                ZERO_PERCENT.replace(if (zeroMeansSugarOnly(product, said)) ZERO_SUGAR.replace(written, "zeroacucar") else written, "$0 zero ")
             // "0,0%" escrito também responde a "cerveja sem álcool"; só "Zero" não prova.
             val without = if ((labelsByProduct[product.id].orEmpty() + product.name).any(ZERO_PERCENT::containsMatchIn)) listOf("sem álcool") else emptyList()
             NameEntry(product.id, read(product.name), groups[product.categoryId].orEmpty(), (labelTexts(product.id) + product.description).map(::read) + without)
