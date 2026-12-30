@@ -20,7 +20,7 @@ private val WITH = Regex("\\bc/", RegexOption.IGNORE_CASE)
 private val WITHOUT = Regex("\\bs/", RegexOption.IGNORE_CASE)
 
 /** Quem fala disso quase sempre quer sem: "skol 0 álcool", "coca que não tenha açúcar". Nunca se afirma que o produto comum serve. */
-private val AVOIDED = listOf(setOf("alcool", "alcol", "alcoolica", "alcoolico"), setOf("acucar", "acucares"))
+private val AVOIDED = listOf(setOf("alcool", "alcol", "alcoolica", "alcoolico"), setOf("acucar", "acucares", "diabetico", "diabetica", "diabeticos"))
 private val CLAUSE = Regex("[,.;:!?()\\n]+")
 
 /** Depois destas palavras o cliente já não está dizendo o nome do produto. */
@@ -58,7 +58,10 @@ internal val KINDS_OF_PRODUCT = setOf(
     "isotonico", "cha", "chocolate", "amendoim",
 )
 
-private val SAME_KIND = listOf(setOf("cerveja", "breja", "chopp", "chope"), setOf("cachaca", "pinga"), setOf("guarana", "refrigerante", "refri"))
+private val SAME_KIND = listOf(
+    setOf("cerveja", "breja", "chopp", "chope"), setOf("cachaca", "pinga"), setOf("guarana", "refrigerante", "refri"),
+    setOf("batata", "salgadinho"), setOf("espumante", "champanhe"),
+)
 
 private fun isKind(word: String): Boolean = KINDS_OF_PRODUCT.any { same(word, it) }
 private fun sameKind(a: String, b: String): Boolean =
@@ -117,10 +120,11 @@ private fun extraFor(said: List<String>, name: List<String>, group: List<String>
     if (first < 0) return null
     // "Coca zero" achou a Heineken Zero: a palavra de outro produto, antes, é o que foi pedido.
     val before = said.take(first).takeLastWhile { it !in NAME_ENDS }.filterNot(::sold)
-    if (before.any { it in catalogWords || it in VERSIONS }) return Extra.NOT_SOLD
-    // "Cerveja antarctica" e "cerveja da antarctica" não são o Guaraná Antarctica: o cliente disse outro tipo de produto.
-    val kinds = (main + group).filter(::isKind)
-    val justBefore = said.take(first).dropLastWhile { it == "da" || it == "do" }.lastOrNull()
+    if (before.any { (it in catalogWords && !isKind(it)) || it in VERSIONS }) return Extra.NOT_SOLD
+    // "Cerveja antarctica" e "cerveja da antarctica" não são o Guaraná Antarctica: o nome diz outro tipo. A categoria não desmente: o Red Bull fica
+    // em "Refrigerantes e Águas" e continua sendo o "energético red bull".
+    val kinds = main.filter(::isKind)
+    val justBefore = said.take(first).dropLastWhile { it == "da" || it == "do" || it == "de" }.lastOrNull()
     if (kinds.isNotEmpty() && justBefore != null && isKind(justBefore) && kinds.none { sameKind(justBefore, it) }) return Extra.NOT_SOLD
     // "Tubaína antarctica": no lugar da palavra que vem antes no nome, o cliente escreveu outra.
     val place = main.indexOfFirst { sameOrSlip(said[first], it) }

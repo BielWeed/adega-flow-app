@@ -21,7 +21,7 @@ private const val MIN_BRAND_NUMBER = 13
 private val CATALOG_WORDS = setOf("produto", "produtos", "cardapio", "catalogo", "pedido", "pedir", "fazer", "comprar", "categorias")
 private val SMALL_TALK = setOf(
     "oi", "ola", "opa", "bom", "boa", "dia", "tarde", "noite", "tudo", "bem", "obrigado", "obrigada", "valeu",
-    "ok", "blz", "beleza", "certo", "sim", "nao", "tchau",
+    "ok", "blz", "beleza", "certo", "sim", "nao", "tchau", "parceiro", "parceira", "irmao", "patrao", "amigo", "amiga", "mano", "chefe",
 )
 
 /** Embalagens que se contam: "2 latas" é quantidade. "2 l" é tamanho e continua sendo procurado. */

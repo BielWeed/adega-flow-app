@@ -259,6 +259,32 @@ class MissingProductTest {
         assertFalse("Não achei" in mixedReply(menu, "energético red bull pra hoje"))
     }
 
+    /** O tipo certo junto da marca certa, escrito em volta de um nome que não traz o tipo: a categoria da loja não desmente. */
+    @Test
+    fun theRightKindWithTheRightBrandIsNeverDenied() {
+        val shop = fixture.context(
+            catalog = catalogOf(
+                "Red Bull" to "re", "Monster" to "re", "Gatorade" to "re", "Matte Leão" to "re", "Crystal" to "re", "Coca-Cola" to "re", "Chandon" to "de", "Red Label" to "de",
+                "Smirnoff" to "de", "Tanqueray" to "de", "Velho Barreiro" to "de", "Batata Ruffles" to "pe", "Marlboro" to "pe", "Skol" to "ce", "Cerveja Amstel" to "ce",
+                "Energético Baly" to "re", "Água de coco" to "re",
+            ),
+            customer = fixture.confirmedCustomer(),
+        )
+        val shows = OrderReplyFormatter(true, shop.catalog)
+        val right = mapOf(
+            "energético red bull" to "Red Bull", "energético monster" to "Monster", "isotônico gatorade" to "Gatorade", "chá matte leão" to "Matte Leão", "água crystal" to "Crystal",
+            "refri coca" to "Coca-Cola", "refrigerante coca cola" to "Coca-Cola", "champanhe chandon" to "Chandon", "espumante chandon" to "Chandon", "whisky red label" to "Red Label",
+            "vodka smirnoff" to "Smirnoff", "gin tanqueray" to "Tanqueray", "cachaça velho barreiro" to "Velho Barreiro", "pinga velho barreiro" to "Velho Barreiro",
+            "salgadinho ruffles" to "Batata Ruffles", "cigarro marlboro" to "Marlboro", "cerveja skol" to "Skol", "breja skol" to "Skol", "energético baly" to "Energético Baly",
+        )
+        for ((name, state) in screens) for ((said, product) in right) for (way in listOf("%s", "quanto ta o %s", "me vê um %s aí", "2 %s", "%s parceiro", "%s pra hoje")) {
+            val text = way.format(said)
+            val shown = shows.format(requireNotNull((machine.handle(state, OrderInput(text), shop) as OrderDecision.Reply).reply))
+            assertFalse("$name: $text -> $shown", "Não achei" in shown)
+            assertTrue("$name: $text -> $shown", product in shown)
+        }
+    }
+
     @Test
     fun theOtherBrandIsNeverFound() {
         for (text in listOf("pepsi cola", "white label", "blue label", "green label", "johnnie walker blue label", "cerveja antarctica", "soda antarctica", "cerveja da antarctica", "tônica antarctica", "tubaína antarctica")) {
