@@ -588,7 +588,8 @@ class OrderConversationCoordinator(
 
             OrderStep.RETURNABLE_BOTTLE -> isBackCommand(normalized) || (choice != null && choice in 1..2)
             OrderStep.REPEAT_ADDRESS -> choice != null && choice in 1..3
-            OrderStep.ADDRESS_CHOICE -> isBackCommand(normalized) || (choice != null && choice in 1..2)
+            // O 3 (retirar na loja) só existe com a retirada ligada; sem ela a máquina recusa.
+            OrderStep.ADDRESS_CHOICE -> isBackCommand(normalized) || (choice != null && choice in 1..3)
             OrderStep.NEIGHBORHOOD -> isBackCommand(normalized) ||
                 (choice != null && state.menu.getOrNull(choice - 1) != null)
 

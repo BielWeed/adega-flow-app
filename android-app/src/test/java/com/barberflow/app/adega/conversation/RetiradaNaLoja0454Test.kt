@@ -215,6 +215,10 @@ class RetiradaNaLoja0454Test {
         assertEquals(OrderStep.PAYMENT, payment.next.step)
         assertEquals(PICKUP_ADDRESS, payment.next.address)
         assertEquals(pickup.id, payment.next.neighborhoodId)
+        val back = reply(payment.next, "voltar", ctx)
+        assertEquals("volta à tela que ele viu, não à lista de bairros", OrderStep.ADDRESS_CHOICE, back.next.step)
+        assertNull(back.next.address)
+        assertNull(back.next.neighborhoodId)
     }
 
     @Test
