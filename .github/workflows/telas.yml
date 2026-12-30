@@ -16,9 +16,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {nome: antes-360, v: '0.4.56', soma: 52b8fd49d7ffadcb3d1f3e9b49474e8fcf3c87ac3640c10acbb93b3e5c7b8b0e, passo: antes, api: 30, tag: google_apis, w: 720, h: 1480, dpi: 320, fonte: '1.0', botoes: sim}
-          - {nome: depois-360, v: 'telas-0.4.57', soma: d25ba2308f9be22d54e7be60b23f70611484dad47b66730a4523b26bbd5dfaa6, passo: depois, api: 30, tag: google_apis, w: 720, h: 1480, dpi: 320, fonte: '1.0', botoes: sim}
-          - {nome: depois-320, v: 'telas-0.4.57', soma: d25ba2308f9be22d54e7be60b23f70611484dad47b66730a4523b26bbd5dfaa6, passo: depois, api: 30, tag: google_apis, w: 640, h: 1136, dpi: 320, fonte: '2.0', botoes: sim}
+          - {nome: antes-360, v: 'ensaio-0.4.57', soma: c9c7a4d232d019cf2e9c9aceb9e3e7d739d01ed54831b55c05dce85d6cd5cc1b, passo: antes, api: 30, tag: google_apis, w: 720, h: 1480, dpi: 320, fonte: '1.0', botoes: sim}
+          - {nome: depois-360, v: 'telas-0.4.60', soma: cab25bddac82f8d28e2125e799f1f47ff1732d4584c48360287d633cc0964747, passo: depois, api: 30, tag: google_apis, w: 720, h: 1480, dpi: 320, fonte: '1.0', botoes: sim}
+          - {nome: depois-320, v: 'telas-0.4.60', soma: cab25bddac82f8d28e2125e799f1f47ff1732d4584c48360287d633cc0964747, passo: depois, api: 30, tag: google_apis, w: 640, h: 1136, dpi: 320, fonte: '2.0', botoes: sim}
     env:
       GH_TOKEN: ${{ github.token }}
       ANDROID_AVD_HOME: /home/runner/avd
@@ -30,8 +30,9 @@ jobs:
       - name: Aplicativo no ar
         run: |
           mkdir -p saida apk
-          gh release download ensaio-${{ matrix.v }} -R BielWeed/adega-flow-app --dir apk -p '*.apk'
-          echo "${{ matrix.soma }}  apk/android-app-release.apk" | sha256sum -c
+          gh release download ${{ matrix.v }} -R BielWeed/adega-flow-app --dir apk -p '*.apk'
+          echo "${{ matrix.soma }}  $(ls apk/*.apk)" | sha256sum -c
+          mv apk/*.apk apk/android-app-release.apk 2>/dev/null || true
       - name: Celular simulado
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules > /dev/null

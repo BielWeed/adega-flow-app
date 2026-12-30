@@ -73,28 +73,28 @@ def visita(t,caminho,nome,n=5):
     serie(nome,n)
 
 VERSAO=sys.argv[3]
-def ir(caminho):
-    aba('Adega')
+def passo(t,caminho,nome,n=1):
+    aba(t)
     for c in caminho:
-        q=rola(c,vezes=14); diz(q is not None,'achou '+c)
-        if q is None: return False
+        q=rola(c,exato=False,vezes=14); diz(q is not None,'achou '+c+' em '+t)
+        if q is None: foto(nome+'-nao-achou'); return
         tap(q); time.sleep(1.5)
-    return True
-abre()
-if ir(['Nome da adega']):
-    q=[n for n in nos() if n['class'].endswith('EditText')]; diz(bool(q),'campo do nome')
-    if q:
-        tap(q[-1]); sh("input text 'Adega%sdo%sBairro'"); volta(); q=rola('Salvar',vezes=4)
+    serie(nome,n)
+abre(); foto('5-pedidos')
+# 3: aviso vermelho, antes de a loja ter nome
+aba('Adega'); q=rola('Cadastre a loja',exato=False,vezes=4); diz(q is not None,'aviso vermelho'); foto('3-aviso')
+if q: tap(q); time.sleep(2); foto('3-aviso-depois-do-toque')
+# nome da loja e chave Pix inventada
+aba('Adega'); q=rola('Nome da adega',vezes=14)
+if q:
+    tap(q); time.sleep(1.5); e=[n for n in nos() if n['class'].endswith('EditText')]
+    if e:
+        tap(e[-1]); sh("input text 'Adega%sdo%sBairro'"); volta(); q=rola('Salvar',vezes=4)
         if q: tap(q)
         time.sleep(2)
-aba('Adega'); serie('1-adega',4)
-if ir(['Bairros e taxas']): serie('2-bairros',3)
-if VERSAO=='antes':
-    if ir(['Bairros e taxas','Retirar na loja']): serie('3-retirada',2)
-else:
-    if ir(['Retirada na loja']): serie('3-retirada',2)
-    aba('Adega'); q=[n for n in nos() if n.get('content-desc')=='Aceitar retirada na loja']; diz(bool(q),'chave na tela')
-    if q:
-        tap(q[-1]); time.sleep(4); foto('4-desligada'); q=[n for n in nos() if n.get('content-desc')=='Aceitar retirada na loja']; tap(q[-1]); time.sleep(4); foto('5-ligada-de-novo')
-    print(sh(f'sqlite3 {B} "select id,name,active,isPickup,sortOrder from neighborhoods"'))
+sh(f'am force-stop {P}'); print(sh(f"sqlite3 {B} \"update store_settings set pixKey='chave@exemplo.com', pixHolderName='Adega do Bairro'\"")); arruma()
+aba('Adega'); serie('1-adega',5)
+aba('Cardápio'); serie('6-cardapio',4)
+passo('Clientes',['Ana Paula'],'7-cliente')
+passo('Adega',['Instala','Funcionamento'],'8-funcionamento',6)
 q=sh('logcat -d -b crash').count(P); diz(q==0,f'travamentos {q}'); sys.exit(1 if ruim else 0)
