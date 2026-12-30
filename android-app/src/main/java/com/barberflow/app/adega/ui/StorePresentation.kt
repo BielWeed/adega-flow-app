@@ -1,6 +1,6 @@
 package com.barberflow.app.adega.ui
 
-import com.barberflow.app.adega.data.oldPickupNeighborhood
+import com.barberflow.app.adega.data.oldPickupNeighborhoods
 import com.barberflow.app.adega.data.pickupIsOn
 import com.barberflow.app.adega.domain.Neighborhood
 import com.barberflow.app.adega.domain.PaymentMethod
@@ -94,14 +94,17 @@ internal fun neighborhoodsLabel(list: List<Neighborhood>, cityFeeCents: Long? = 
 
 /** Texto embaixo de "Retirada na loja" na aba Adega: o que o robô faz agora e, no cadastro antigo, o que falta. */
 internal fun pickupSubtitle(list: List<Neighborhood>): String {
-    val old = oldPickupNeighborhood(list)
+    val old = oldPickupNeighborhoods(list).firstOrNull()
     return when {
+        // Antes de "Ligada": com os dois, o robô oferece a retirada e também o bairro antigo, que pede a rua.
+        old != null && pickupIsOn(list) -> "Ligada, mas \"${old.name.trim()}\" ainda está entre os bairros e pede endereço. " +
+            "Desligue e ligue de novo para corrigir"
         // Religar a chave traz de volta um lugar só; quem tem mais de um precisa saber que o outro ficou pausado.
         pickupIsOn(list) && list.any { it.isPickup && !it.active } ->
             "Ligada, com lugar pausado. Toque aqui para ver os lugares"
         pickupIsOn(list) -> "Ligada: o cliente pede pelo robô e vem buscar, sem taxa"
         old != null -> "\"${old.name.trim()}\" está entre os bairros, e o robô ainda pede endereço. " +
-            "Ligue aqui para o cliente só vir buscar"
+            "Ligue aqui para o cliente só vir buscar, sem taxa"
         else -> "Desligada. Ligue se o cliente pode vir buscar"
     }
 }

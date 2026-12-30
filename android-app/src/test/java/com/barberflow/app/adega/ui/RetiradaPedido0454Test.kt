@@ -64,6 +64,11 @@ class RetiradaPedido0454Test {
         assertEquals("Ligada: o cliente pede pelo robô e vem buscar, sem taxa", pickupSubtitle(listOf(pickup)))
         assertEquals("Ligada, com lugar pausado. Toque aqui para ver os lugares", pickupSubtitle(listOf(pickup, paused)))
         assertEquals("Desligada. Ligue se o cliente pode vir buscar", pickupSubtitle(listOf(paused)))
+        val old = Neighborhood("b5", "Retirada", 300L)
+        assertEquals(
+            "Ligada, mas \"Retirada\" ainda está entre os bairros e pede endereço. Desligue e ligue de novo para corrigir",
+            pickupSubtitle(listOf(pickup, old)),
+        )
     }
 
     @Test

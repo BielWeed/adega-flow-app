@@ -231,6 +231,15 @@ class TelasSemCorteTest : ShellHarness() {
         for (linha in listOf("Retirada na loja", "Bairros e taxas", "Pedido mínimo", "Tempo de entrega", "Horário de funcionamento", "Parar álcool a partir de", "Nome da adega")) {
             passo(linha, aba(MainTab.ADEGA)) { it.vai(linha) }
         }
+        val loja = RoomStoreRepository(db)
+        runBlocking { loja.saveNeighborhood(Neighborhood("ret", "Retirar na loja", 300L, sortOrder = 9)) }
+        passo("retirada no cadastro antigo", aba(MainTab.ADEGA))
+        runBlocking {
+            loja.setPickup(true)
+            loja.saveNeighborhood(Neighborhood("ret2", "Retirar no depósito", 0L, sortOrder = 10, active = false, isPickup = true))
+        }
+        passo("lugares de retirada", aba(MainTab.ADEGA)) { it.vai("Retirada na loja") }
+        passo("lugar de retirada", aba(MainTab.ADEGA)) { it.vai("Retirada na loja"); it.vai("Retirar no depósito") }
         passo("turno", aba(MainTab.ADEGA)) { it.vai("Horário de funcionamento"); it.vai("10:00 às 23:00") }
         passo("turno madrugada", aba(MainTab.ADEGA)) { it.vai("Horário de funcionamento"); it.vai("18:00 às 02:00 · vira a meia-noite") }
         passo("instalacao", AppNavigationState(destination = Destination.Instalacao))

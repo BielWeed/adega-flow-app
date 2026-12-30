@@ -77,7 +77,7 @@ object AppMigrations {
 
     /**
      * 5 -> 6: "É retirada na loja" (`neighborhoods.isPickup`). Os bairros que já existem ficam em `0` (entrega, igual a
-     * antes), inclusive os chamados "Retirar na loja": quem liga a chave é a dona, na tela Bairros e taxas.
+     * antes), inclusive os chamados "Retirar na loja": quem liga a chave é a dona, na tela Adega.
      */
     val MIGRATION_5_6: Migration = object : Migration(5, 6) {
         override fun migrate(db: SupportSQLiteDatabase) {

@@ -3,7 +3,6 @@ package com.barberflow.app.adega.data
 import com.barberflow.app.adega.domain.Neighborhood
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -48,16 +47,67 @@ class PickupSwitchTest {
         assertEquals(emptyList<Neighborhood>(), change(listOf(old), on = false))
     }
 
+    private fun after(list: List<Neighborhood>, on: Boolean): List<Neighborhood> {
+        val changed = change(list, on).associateBy { it.id }
+        return list.map { changed[it.id] ?: it } + changed.values.filter { new -> list.none { it.id == new.id } }
+    }
+
+    private fun offered(list: List<Neighborhood>) = list.filter { it.active }.map { it.name }
+
     @Test
-    fun `with both, the marked one wins and the old one stays a neighborhood`() {
-        assertEquals(listOf(marked), change(listOf(old, marked.copy(active = false)), on = true))
+    fun `turning off and on brings back the place in use, not one the owner had paused`() {
+        val streetA = marked.copy(id = "rA", name = "Retirar na Rua A", sortOrder = 1, active = false)
+        for (orderOfB in listOf(2, 1)) {
+            val streetB = marked.copy(id = "rB", name = "Retirar na Rua B", sortOrder = orderOfB)
+            var list = listOf(centro, streetA, streetB)
+            repeat(3) {
+                list = after(list, on = false)
+                assertEquals(listOf("Centro"), offered(list))
+                list = after(list, on = true)
+                assertEquals(listOf("Centro", "Retirar na Rua B"), offered(list))
+            }
+            assertEquals(centro, list.first())
+        }
+    }
+
+    @Test
+    fun `an old registration in use is adopted even when a marked one is paused`() {
+        val list = after(listOf(old, marked.copy(active = false)), on = true)
+        assertEquals(listOf(old.copy(isPickup = true)), list.filter { it.active })
+        assertEquals(emptyList<Neighborhood>(), oldPickupNeighborhoods(list))
+    }
+
+    @Test
+    fun `every old registration in use is adopted, so none keeps asking the address`() {
+        val second = old.copy(id = "a2", name = "Retirar na loja", deliveryFeeCents = 300L)
+        val list = after(listOf(centro, old, second), on = true)
+        assertEquals(emptyList<Neighborhood>(), oldPickupNeighborhoods(list))
+        assertEquals(listOf(0L, 0L), list.filter { it.isPickup && it.active }.map { it.deliveryFeeCents })
+        assertEquals(centro, list.first())
+    }
+
+    @Test
+    fun `with a marked and an old one in use, off and on leaves no option asking the address`() {
+        val list = after(after(listOf(old, marked), on = false), on = true)
+        assertTrue(pickupIsOn(list))
+        assertEquals(emptyList<Neighborhood>(), oldPickupNeighborhoods(list))
+    }
+
+    @Test
+    fun `other ways of writing pickup are adopted and real neighborhoods never are`() {
+        for (name in listOf("Buscar na adega", "Retirar no depósito", "RETIRADA  NO BALCÃO", "Buscar na loja (centro)")) {
+            assertEquals(name, listOf(old.copy(name = name, isPickup = true)), change(listOf(centro, old.copy(name = name)), on = true))
+        }
+        for (name in listOf("Retiro", "Vila Buscapé", "Jardim da Adega", "Loja Nova", "Retirolândia", "Centro")) {
+            assertFalse(name, soundsLikePickup(name))
+        }
     }
 
     @Test
     fun `the switch reads only marked and active places`() {
         assertTrue(pickupIsOn(listOf(centro, marked)))
         assertFalse(pickupIsOn(listOf(centro, old, marked.copy(active = false))))
-        assertEquals(old, oldPickupNeighborhood(listOf(centro, old)))
-        assertNull(oldPickupNeighborhood(listOf(centro, marked, old.copy(active = false))))
+        assertEquals(listOf(old), oldPickupNeighborhoods(listOf(centro, old)))
+        assertEquals(emptyList<Neighborhood>(), oldPickupNeighborhoods(listOf(centro, marked, old.copy(active = false))))
     }
 }

@@ -500,10 +500,13 @@ private val PICKUP_NEIGHBORHOOD_NAMES = setOf(
 internal fun isPickupNeighborhood(neighborhood: Neighborhood): Boolean =
     neighborhood.isPickup || (neighborhood.deliveryFeeCents == 0L && isPickupName(neighborhood.name))
 
-internal fun isPickupName(name: String): Boolean {
-    val normalized = Normalizer.normalize(name.trim().lowercase(Locale.ROOT), Normalizer.Form.NFD)
+internal fun normalizedPickupName(name: String): String =
+    Normalizer.normalize(name.trim().lowercase(Locale.ROOT), Normalizer.Form.NFD)
         .replace(PICKUP_DIACRITICS_REGEX, "")
         .replace(PICKUP_SPACES_REGEX, " ")
+
+internal fun isPickupName(name: String): Boolean {
+    val normalized = normalizedPickupName(name)
     return normalized in PICKUP_NEIGHBORHOOD_NAMES ||
         normalized.startsWith("retirar na loja ") ||
         normalized.startsWith("retirada na loja ")

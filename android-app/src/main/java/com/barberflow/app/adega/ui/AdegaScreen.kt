@@ -522,12 +522,13 @@ internal fun AdegaScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
                 settings = settings,
                 onSaveSettings = saveSettingsFromSheet,
                 onDismiss = closeSheet,
-                onTogglePickup = if (activeSheet == AdegaSheet.NEIGHBORHOODS) null else { on, onError ->
+                onTogglePickup = if (activeSheet == AdegaSheet.NEIGHBORHOODS) null else { on, onError, onDone ->
                     if (!isBusyNow()) {
                         host.execute {
                             runInsideOverlay(onError = onError) {
                                 finishDespiteRotation { repo.setPickup(on) }
                                 executionState?.markCommitted()
+                                updateScreenAfterSave { onDone() }
                                 ""
                             }
                         }

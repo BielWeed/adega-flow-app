@@ -16,6 +16,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import com.barberflow.app.adega.data.RoomCatalogRepository
+import com.barberflow.app.adega.domain.Neighborhood
 import com.barberflow.app.adega.domain.Category
 import com.barberflow.app.adega.domain.Product
 import com.barberflow.app.adega.domain.ProductVariant
@@ -159,10 +160,14 @@ class FolhasDaAdegaVoltarTest : ClientesSheetHarness() {
         assertEquals("da lista, o voltar fecha", 1, fechadas)
     }
 
-    private fun abrirBairros() {
+    private fun abrirBairros(
+        bairros: List<Neighborhood> = emptyList(),
+        ligarRetirada: ((Boolean, (String) -> Unit, () -> Unit) -> Unit)? = null,
+    ) {
         mostrar {
             AdegaNeighborhoodsSheet(
-                neighborhoods = emptyList(),
+                onTogglePickup = ligarRetirada,
+                neighborhoods = bairros,
                 busy = ocupado,
                 onSaveNeighborhood = { _, _, _ -> },
                 settings = StoreSettings(storeName = "Adega Teste"),
@@ -203,6 +208,12 @@ class FolhasDaAdegaVoltarTest : ClientesSheetHarness() {
     fun `back in the neighborhood form returns to the list before closing the sheet`() {
         abrirBairros()
         confereUmPasso(abrirEtapa = "+ Bairro", dentroDaEtapa = "Novo bairro", antesDaEtapa = "Bairros e taxas")
+    }
+
+    @Test
+    fun `back in the pickup place form returns to the list before closing the sheet`() {
+        abrirBairros(listOf(Neighborhood("r1", "Retirar na loja", 0L, isPickup = true))) { _, _, _ -> }
+        confereUmPasso(abrirEtapa = "+ Outro lugar de retirada", dentroDaEtapa = "Novo lugar de retirada", antesDaEtapa = "Retirada na loja")
     }
 
     @Test

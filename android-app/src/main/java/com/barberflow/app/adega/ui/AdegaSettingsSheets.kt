@@ -74,9 +74,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.barberflow.app.LocalOperationalExecutionState
-import com.barberflow.app.adega.data.isPickupName
-import com.barberflow.app.adega.data.isPickupNeighborhood
 import com.barberflow.app.adega.data.pickupIsOn
+import com.barberflow.app.adega.data.soundsLikePickup
 import com.barberflow.app.adega.domain.Neighborhood
 import com.barberflow.app.adega.domain.StoreHours
 import com.barberflow.app.adega.domain.StoreSettings
@@ -407,7 +406,7 @@ internal fun AdegaNeighborhoodsSheet(
     ) -> Unit,
     onDismiss: () -> Unit,
     /** Liga ou desliga a retirada. Com ela a folha é a da retirada; sem ela, a dos bairros. */
-    onTogglePickup: ((on: Boolean, onError: (String) -> Unit) -> Unit)? = null,
+    onTogglePickup: ((on: Boolean, onError: (String) -> Unit, onDone: () -> Unit) -> Unit)? = null,
 ) {
     val (busyEffective, isBusyNow) = rememberBusyGuard(busy)
     val pickup = onTogglePickup != null
@@ -484,9 +483,16 @@ internal fun AdegaNeighborhoodsSheet(
                     enabled = !busyEffective,
                     onCheckedChange = {
                         if (isBusyNow()) return@SheetSwitchRow
-                        tracker.clear()
                         sheetError = null
-                        onTogglePickup(it) { message -> sheetError = message }
+                        tracker.arm("pickup")
+                        onTogglePickup(
+                            it,
+                            { message ->
+                                tracker.clear()
+                                sheetError = message
+                            },
+                            { tracker.clear() },
+                        )
                     },
                 )
                 SheetErrorText(sheetError)
@@ -538,7 +544,7 @@ internal fun AdegaNeighborhoodsSheet(
                             }
                             val feeLabel = when {
                                 item.isPickup -> "Toque para mudar o nome que o cliente vê"
-                                isPickupNeighborhood(item) -> "Grátis · o robô ainda pede endereço"
+                                item.deliveryFeeCents == 0L && soundsLikePickup(item.name) -> "Grátis · o robô ainda pede endereço"
                                 item.deliveryFeeCents == 0L -> "Grátis"
                                 else -> AdegaMoney.format(item.deliveryFeeCents)
                             }
@@ -753,8 +759,8 @@ internal fun AdegaNeighborhoodsSheet(
                         trimmedName.isEmpty() -> if (pickup) "Informe o nome." else "Informe o nome do bairro."
                         trimmedName.length > 60 -> "Use no máximo 60 caracteres."
                         // Quem já tem o cadastro antigo com esse nome continua podendo mudar a taxa ou pausar.
-                        !pickup && isPickupName(trimmedName) &&
-                            neighborhoods.none { it.id == editingId && isPickupName(it.name) } -> PICKUP_HAS_OWN_SWITCH
+                        !pickup && soundsLikePickup(trimmedName) &&
+                            neighborhoods.none { it.id == editingId && soundsLikePickup(it.name) } -> PICKUP_HAS_OWN_SWITCH
                         else -> null
                     }
                     val nextFeeError = if (parsedFee == null) INVALID_MONEY_MESSAGE else null

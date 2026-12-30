@@ -752,7 +752,7 @@ class AdegaScreenTest : ShellHarness() {
         var tapAt = 10_000L
         rapidTapClock = { tapAt }
         val activity = launchAdega()
-        activity.shows("\"Retirar na loja\" está entre os bairros, e o robô ainda pede endereço. Ligue aqui para o cliente só vir buscar")
+        activity.shows("\"Retirar na loja\" está entre os bairros, e o robô ainda pede endereço. Ligue aqui para o cliente só vir buscar, sem taxa")
         assertEquals(listOf(old), runBlocking { repo.neighborhoods() })
         activity.click("Bairros e taxas")
         activity.shows("Grátis · o robô ainda pede endereço")
