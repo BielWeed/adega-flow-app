@@ -3,6 +3,7 @@ package com.barberflow.app.adega.conversation
 import com.barberflow.app.adega.domain.CatalogSnapshot
 import com.barberflow.app.adega.domain.Category
 import com.barberflow.app.adega.domain.Product
+import com.barberflow.app.adega.domain.ProductSuggestions
 import com.barberflow.app.adega.domain.ProductVariant
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -282,6 +283,72 @@ class MissingProductTest {
             val shown = shows.format(requireNotNull((machine.handle(state, OrderInput(text), shop) as OrderDecision.Reply).reply))
             assertFalse("$name: $text -> $shown", "Não achei" in shown)
             assertTrue("$name: $text -> $shown", product in shown)
+        }
+    }
+
+    /** O cadastro escreve "Sem Açúcar", "0,0%" ou "sem álcool"; o cliente escreve "zero". */
+    @Test
+    fun zeroIsTheSameHoweverTheStoreWroteIt() {
+        val asks = listOf("%s", "tem %s", "2 %s", "%s gelada", "me vê uma %s aí", "%s pra hoje")
+        fun shown(names: List<String>, text: String): List<String> {
+            val shop = fixture.context(catalog = catalogOf(*names.map { it to if ("Coca" in it) "re" else "ce" }.toTypedArray()), customer = fixture.confirmedCustomer())
+            return screens.map { (_, state) -> OrderReplyFormatter(true, shop.catalog).format(requireNotNull((machine.handle(state, OrderInput(text), shop) as OrderDecision.Reply).reply)) }
+        }
+        val beers = listOf("Heineken", "Brahma", "Itaipava")
+        val sold = mapOf("coca" to listOf("Coca-Cola 2 L", "Coca-Cola Sem Açúcar 2 L"), "heineken" to beers + "Heineken 0,0% lata 350 ml", "brahma" to beers + "Brahma 0,0% lata 350 ml", "itaipava" to beers + "Itaipava sem álcool")
+        val notSold = mapOf("coca" to listOf("Coca-Cola 2 L"), "heineken" to beers + "Itaipava 0,0%", "brahma" to beers, "itaipava" to beers + "Itaipava 5,0% lata")
+        for ((brand, names) in sold) for (zero in listOf("$brand zero", "$brand 0.0", "$brand 0%")) for (ask in asks) for (screen in shown(names, ask.format(zero))) {
+            assertFalse("${ask.format(zero)} $names -> $screen", "Não achei" in screen)
+        }
+        for ((brand, names) in notSold) for (ask in asks) for (screen in shown(names, ask.format("$brand zero"))) {
+            assertTrue("${ask.format("$brand zero")} $names -> $screen", "Não achei" in screen)
+        }
+    }
+
+    @Test
+    fun theSizeInTheNameIsNotPartOfIt() {
+        val shop = fixture.context(catalog = catalogOf("Carvão 3 kg" to "ge", "Gelo de coco 200 g" to "ge", "Coca-Cola 1,5 L" to "re", "Skol lata 350 ml" to "ce", "Cachaça 51" to "de"), customer = fixture.confirmedCustomer())
+        fun shown(state: OrderConversationState, text: String) =
+            OrderReplyFormatter(true, shop.catalog).format(requireNotNull((machine.handle(state, OrderInput(text), shop) as OrderDecision.Reply).reply))
+        for ((name, state) in screens) {
+            for (text in listOf("carvão rapaz", "carvão a pronta entrega", "carvão urgentíssimo", "3 carvão rapaz", "coca rapaz", "skol rapaz", "2 skol rapaz")) {
+                assertFalse("$name: $text -> ${shown(state, text)}", "Não achei" in shown(state, text))
+            }
+            for (text in listOf("coca 2 l zero", "coca zero 2 l", "skol 350 ml zero", "cachaça velho barreiro")) {
+                assertFalse("$name: $text -> ${shown(state, text)}", "Achei:" in shown(state, text))
+            }
+        }
+    }
+
+    /** Todo nome que o cadastro oferece pronto ao lojista tem de ser achado do jeito que o cliente escreve, também com o tipo na frente. */
+    @Test
+    fun noProductTheAppSuggestsIsDenied() {
+        val kinds = mapOf(
+            "CERVEJA_LATA" to "cerveja", "CERVEJA_LONG_NECK" to "cerveja", "CERVEJA_GARRAFA" to "cerveja", "CHOPP" to "chopp", "VODKA" to "vodka", "CACHACA" to "cachaça", "WHISKY" to "whisky",
+            "GIN" to "gin", "RUM" to "rum", "TEQUILA" to "tequila", "CONHAQUE" to "conhaque", "LICOR" to "licor", "VINHO" to "vinho", "ESPUMANTE" to "espumante", "ENERGETICO" to "energético",
+            "REFRIGERANTE" to "refrigerante", "ISOTONICO" to "isotônico",
+        )
+        val size = Regex("(?i)\\s*\\b(lata|latão|long neck|garrafa|litrão|retornável|pet|fardo|\\d+([.,]\\d+)?\\s?(ml|l|kg|g|un|unidades))\\b\\.?")
+        val all = ProductSuggestions.ALL.map { it.name to it.kind.name }
+        val denied = mutableListOf<String>()
+        for ((name, kind) in all) {
+            val shop = fixture.context(catalog = catalogOf(name to "re", "Skol" to "ce", "Crystal" to "re"), customer = fixture.confirmedCustomer())
+            val short = size.replace(name, "").trim()
+            val asks = listOfNotNull(name, short, kinds[kind]?.takeIf { it !in name.lowercase() }?.let { "$it $short" })
+            for (text in asks.filter { it.isNotBlank() }) {
+                val shown = OrderReplyFormatter(true, shop.catalog).format(requireNotNull((machine.handle(menu, OrderInput(text), shop) as OrderDecision.Reply).reply))
+                if ("Não achei" in shown) denied += "$name | $text -> ${shown.take(110)}"
+            }
+        }
+        assertTrue("negados ${denied.size} de ${all.size}:\n" + denied.joinToString("\n"), denied.isEmpty())
+    }
+
+    @Test
+    fun theOnlyThingAlikeBeingTheFlavorIsNotFound() {
+        val shop = fixture.context(catalog = catalogOf("Fanta Uva 2 L" to "re", "Fanta Laranja 2 L" to "re", "Red Bull Melancia" to "re", "Skol" to "ce"), customer = fixture.confirmedCustomer())
+        for ((name, state) in screens) for (text in listOf("suco de uva", "suco de laranja", "vinho de uva", "gin melancia", "tem suco de uva?")) {
+            val shown = OrderReplyFormatter(true, shop.catalog).format(requireNotNull((machine.handle(state, OrderInput(text), shop) as OrderDecision.Reply).reply))
+            assertFalse("$name: $text -> $shown", "Achei:" in shown || "quis dizer" in shown)
         }
     }
 
