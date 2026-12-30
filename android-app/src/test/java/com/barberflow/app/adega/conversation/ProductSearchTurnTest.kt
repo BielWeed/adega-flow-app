@@ -88,6 +88,44 @@ class ProductSearchTurnTest {
         }
     }
 
+    /** Pedido de zero nunca recebe "Achei" de cerveja com álcool, seja qual for a combinação da loja. */
+    @Test
+    fun `a zero beer request is never answered with a found alcoholic beer`() {
+        val beers = fx.catalog.products.first { it.id == "p-brahma" }.categoryId
+        fun shop(names: List<String>) = fx.context(
+            catalog = CatalogSnapshot(
+                fx.catalog.categories,
+                names.mapIndexed { i, name -> Product("b$i", beers, name, isAlcoholic = true, sortOrder = i) },
+                names.indices.flatMap { listOf(ProductVariant("bv$it", "b$it", "Lata", 500L, null), ProductVariant("bw$it", "b$it", "Fardo", 5_000L, null)) },
+            ),
+        )
+        val sub = "Antarctica Sub Zero lata 350 ml"
+        val beats = "Skol Beats Zero Açúcar 269 ml"
+        val real = "Heineken 0,0% long neck 330 ml"
+        val common = listOf("Skol lata 350 ml", "Brahma", "Budweiser", "Stella Artois", "Amstel", "Corona")
+        val asks = listOf("cerveja zero", "me vê uma cerveja zero", "cerveja zero gelada", "quais cervejas zero vocês têm", "cerveja zero álcool", "cerveja sem álcool", "zero", "breja zero")
+        for (others in listOf(emptyList(), common)) for (stored in listOf(listOf(sub), listOf(sub, beats), listOf(beats))) for (asked in asks) {
+            val said = text(reply(menu, asked, shop(others + stored)))
+            assertFalse("$stored $others: $asked -> $said", "Achei:" in said || "Temos mais de um" in said)
+        }
+        for (others in listOf(emptyList(), common)) for (stored in listOf(listOf(beats, real), listOf(sub, beats, real))) for (asked in asks - "breja zero") {
+            val said = text(reply(menu, asked, shop(others + stored)))
+            assertTrue("$stored $others: $asked -> $said", real in said)
+            assertFalse("$stored $others: $asked -> $said", "Achei: *$beats*" in said || "Achei: *$sub*" in said)
+        }
+        // "0% açúcar" não é "0,0%": continua sem prova de que não tem álcool.
+        for (sugar in listOf("Skol Beats 0% Açúcar 269 ml", "Skol Beats 0,0% de açúcar 269 ml")) for (asked in asks) {
+            val said = text(reply(menu, asked, shop(common + sugar)))
+            assertFalse("$sugar: $asked -> $said", "Achei:" in said)
+        }
+        // A Beats continua achada por quem a pede.
+        for (asked in listOf("skol beats zero açúcar", "skol beats zero", "skol beats", "beats", "beats zero açúcar")) {
+            val said = text(reply(menu, asked, shop(common + listOf(sub, beats, real))))
+            assertTrue("$asked -> $said", "Achei: *$beats*" in said)
+        }
+        for (asked in listOf("heineken 0,0%", "heineken 0.0", "heineken zero")) assertTrue(asked, "Achei: *$real*" in text(reply(menu, asked, shop(common + listOf(sub, beats, real)))))
+    }
+
     @Test
     fun `temperature and packaging of the found product come in the same answer`() {
         val bigger = CatalogSnapshot(

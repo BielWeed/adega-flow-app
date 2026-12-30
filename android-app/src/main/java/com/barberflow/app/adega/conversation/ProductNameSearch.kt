@@ -36,7 +36,21 @@ internal val ADEGA_EQUIVALENTS: List<Set<String>> = listOf(
 )
 
 /** O texto do cliente só com as palavras que a busca usa; vazio quando não há nome a procurar. */
-internal fun recognizedProductQuery(text: String): String = recognizedQuery(text, ADEGA_IGNORED_WORDS)
+internal fun recognizedProductQuery(text: String): String = recognizedQuery(ZERO_PERCENT.replace(text, " zero "), ADEGA_IGNORED_WORDS)
+
+/** "Heineken 0,0%" é a cerveja zero. "5,0%" não é, nem "0% açúcar", que fala de outra coisa. */
+private val ZERO_PERCENT = Regex("(?<![\\d.,])0(?![.,]?0?\\s?%?\\s*(de\\s+)?(a[cçCÇ][uúUÚ]car|carbo|calor|lactose|gordura))([.,]0(?!\\d)\\s?%?|\\s?%)", RegexOption.IGNORE_CASE)
+private val ZERO_SUGAR = Regex("\\bzero\\s+(de\\s+)?a[cçCÇ][uúUÚ]car", RegexOption.IGNORE_CASE)
+
+/**
+ * A Skol Beats Zero Açúcar tem álcool: não responde a "cerveja zero" nem a "skol zero", só a quem fala em açúcar ou escreve o resto do nome
+ * ("skol beats zero").
+ */
+private fun zeroMeansSugarOnly(product: Product, said: Set<String>): Boolean {
+    if (!product.isAlcoholic || said.any { it.startsWith("acucar") }) return false
+    val rest = recognizedQuery(ZERO_SUGAR.replace(product.name, " ")).split(' ').filter { word -> word.none(Char::isDigit) && word !in ADEGA_DETAIL_WORDS }
+    return !said.containsAll(rest)
+}
 
 /** Palavras do rótulo de uma embalagem que não dizem tamanho: ficam de fora. */
 private val LABEL_CONNECTORS = setOf("sem", "e", "de", "da", "do", "das", "dos", "com", "c", "p")
@@ -62,9 +76,16 @@ fun searchProductByName(
         val words = recognizedQuery(label).split(' ')
         words.filterIndexed { i, word -> word !in names || words.getOrNull(i - 1) == "sem" }.joinToString(" ")
     }
+    val said = recognizedQuery(text).split(' ').toSet()
     return findByName(
-        text = text,
-        entries = products.map { NameEntry(it.id, it.name, groups[it.categoryId].orEmpty(), labelTexts(it.id) + it.description) },
+        text = ZERO_PERCENT.replace(text, " zero "),
+        entries = products.map { product ->
+            fun read(written: String): String =
+                ZERO_PERCENT.replace(if (zeroMeansSugarOnly(product, said)) ZERO_SUGAR.replace(written, "zeroacucar") else written, " zero ")
+            // "0,0%" escrito também responde a "cerveja sem álcool"; só "Zero" não prova.
+            val without = if ((labelsByProduct[product.id].orEmpty() + product.name).any(ZERO_PERCENT::containsMatchIn)) listOf("sem álcool") else emptyList()
+            NameEntry(product.id, read(product.name), groups[product.categoryId].orEmpty(), (labelTexts(product.id) + product.description).map(::read) + without)
+        },
         ignoredWords = ADEGA_IGNORED_WORDS,
         detailWords = ADEGA_DETAIL_WORDS + (labelWords(labelsByProduct.values.flatten()) - names),
         equivalents = ADEGA_EQUIVALENTS,
