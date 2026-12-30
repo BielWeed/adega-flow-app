@@ -299,7 +299,9 @@ internal fun AdegaScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
                 )
 
                 if (!isStoreRegistered(storeSettingsState.entity)) {
-                    UnregisteredStoreBanner()
+                    UnregisteredStoreBanner(enabled = enabled) {
+                        if (!isBusyNow()) activeSheetName = AdegaSheet.STORE_NAME.name
+                    }
                 }
 
                 SectionLabel("Entrega e retirada")
@@ -340,6 +342,7 @@ internal fun AdegaScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
                 SettingsCard {
                     SheetAndSwitchRow(
                         title = "Pix com a chave da loja",
+                        subtitle = settings.pixKey.trim().let { if (it.isEmpty()) "Toque para cadastrar a chave" else "Chave: $it" },
                         checked = pixAccepted,
                         // Vem de versão antiga ou de cópia restaurada; o robô segue mandando a chave até a loja trocar.
                         warning = when {
@@ -422,6 +425,21 @@ internal fun AdegaScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
                             }
                         },
                     )
+                    RowDivider()
+                    SettingsSwitchRow(
+                        title = "Cliente novo paga Pix antes",
+                        checked = settings.newNumberPixFirst,
+                        enabled = enabled,
+                        onCheckedChange = { checked ->
+                            tapGuard.afterScreenChange {
+                                if (isBusyNow()) return@afterScreenChange
+                                saveSettingsDirect(
+                                    if (checked) "Exigência de Pix para cliente novo ativada."
+                                    else "Exigência de Pix para cliente novo desativada.",
+                                ) { it.copy(newNumberPixFirst = checked) }
+                            }
+                        },
+                    )
                 }
 
                 SectionLabel("Horário e segurança")
@@ -438,21 +456,6 @@ internal fun AdegaScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
                         value = alcoholLabel(settings),
                         enabled = enabled,
                         onClick = { if (!isBusyNow()) activeSheetName = AdegaSheet.ALCOHOL.name },
-                    )
-                    RowDivider()
-                    SettingsSwitchRow(
-                        title = "Cliente novo paga Pix antes",
-                        checked = settings.newNumberPixFirst,
-                        enabled = enabled,
-                        onCheckedChange = { checked ->
-                            tapGuard.afterScreenChange {
-                                if (isBusyNow()) return@afterScreenChange
-                                saveSettingsDirect(
-                                    if (checked) "Exigência de Pix para cliente novo ativada."
-                                    else "Exigência de Pix para cliente novo desativada.",
-                                ) { it.copy(newNumberPixFirst = checked) }
-                            }
-                        },
                     )
                 }
 
@@ -643,8 +646,10 @@ internal fun AdegaScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
 }
 
 @Composable
-private fun UnregisteredStoreBanner() {
+private fun UnregisteredStoreBanner(enabled: Boolean, onClick: () -> Unit) {
     Surface(
+        onClick = onClick,
+        enabled = enabled,
         modifier = Modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.errorContainer,
@@ -669,6 +674,11 @@ private fun UnregisteredStoreBanner() {
                 style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
                 color = MaterialTheme.colorScheme.onErrorContainer,
                 modifier = Modifier.weight(1f),
+            )
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onErrorContainer,
             )
         }
     }

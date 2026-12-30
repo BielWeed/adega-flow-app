@@ -97,6 +97,8 @@ import com.barberflow.app.messaging.BlindWindowNotice
 import com.barberflow.app.messaging.RobotAlertsState
 import com.barberflow.app.messaging.RobotStatus
 import com.barberflow.app.messaging.rememberEnableAlerts
+import com.barberflow.app.conversas.WaitingForStore
+import com.barberflow.app.conversas.waitingForStore
 import com.barberflow.app.messaging.rememberRobotStatus
 import com.barberflow.app.distinctSafeDatabaseFlow
 import com.barberflow.app.screens.AppData
@@ -199,6 +201,10 @@ internal fun PedidosScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
 
     val zoneLoaded = data.botSettingsLoaded
     val zone = data.zone
+    val conversationsRead = data.conversationsLoaded && !data.conversationsFailed && data.messagingBindingsLoaded && data.clientsLoaded
+    val waiting = remember(data.messagingBindings, data.conversations, data.clients, nowEpochMs, conversationsRead) {
+        if (!conversationsRead) emptyList() else waitingForStore(data.messagingBindings, data.conversations, data.clients, nowEpochMs)
+    }
     val businessDate = CashierDay.businessDate(nowEpochMs, zone)
     // Falha de leitura nunca vira "sem pedidos": mostra aviso com "Tentar de novo" (revisão Opus T3, I1).
     var readRetry by remember(orderStore) { mutableIntStateOf(0) }
@@ -378,6 +384,19 @@ internal fun PedidosScreen(db: AppDatabase, data: AppData, host: ScreenHost) {
                     }
                 },
             )
+        }
+
+        // Cliente que pediu a loja e está parado esperando: antes só aparecia em Clientes.
+        waitingClientsText(waiting)?.let { text ->
+            item(key = "waiting-clients", contentType = "action-banner") {
+                PedidosActionBanner(
+                    text = text,
+                    actionLabel = "Ver",
+                    highlighted = true,
+                    onClick = { if (!isBusyNow()) host.openClientesComVoce() },
+                    enabled = !hostOrExecBusy,
+                )
+            }
         }
 
         if (zoneLoaded) {
@@ -874,6 +893,13 @@ internal fun buildActivationBanner(
     } else {
         null
     }
+
+/** Aviso de Pedidos sobre quem pediu para falar com a loja; `null` = ninguém esperando. */
+internal fun waitingClientsText(waiting: List<WaitingForStore>): String? = when (waiting.size) {
+    0 -> null
+    1 -> "${waiting.single().name} quer falar com você"
+    else -> "${waiting.size} clientes querem falar com você"
+}
 
 @Composable
 internal fun PedidosActionBanner(

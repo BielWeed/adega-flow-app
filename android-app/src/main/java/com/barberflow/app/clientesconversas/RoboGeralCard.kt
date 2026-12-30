@@ -440,11 +440,12 @@ private val LINHA_MOTIVO = 20.sp
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ConfirmarDesligarDialogo(
+internal fun ConfirmarDesligarDialogo(
     habilitado: Boolean = true,
     cancelarHabilitado: Boolean = true,
     onConfirmar: () -> Unit,
     onCancelar: () -> Unit,
+    mensagem: String = ClientesTextos.DESLIGAR_MENSAGEM,
 ) {
     val cores = MaterialTheme.colorScheme
     val medidor = rememberTextMeasurer()
@@ -485,7 +486,6 @@ private fun ConfirmarDesligarDialogo(
                         fontSize = 15.sp,
                         lineHeight = 22.sp,
                     )
-                    val mensagem = ClientesTextos.DESLIGAR_MENSAGEM
                     val estiloMensagem = remember(
                         mensagem,
                         estiloBase,

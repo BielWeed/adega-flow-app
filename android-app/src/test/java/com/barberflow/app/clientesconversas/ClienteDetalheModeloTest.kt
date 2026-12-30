@@ -70,6 +70,16 @@ class ClienteDetalheModeloTest {
         return montarDetalhe(requireNotNull(linha) { "sem linha para $nome" }, m.clients, m.bindings, m.sessions, quando, zone, robo)
     }
 
+    @Test
+    fun `the saved address shows in the card without opening edit`() {
+        val ana = cliente("Ana Paula", "(34) 99123-4567").copy(savedAddress = "Rua das Flores, 120", savedReference = "portão azul", savedNeighborhoodId = "b1")
+        val linha = montarClientes(listOf(ana), emptyList(), emptyList(), now, zone, FiltroClientes.TODOS).linhas.single()
+        fun subtitulos(cliente: ClientEntity) =
+            montarDetalhe(linha, listOf(cliente), emptyList(), emptyList(), now, zone, RoboAgora.RESPONDE, nomesDosBairros = mapOf("b1" to "Centro")).subtitulos
+        assertEquals("Endereço salvo: Rua das Flores, 120 — portão azul · Centro", subtitulos(ana).last())
+        assertEquals(2, subtitulos(ana.copy(savedAddress = null)).size)
+    }
+
     private val bruno = cliente("Bruno Lima", "(34) 99702-3344", ultimoPedido = at("10:00", "2026-12-03"))
     private val brunoConversa = conversa("b1", "Bruno Lima", bruno.id, paused = true, pausedAt = at("08:58"))
 

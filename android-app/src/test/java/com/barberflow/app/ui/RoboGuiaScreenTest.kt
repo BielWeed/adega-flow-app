@@ -203,6 +203,15 @@ class RoboGuiaScreenTest : ShellHarness() {
             guideWithBusiness.shows("Pronto! O robô está respondendo seus clientes.")
             guideWithBusiness.doesNotShow("Instalar WhatsApp Business")
 
+            // Tudo pronto: dá para desligar daqui, com a mesma pergunta de Clientes.
+            guideWithBusiness.click("Desligar o robô")
+            guideWithBusiness.shows("Desligar o robô para todos?")
+            guideWithBusiness.click("Cancelar")
+            assertFalse(settings.paused)
+            guideWithBusiness.click("Desligar o robô")
+            guideWithBusiness.click("Desligar")
+            guideWithBusiness.shows("Falta só ligar o robô.", "Ligar o robô agora")
+            assertTrue(settings.paused)
         } finally {
             ActivationRuntime.resetForTest()
             settings.setListenerConnected(false)

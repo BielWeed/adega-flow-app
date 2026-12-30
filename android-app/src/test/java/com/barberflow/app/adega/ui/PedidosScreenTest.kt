@@ -36,7 +36,9 @@ import com.barberflow.app.adega.domain.StoreHours
 import com.barberflow.app.adega.domain.StoreSettings
 import com.barberflow.app.adega.domain.Temperature
 import com.barberflow.app.data.BotSettingsEntity
+import com.barberflow.app.conversas.WaitingForStore
 import com.barberflow.app.data.ClientEntity
+import com.barberflow.app.data.ConversationSessionEntity
 import com.barberflow.app.data.MessagingBindingEntity
 import com.barberflow.app.messaging.ManualNotifyEcho
 import com.barberflow.app.messaging.WHATSAPP_BUSINESS_PACKAGE
@@ -67,6 +69,24 @@ import java.util.TimeZone
 @RunWith(FreshSandboxRunner::class)
 @Config(sdk = [34], qualifiers = "w360dp-h800dp")
 class PedidosScreenTest : ShellHarness() {
+
+    @Test
+    fun `who asked for the store shows in orders and opens the waiting list`() {
+        assertEquals(null, waitingClientsText(emptyList()))
+        val one = WaitingForStore("c", null, "Ana Paula", null)
+        assertEquals("2 clientes querem falar com você", waitingClientsText(listOf(one, one)))
+        runBlocking {
+            db.dao().saveMessagingBinding(
+                MessagingBindingEntity(chatAna, "Ana Zap", "cli-ana", paused = false, lastSeenAt = twoMinutesBeforeNow, attentionReason = "HUMAN"),
+            )
+            db.dao().saveConversation(ConversationSessionEntity(chatAna, "cli-ana", "HANDOFF", twoMinutesBeforeNow, "k-ana"))
+        }
+        val activity = launch()
+        activity.shows("Ana Paula quer falar com você")
+        activity.click("Ana Paula quer falar com você")
+        activity.shows("Com você")
+        activity.doesNotShow("Marcos Silva")
+    }
 
     private val zone: ZoneId = ZoneId.systemDefault()
     private val fixedNow: Long = ZonedDateTime.of(
@@ -1278,7 +1298,7 @@ class PedidosScreenTest : ShellHarness() {
             // As horas não batem com as do celular: a própria tela avisa e leva direto ao lugar de conferir.
             activity.shows("O celular e a adega estão em horários diferentes.")
             activity.click("Conferir")
-            activity.shows("Salvar horário")
+            activity.shows("Salvar fuso horário")
         } finally {
             TimeZone.setDefault(previousTimeZone)
         }

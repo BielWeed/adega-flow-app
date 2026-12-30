@@ -165,12 +165,12 @@ class AdegaScreenTest : ShellHarness() {
             "Pix com a chave da loja",
             "Cartão na maquininha",
             "Dinheiro com troco",
+            "Cliente novo paga Pix antes",
             "HORÁRIO E SEGURANÇA",
             "Horário de funcionamento",
             "17h às 2h",
             "Parar álcool a partir de",
             "Desligado",
-            "Cliente novo paga Pix antes",
             "LOJA E MENSAGENS",
             "Nome da adega",
             "Mensagens com emojis",
@@ -197,6 +197,14 @@ class AdegaScreenTest : ShellHarness() {
         activity.shows("Para exigir Pix antes, ligue o Pix e cadastre a chave.")
         assertEquals(ToggleableState.Off, activity.toggleState("Cliente novo paga Pix antes"))
         assertFalse(runBlocking { repo.settings().newNumberPixFirst })
+    }
+
+    @Test
+    fun `the saved pix key shows under its name`() {
+        val activity = launchAdega()
+        activity.shows("Toque para cadastrar a chave")
+        runBlocking { RoomStoreRepository(db).saveSettings(StoreSettings(acceptPix = true, pixKey = "adega@exemplo.com")) }
+        activity.shows("Chave: adega@exemplo.com")
     }
 
     @Test
@@ -799,8 +807,8 @@ class AdegaScreenTest : ShellHarness() {
         settle()
         activity.shows(warning)
 
-        // 3) Salva o nome da adega na folha: aviso some.
-        activity.click("Nome da adega")
+        // 3) O próprio aviso abre a folha do nome; salvo o nome, ele some.
+        activity.click(warning)
         activity.shows("Salvar")
         activity.setText("Nome da adega", "Adega da Praça")
         activity.click("Salvar")

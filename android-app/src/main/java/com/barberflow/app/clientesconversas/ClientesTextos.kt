@@ -34,6 +34,8 @@ internal object ClientesTextos {
     const val DESLIGAR_TITULO = "Desligar o robô para todos?"
     const val DESLIGAR_MENSAGEM =
         "Ninguém recebe resposta do robô até você ligar de novo. Para parar só uma pessoa, toque nela na lista."
+    const val DESLIGAR_MENSAGEM_NO_GUIA =
+        "Ninguém recebe resposta do robô até você ligar de novo. Para parar só uma pessoa, toque nela em Clientes."
     const val DESLIGAR_CONFIRMAR = "Desligar"
 
     // ---- Busca, filtros e atalhos

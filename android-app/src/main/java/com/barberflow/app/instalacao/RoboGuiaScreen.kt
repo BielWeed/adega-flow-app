@@ -72,12 +72,15 @@ import com.barberflow.app.activation.ActivationRuntime
 import com.barberflow.app.adega.data.storeRegistered
 import com.barberflow.app.adega.ui.UNREGISTERED_STORE_WARNING
 import com.barberflow.app.data.AppDatabase
+import com.barberflow.app.clientesconversas.ClientesTextos
+import com.barberflow.app.clientesconversas.ConfirmarDesligarDialogo
 import com.barberflow.app.messaging.AlertsAction
 import com.barberflow.app.messaging.KeepAlive
 import com.barberflow.app.messaging.MessagingSettings
 import com.barberflow.app.messaging.RobotAlerts
 import com.barberflow.app.messaging.RobotWatchdog
 import com.barberflow.app.messaging.currentAlertsAction
+import com.barberflow.app.messaging.desligarRobo
 import com.barberflow.app.messaging.readAlertsActionOrThrow
 import com.barberflow.app.messaging.rememberAskAlertsPermission
 import com.barberflow.app.messaging.setPausedByOwner
@@ -503,6 +506,31 @@ fun RoboGuiaScreen(
         }
     }
 
+    // A mesma porta e a mesma confirmação da chave de Clientes. O token de ligar segura os dois botões durante a gravação.
+    var confirmandoDesligar by rememberSaveable { mutableStateOf(false) }
+    var erroDesligar by rememberSaveable { mutableStateOf<String?>(null) }
+    val desligar: () -> Unit = desligar@{
+        if (actionState.ligandoRobo) return@desligar
+        val token = actionState.nextLigarToken()
+        actionState.ligandoRobo = true
+        erroDesligar = null
+        val job = scope.launch {
+            try {
+                pausado = finishDespiteRotation {
+                    withContext(Dispatchers.IO) {
+                        desligarRobo(appContext)
+                        settings.paused
+                    }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                erroDesligar = "Não foi possível desligar agora. Tente de novo."
+            }
+        }
+        job.invokeOnCompletion { actionState.releaseLigar(token) }
+    }
+
     val perguntarAvisos = rememberAskAlertsPermission {
         // Qualquer resposta (Permitir, Não permitir ou fechar a janela) liga o robô: o aviso é um extra, nunca uma exigência.
         perguntandoAvisos = false
@@ -517,6 +545,18 @@ fun RoboGuiaScreen(
     }
     val passosDesconectado = remember(sdk) {
         notificationAccessSteps(NotificationAccessProblem.DISCONNECTED, sdk)
+    }
+
+    if (confirmandoDesligar && progresso.estadoFinal == EstadoFinalRoboGuia.RESPONDENDO) {
+        ConfirmarDesligarDialogo(
+            habilitado = !backBlocked,
+            onConfirmar = {
+                confirmandoDesligar = false
+                desligar()
+            },
+            onCancelar = { confirmandoDesligar = false },
+            mensagem = ClientesTextos.DESLIGAR_MENSAGEM_NO_GUIA,
+        )
     }
 
     Column(
@@ -613,6 +653,33 @@ fun RoboGuiaScreen(
                         GuiaAllDoneBannerCard(
                             title = "Pronto! O robô está respondendo seus clientes.",
                         )
+                        OutlinedButton(
+                            onClick = { if (!backBlocked) confirmandoDesligar = true },
+                            enabled = !backBlocked,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 52.dp),
+                            shape = GuiaButtonShape,
+                            border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.outline),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                containerColor = MaterialTheme.colorScheme.surface,
+                                contentColor = MaterialTheme.colorScheme.onSurface,
+                            ),
+                        ) {
+                            Text(
+                                text = ClientesTextos.LINK_DESLIGAR_ROBO,
+                                style = MaterialTheme.typography.titleMedium,
+                                textAlign = TextAlign.Center,
+                            )
+                        }
+                        erroDesligar?.let {
+                            Text(
+                                text = it,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Assertive },
+                            )
+                        }
                     }
 
                     NumeroAdegaCard(

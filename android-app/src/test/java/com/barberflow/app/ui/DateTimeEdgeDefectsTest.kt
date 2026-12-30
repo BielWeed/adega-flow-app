@@ -138,7 +138,7 @@ class DateTimeEdgeDefectsTest : ShellHarness() {
 
             // Trocar o fuso da barbearia para Fernando de Noronha deve atualizar ambos juntos.
             activity.click("Fernando de Noronha")
-            activity.click("Salvar horário")
+            activity.click("Salvar fuso horário")
             activity.shows("Atual: Fernando de Noronha")
             awaitCondition("esperava '15/06 às 00:30' em ambos os cartões após trocar o fuso") {
                 texts(activity).count { it == "15/06 às 00:30" } == 2

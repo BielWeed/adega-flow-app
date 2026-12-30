@@ -186,7 +186,7 @@ class InstalacaoBackGuard0450Test : ClientesHarness() {
             )
         }
         awaitCondition("esperava tela Funcionamento no OperationalApp") {
-            texts().contains("Como está o robô") && texts().contains("Horário da adega")
+            texts().contains("Como está o robô") && texts().contains("Fuso horário da adega")
         }
 
         val execState = executionStateOf(launched)
@@ -198,12 +198,12 @@ class InstalacaoBackGuard0450Test : ClientesHarness() {
         assertFalse("seta Voltar deve ficar desabilitada em FUNCIONAMENTO enquanto busy", blockedBack.isEnabled())
         blockedBack.config.getOrNull(SemanticsActions.OnClick)?.action?.invoke()
         settle()
-        mostra("Como está o robô", "Horário da adega")
+        mostra("Como está o robô", "Fuso horário da adega")
         naoMostra("Para o robô funcionar")
 
         launched.onBackPressedDispatcher.onBackPressed()
         settle()
-        mostra("Como está o robô", "Horário da adega")
+        mostra("Como está o robô", "Fuso horário da adega")
         naoMostra("Para o robô funcionar")
         assertFalse(launched.isFinishing)
 

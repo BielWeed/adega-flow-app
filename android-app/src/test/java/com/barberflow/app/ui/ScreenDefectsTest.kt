@@ -164,7 +164,7 @@ class ScreenDefectsTest : ShellHarness() {
         context.getSharedPreferences("conversas_ui", Context.MODE_PRIVATE).edit().clear().commit()
 
         val activity = launch(AppNavigationState().navigate(Destination.InstalacaoItem(InstallItem.FUNCIONAMENTO)))
-        activity.shows("Salvar horário")
+        activity.shows("Salvar fuso horário")
 
         activity.scrollVerticallyBy(600f)
         val scrollInFuncionamento = activity.awaitVerticalScroll { it > 0f }
@@ -192,7 +192,7 @@ class ScreenDefectsTest : ShellHarness() {
         }
 
         val activity = launch(AppNavigationState().navigate(Destination.InstalacaoItem(InstallItem.FUNCIONAMENTO)))
-        activity.shows("Atual: Amazonas, Rondônia e Roraima", "Acre", "Salvar horário")
+        activity.shows("Atual: Amazonas, Rondônia e Roraima", "Acre", "Salvar fuso horário")
         settle()
         assertTrue(
             "o fuso salvo (Manaus) deve começar selecionado antes de o barbeiro tocar",
@@ -225,7 +225,7 @@ class ScreenDefectsTest : ShellHarness() {
 
         // Salvar finalmente grava o novo fuso e libera a sincronização com o banco.
         rotatedBrasilia.click("Acre")
-        rotatedBrasilia.click("Salvar horário")
+        rotatedBrasilia.click("Salvar fuso horário")
         rotatedBrasilia.shows("Atual: Acre")
         val saved = awaitDb({ db.dao().settingsValue() }, { it?.timezone == "America/Rio_Branco" })
         assertEquals("America/Rio_Branco", saved?.timezone)

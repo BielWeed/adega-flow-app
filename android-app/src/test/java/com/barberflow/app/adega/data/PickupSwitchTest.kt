@@ -30,6 +30,25 @@ class PickupSwitchTest {
         assertEquals(listOf(marked), change(listOf(centro) + off, on = true))
     }
 
+    /** Retirada em dois lugares: pausar pelo formulário o que valia e religar pela chave traz o mesmo de volta. */
+    @Test
+    fun `pausing the last place in the form keeps it first for the switch`() {
+        val inUse = marked.copy(id = "r2", name = "Retirar no depósito", sortOrder = 9)
+        val paused = marked.copy(active = false)
+        val list = listOf(centro, paused, inUse)
+        val saved = neighborhoodSaveChanges(list, inUse.copy(active = false))
+        val after = list.map { before -> saved.firstOrNull { it.id == before.id } ?: before }
+        assertTrue(after.filter { it.isPickup }.none { it.active })
+        assertEquals("r2", change(after, on = true).single().id)
+
+        // O resto do formulário grava só o que foi salvo.
+        assertEquals(listOf(centro.copy(active = false)), neighborhoodSaveChanges(list, centro.copy(active = false)))
+        assertEquals(listOf(inUse.copy(name = "Retirar aqui")), neighborhoodSaveChanges(list, inUse.copy(name = "Retirar aqui")))
+        assertEquals(listOf(marked), neighborhoodSaveChanges(list, marked))
+        val both = listOf(marked, inUse)
+        assertEquals(listOf(marked.copy(active = false)), neighborhoodSaveChanges(both, marked.copy(active = false)))
+    }
+
     @Test
     fun `turning off pauses every pickup place and repeating the tap changes nothing`() {
         val second = marked.copy(id = "r2", name = "Retirar no depósito")

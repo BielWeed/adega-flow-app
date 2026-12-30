@@ -193,6 +193,7 @@ internal fun montarDetalhe(
     zone: ZoneId,
     robo: RoboAgora,
     conversasLidas: Boolean = true,
+    nomesDosBairros: Map<String, String> = emptyMap(),
 ): ClienteDetalheModelo {
     // Com um passo faltando ele também não responde nem volta sozinho para ninguém: o mesmo desenho do desligado (04e), com outro título.
     val roboGeralLigado = robo == RoboAgora.RESPONDE || robo == RoboAgora.CONFERINDO
@@ -259,7 +260,7 @@ internal fun montarDetalhe(
     return ClienteDetalheModelo(
         clientId = cliente?.id,
         nome = nome,
-        subtitulos = subtitulos(cliente, minhas, logica, now, zone),
+        subtitulos = subtitulos(cliente, minhas, logica, now, zone, nomesDosBairros),
         podeEditar = cliente != null,
         status = status(estado, naoECliente, primeiroNome, zone, robo, bloqueadasReais = bloqueadas.count { !isContactPreBlock(it) }),
         devolverConversaId = devolver,
@@ -296,6 +297,7 @@ private fun subtitulos(
     estado: ConversaEstado,
     now: Long,
     zone: ZoneId,
+    nomesDosBairros: Map<String, String>,
 ): List<String> {
     if (cliente == null) {
         val real = minhas.firstOrNull { !isContactPreBlock(it) }
@@ -314,7 +316,12 @@ private fun subtitulos(
     val segunda = cliente.lastOrderAt?.takeIf { it > 0L }
         ?.let { ClientesTextos.ultimoPedido(formatDiaMesCurto(Instant.ofEpochMilli(it).atZone(zone).toLocalDate())) }
         ?: ClientesTextos.AINDA_NAO_PEDIU
-    return listOf(primeira, segunda)
+    val endereco = formatClientSavedAddress(
+        savedAddress = cliente.savedAddress,
+        savedReference = cliente.savedReference,
+        neighborhoodName = cliente.savedNeighborhoodId?.let { nomesDosBairros[it] },
+    )?.let(ClientesTextos::enderecoSalvo)
+    return listOfNotNull(primeira, segunda, endereco)
 }
 
 private fun status(estado: ConversaEstado, naoECliente: Boolean, primeiroNome: String, zone: ZoneId, robo: RoboAgora, bloqueadasReais: Int): StatusDetalhe {

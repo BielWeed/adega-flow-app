@@ -192,7 +192,7 @@ class UiA11y0449Test : ClientesSheetHarness() {
             }.apply { start() }
             assertTrue("transação de bloqueio do Room não iniciou", txHeld.await(5, TimeUnit.SECONDS))
 
-            clicar("Salvar horário")
+            clicar("Salvar fuso horário")
             assertTrue("execução deveria estar ocupada enquanto a transação segura o Room", executionState.busy)
             assertEquals("commitSeq ainda deve ser 0 antes de soltar o Room", 0, executionState.commitSeq)
 
@@ -269,7 +269,7 @@ class UiA11y0449Test : ClientesSheetHarness() {
             clicar("Acre")
             assertTrue(isTimezoneSelected("Acre"))
 
-            clicar("Salvar horário")
+            clicar("Salvar fuso horário")
             esperar("falha simulada entrou em voo") { started.get() }
             girar()
             scope.cancel()

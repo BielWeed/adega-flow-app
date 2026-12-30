@@ -51,6 +51,18 @@ internal fun pickupChanges(list: List<Neighborhood>, on: Boolean, newId: () -> S
     )
 }
 
+/**
+ * O que gravar quando a dona salva [saved] no formulário. Pausar ali a última retirada em uso guarda a mesma ordem da
+ * chave: religar traz de volta esse lugar, e não outro que já estava pausado.
+ */
+internal fun neighborhoodSaveChanges(list: List<Neighborhood>, saved: Neighborhood): List<Neighborhood> {
+    val wasInUse = list.any { it.id == saved.id && it.active && it.isPickup }
+    val pausesLast = wasInUse && saved.isPickup && !saved.active && list.none { it.id != saved.id && it.active && it.isPickup }
+    if (!pausesLast) return listOf(saved)
+    val places = list.map { if (it.id == saved.id) saved.copy(active = true) else it }
+    return pausedKeepingLastUsedFirst(places.filter { it.isPickup }.sortedBy { it.sortOrder })
+}
+
 private fun Neighborhood.asPickup() = copy(active = true, isPickup = true, deliveryFeeCents = 0L)
 
 private fun pausedKeepingLastUsedFirst(marked: List<Neighborhood>): List<Neighborhood> {

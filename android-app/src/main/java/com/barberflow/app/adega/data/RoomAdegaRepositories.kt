@@ -185,20 +185,22 @@ class RoomStoreRepository(private val db: AppDatabase) : StoreRepository {
      * na mesma transação da gravação: ou o bairro e o esquecimento entram juntos, ou nenhum dos dois.
      */
     override suspend fun saveNeighborhood(neighborhood: Neighborhood) {
-        db.withTransaction {
-            val store = db.store()
-            val wasActive = store.neighborhood(neighborhood.id)?.let { it.active && !it.isPickup }
-            if (neighborhoodBecomesAvailable(wasActive, neighborhood.deliversNow)) {
-                db.adegaCustomers().forgetSavedNeighborhood(CITY_NEIGHBORHOOD_ID)
-            }
-            store.upsertNeighborhood(neighborhood.toEntity())
+        db.withTransaction { neighborhoodSaveChanges(neighborhoods(), neighborhood).forEach { writeNeighborhood(it) } }
+    }
+
+    private suspend fun writeNeighborhood(neighborhood: Neighborhood) {
+        val store = db.store()
+        val wasActive = store.neighborhood(neighborhood.id)?.let { it.active && !it.isPickup }
+        if (neighborhoodBecomesAvailable(wasActive, neighborhood.deliversNow)) {
+            db.adegaCustomers().forgetSavedNeighborhood(CITY_NEIGHBORHOOD_ID)
         }
+        store.upsertNeighborhood(neighborhood.toEntity())
     }
 
     /** Liga ou desliga a retirada na loja: lê e grava na mesma transação, para dois toques nunca criarem duas opções. */
     suspend fun setPickup(on: Boolean) {
         db.withTransaction {
-            pickupChanges(neighborhoods(), on) { UUID.randomUUID().toString() }.forEach { saveNeighborhood(it) }
+            pickupChanges(neighborhoods(), on) { UUID.randomUUID().toString() }.forEach { writeNeighborhood(it) }
         }
     }
 

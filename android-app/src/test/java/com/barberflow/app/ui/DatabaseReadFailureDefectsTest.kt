@@ -732,11 +732,11 @@ class DatabaseReadFailureDefectsTest {
             }
             fun salvarDesligado(): Boolean = roots(activity).flatMap { it.walk().toList() }.first { node ->
                 node.config.contains(SemanticsActions.OnClick) && node.walk().any { child ->
-                    child.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == "Salvar horário" }
+                    child.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == "Salvar fuso horário" }
                 }
             }.config.contains(SemanticsProperties.Disabled)
 
-            activity.shows("Salvar horário")
+            activity.shows("Salvar fuso horário")
             assertTrue("antes de ler o fuso salvo, o botão não pode gravar o padrão", salvarDesligado())
 
             gate.complete(BotSettingsEntity(paused = true, timezone = "America/Manaus"))

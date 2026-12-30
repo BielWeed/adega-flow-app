@@ -447,6 +447,35 @@ internal fun CardapioScreen(db: AppDatabase, host: ScreenHost) {
                 }
             }
 
+            if (query.isBlank() && selectedCategory != null) {
+                item(key = "edit-category", contentType = "edit-category") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = CARDAPIO_HORIZONTAL_PADDING)
+                            .padding(top = 8.dp),
+                        horizontalArrangement = Arrangement.Start,
+                    ) {
+                        TextButton(
+                            onClick = {
+                                if (isBusyNow()) return@TextButton
+                                editingCategoryId = selectedCategory.id
+                                categorySheetSession += 1
+                                categorySheetOpen = true
+                            },
+                            enabled = !hostOrExecBusy,
+                            modifier = Modifier.heightIn(min = 48.dp),
+                        ) {
+                            Text(
+                                text = "Editar categoria",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
+
             if (query.isBlank() && selectedCategory != null && !selectedCategory.active) {
                 item(key = "hidden-category-banner", contentType = "hidden-category-banner") {
                     Surface(
@@ -605,35 +634,6 @@ internal fun CardapioScreen(db: AppDatabase, host: ScreenHost) {
                                 }
                             },
                         )
-                    }
-                }
-            }
-
-            if (query.isBlank() && selectedCategory != null) {
-                item(key = "edit-category-footer", contentType = "edit-category-footer") {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = CARDAPIO_HORIZONTAL_PADDING)
-                            .padding(top = 8.dp),
-                        horizontalArrangement = Arrangement.Start,
-                    ) {
-                        TextButton(
-                            onClick = {
-                                if (isBusyNow()) return@TextButton
-                                editingCategoryId = selectedCategory.id
-                                categorySheetSession += 1
-                                categorySheetOpen = true
-                            },
-                            enabled = !hostOrExecBusy,
-                            modifier = Modifier.heightIn(min = 48.dp),
-                        ) {
-                            Text(
-                                text = "Editar categoria",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
                     }
                 }
             }

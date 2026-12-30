@@ -815,6 +815,7 @@ internal fun ClientesTela(
                 zone = data.zone,
                 robo = roboAgora,
                 conversasLidas = conversasLidas,
+                nomesDosBairros = nomesDosBairros,
             )
         }
         val candidatos = remember(data.clients, data.messagingBindings) { candidatosDeCliente(data.clients, data.messagingBindings) }
