@@ -124,8 +124,9 @@ class ClearYesProcessorTest : OwnerNoticeHarness() {
     private suspend fun nextOkConfirms(label: String) {
         assertEquals(label, "REVIEW", step())
         assertEquals("$label fechou sem a mudança", 0, orders())
-        say("ok")
-        if (orders() == 0) say("ok")
+        // Quem já recebeu o resumo de novo confirma de primeira, com palavra ou com número.
+        if ("Confira seu pedido" !in last()) say("ok")
+        say(if (seq % 2 == 0) "ok" else "1")
         assertEquals(label, 1, orders())
     }
 
@@ -161,6 +162,51 @@ class ClearYesProcessorTest : OwnerNoticeHarness() {
         processor(now = { t + 5_000L }).process(batch(chat, change, msg(yes, t + 1_000L)))
         assertTrue(last(), "Confira seu pedido" in last())
         nextOkConfirms(yes)
+    }
+
+    /** O robô viu a mudança e não respondeu nada: não sobra linha na fila para avisar que ela ficou para trás. */
+    private fun silentThen(silence: suspend () -> Unit) = eachConfirmation { yes ->
+        silence()
+        say(yes)
+        assertTrue("$yes: ${last()}", "Confira seu pedido" in last())
+        nextOkConfirms(yes)
+    }
+
+    @Test
+    fun `a change sent while the robot was off is not confirmed over`() = silentThen {
+        val at = next()
+        OperationalMessageProcessor(db = db, adapter = fake, enabled = { false }, now = { at + 1_000L }, conversationEngine = orderEngine())
+            .process(batch(chat, msg("tira uma cerveja", at)))
+    }
+
+    @Test
+    fun `a store notice does not hide the change whose reply failed`() = eachConfirmation { yes ->
+        val change = msg("tira uma cerveja", t)
+        processor(now = { t + 1_000L }, adapter = FakeMessagingAdapter(fail = true)).process(batch(chat, change))
+        ManualNotifyEcho.record(db, chat, "Seu pedido saiu para entrega!")
+        t += 10_000L
+        processor(now = { t + 1_000L }).process(batch(chat, change, msg(yes, t)))
+        assertTrue("$yes: ${last()}", "Confira seu pedido" in last())
+        nextOkConfirms(yes)
+    }
+
+    @Test
+    fun `a change too old to answer is not confirmed over`() = eachConfirmation { yes ->
+        val change = msg("tira uma cerveja", t)
+        t += 6 * 60_000L
+        processor(now = { t + 1_000L }).process(batch(chat, change, msg(yes, t)))
+        assertTrue("$yes: ${last()}", "Confira seu pedido" in last())
+        // A mudança antiga continua na notificação: não pode prender o cliente no resumo.
+        t += 10_000L
+        processor(now = { t + 1_000L }).process(batch(chat, change, msg("1", t)))
+        assertEquals(yes, 1, orders())
+    }
+
+    @Test
+    fun `a reaction after the confirmation does not undo it`() = eachConfirmation { yes ->
+        val events = arrayOf(msg(yes, t), event("y${++seq}", "Reagiu", t + 1_000L, mediaKind = MediaKind.REACTION))
+        processor(now = { t + 2_000L }).process(batch(chat, *events))
+        assertEquals(yes, 1, orders())
     }
 
     @Test
