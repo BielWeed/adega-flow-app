@@ -25,6 +25,7 @@ import org.junit.Test
  * entregador, em vez de "Vou usar na hora do endereço."; [withoutOrderLocationText] exige a frase nova e a desfaz.
  * [withoutBottleReturnFlag] cobre a 0.4.49: o campo novo `returnToPaymentAfterBottle` entra no `toString` do estado; ele só é retirado do texto
  * quando vale `false` (o valor que a 0.3.4 teria). Se algum caso devolver `true`, o texto muda e a comparação com a 0.3.4 falha.
+ * [withoutLighterPhrases] cobre a 0.4.55: só as frases listadas mudaram; qualquer outra diferença de texto continua falhando.
  */
 class ClosedStoreMediaAsIn034Test {
     @Test
@@ -123,6 +124,48 @@ class ClosedStoreMediaAsIn034Test {
             return text.replace(onOrder, "Vou usar na hora do endereço.")
         }
 
+        /** Frases que a 0.4.55 deixou mais leves: a nova volta a ser a antiga só para comparar o resto com a 0.3.4. */
+        private val LIGHTER_PHRASES_0455 = listOf(
+            "Pra começar, como posso te chamar? Manda só o seu *nome*." to "Antes de começarmos, qual é o seu *nome*?",
+            "*Oi!* Que bom ter você aqui na *" to "*Olá!* Bem-vindo à *",
+            "*Oi de novo, " to "*Olá de novo, ",
+            "Faz um tempinho que a gente não se fala, então começamos do início." to
+                "Faz um tempinho desde nossa última mensagem, então recomeçamos seu atendimento.",
+            "*Oi, " to "*Olá, ",
+            "Que bom te ver por aqui." to "Que bom ter você por aqui.",
+            "Como posso ajudar?" to "Como podemos ajudar?",
+            "*Opa, não peguei seu nome.*" to "*Não consegui identificar seu nome.*",
+            "Manda só o seu *nome*?" to "Por favor, me diga apenas o seu *nome* para continuarmos.",
+            "*Opa, não entendi a quantidade.*" to "*Não entendi a quantidade.*",
+            "Manda só o *número* (ex." to "Digite apenas um *número* (ex.",
+            "Quantos você quer? Manda só o número." to "Quantos você quer? Responda com o número.",
+            "Manda só o *número* da quantidade" to "Digite só o *número* da quantidade",
+            "Manda outra quantidade, ou *0* para o menu." to "Digite outra quantidade ou responda *0* para o menu.",
+            "Manda o número, ou *0* para o menu." to "Responda com o número ou *0* para o menu.",
+            "*Opa, essa eu não entendi.*" to "*Não consegui entender sua resposta.*",
+            "Desculpa, não estou conseguindo te entender. Já avisei a *" to "Não consegui entender sua escolha. Já avisei a *",
+            "*, e alguém continua com você por aqui." to "* para continuar seu atendimento por aqui.",
+            "Você ainda não pediu por aqui. Bora montar o primeiro!" to
+                "Você ainda não tem um pedido anterior por aqui. Vamos montar seu pedido agora!",
+            "*Opa, faltou um pedaço do endereço.*" to "*Endereço incompleto.*",
+            "Manda *rua, número e ponto de referência* na mesma mensagem (ou a sua localização)." to
+                "Informe *rua, número e ponto de referência* na mesma mensagem (ou mande sua localização).",
+            "Manda *rua, número" to "Informe *rua, número",
+            "Agora me manda só o *número" to "Agora me informe só o *número",
+            "*Opa, não entendi o valor do troco.*" to "*Não entendi o valor do troco.*",
+            "Manda só o valor (ex." to "Digite apenas o valor (ex.",
+            "*Agora estamos fechados.*" to "*No momento estamos fechados.*",
+            "Quando a gente abrir, é só mandar mensagem aqui que eu anoto seu pedido." to
+                "Assim que abrirmos, é só mandar uma mensagem por aqui para fazer seu pedido.",
+            "Não achei nenhum pedido seu em andamento." to "Não encontrei nenhum pedido em andamento por aqui.",
+            "Opa, eu não consigo ouvir áudio" to "Por aqui eu não consigo ouvir áudio",
+            "Pode deixar! Já avisei a *" to "Certo! Já avisei a *",
+            "Logo alguém te responde por aqui." to "Alguém vai te responder por aqui em breve.",
+        )
+
+        private fun withoutLighterPhrases(text: String): String =
+            LIGHTER_PHRASES_0455.fold(text.replace("\nPra trocar o item, mande *voltar*.", "")) { acc, (new, old) -> acc.replace(new, old) }
+
         /** Para cada caso do roteiro (rótulo), o texto estável de tudo que a máquina decide para a mídia com a loja fechada. */
         fun cases(): Map<String, String> {
             val registered = AdegaTestFixture.confirmedCustomer()
@@ -182,10 +225,10 @@ class ClosedStoreMediaAsIn034Test {
                                     .append('\n')
                                 val reply = (decision as? OrderDecision.Reply)?.reply
                                 if (reply != null) {
-                                    case.append("[emoji] ").append(withoutOrderLocationText(label, withEmojis.format(reply))).append('\n')
-                                    case.append("[emoji opcoes] ").append(withEmojis.options(reply)).append('\n')
-                                    case.append("[plain] ").append(withoutOrderLocationText(label, plain.format(reply))).append('\n')
-                                    case.append("[plain opcoes] ").append(plain.options(reply)).append('\n')
+                                    case.append("[emoji] ").append(withoutLighterPhrases(withoutOrderLocationText(label, withEmojis.format(reply)))).append('\n')
+                                    case.append("[emoji opcoes] ").append(withoutLighterPhrases(withEmojis.options(reply))).append('\n')
+                                    case.append("[plain] ").append(withoutLighterPhrases(withoutOrderLocationText(label, plain.format(reply)))).append('\n')
+                                    case.append("[plain opcoes] ").append(withoutLighterPhrases(plain.options(reply))).append('\n')
                                 }
                             }
                             out[label] = case.toString()

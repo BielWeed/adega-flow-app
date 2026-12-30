@@ -160,8 +160,23 @@ class EmbalagemComTemperatura0455Test {
     }
 
     @Test
-    fun `packages without a temperature choice keep the plain question`() {
-        val list = variantList(ctx(lata.copy(naturalPriceCents = null), fardo.copy(naturalPriceCents = null)))
+    fun `one temperature per package still tells the customer which one it is`() {
+        val list = variantList(ctx(lata.copy(naturalInStock = false), fardo.copy(naturalPriceCents = null)))
+        val text = formatter.format(list.reply!!)
+        assertTrue(text, text.contains("1️⃣ Lata · gelada — R$ 6,50"))
+        assertTrue(text, text.contains("2️⃣ Fardo · gelada — R$ 64,90"))
+    }
+
+    @Test
+    fun `going back from the old temperature question holds a number typed for the old list`() {
+        val c = ctx(lata, fardo)
+        val old = openTemperatures(variantList(c).next, c, productId = beer.id, variantId = fardo.id)
+        assertTrue(send(old.next, "voltar", c).menuRebuilt)
+    }
+
+    @Test
+    fun `packages never sold cold keep the plain question`() {
+        val list = variantList(ctx(lata.copy(coldPriceCents = null), fardo.copy(coldPriceCents = null)))
         assertEquals(listOf("var:v-lata", "var:v-fardo", "back"), list.next.menu)
         val text = formatter.format(list.reply!!)
         assertTrue(text, text.startsWith("*Heineken* — qual embalagem?"))
@@ -176,5 +191,63 @@ class EmbalagemComTemperatura0455Test {
         assertTrue(lines[0], lines[0].endsWith("· gelada — R$ 6,50"))
         assertTrue(lines[1], lines[1].endsWith("· natural — R$ 5,90"))
         assertTrue(lines.all { it.length <= MAX_MENU_LINE_LENGTH })
+    }
+
+    private val snacks = Category("cat-pet", "Petiscos", sortOrder = 2)
+    private val peanut = Product("p-amd", snacks.id, "Amendoim", isAlcoholic = false, temperatureApplies = false, sortOrder = 1)
+    private val chips = Product("p-bat", snacks.id, "Batata", isAlcoholic = false, temperatureApplies = false, sortOrder = 2)
+    private fun unit(product: Product) =
+        ProductVariant("v-${product.id}", product.id, "100 g", naturalPriceCents = 800L, coldPriceCents = null, sortOrder = 1)
+
+    private fun snacksCtx(vararg products: Product) = AdegaTestFixture.context(
+        catalog = CatalogSnapshot(
+            categories = listOf(beers, snacks),
+            products = listOf(beer) + products,
+            variants = listOf(lata) + products.map(::unit),
+        ),
+        storeStatus = AdegaTestFixture.openStatus,
+    )
+
+    private fun categories() = OrderConversationState(
+        step = OrderStep.CATEGORY,
+        orderKey = "k-cat",
+        menu = listOf("cat:${beers.id}", "cat:${snacks.id}"),
+    )
+
+    @Test
+    fun `a category with one product goes straight to it, shows the way back and holds a number typed ahead`() {
+        val c = snacksCtx(peanut)
+        val quantity = send(categories(), "2", c)
+        assertEquals(OrderStep.QUANTITY, quantity.next.step)
+        assertEquals(peanut.id, quantity.next.selectedProductId)
+        assertEquals(snacks.id, quantity.next.categoryId)
+        assertTrue("o 1 digitado para a lista pulada não pode virar 1 unidade", quantity.menuRebuilt)
+        val text = formatter.format(quantity.reply!!)
+        assertTrue(text, text.contains("Amendoim"))
+        assertTrue(text, text.contains("R$ 8,00 cada"))
+        assertTrue(text, text.contains("Pra trocar o item, mande *voltar*."))
+
+        val back = send(quantity.next, "voltar", c)
+        assertEquals(OrderStep.PRODUCT, back.next.step)
+        assertEquals(OrderStep.CATEGORY, send(back.next, "voltar", c).next.step)
+    }
+
+    @Test
+    fun `a category with two products still shows the list, and one with only alcohol stays closed to minors`() {
+        assertEquals(OrderStep.PRODUCT, send(categories(), "2", snacksCtx(peanut, chips)).next.step)
+        val minor = send(categories().copy(minorThisSession = true), "1", snacksCtx(peanut))
+        assertNull(minor.next.selectedProductId)
+        assertTrue(minor.next.step != OrderStep.QUANTITY && minor.next.step != OrderStep.TEMPERATURE)
+    }
+
+    @Test
+    fun `adding from the cart a one-product category keeps the items already chosen`() {
+        val c = snacksCtx(peanut)
+        val cart = listOf(toCartLine(c.catalog.offer(beer.id, lata.id, Temperature.COLD)!!, quantity = 2))
+        val inCart = categories().copy(step = OrderStep.CART, cart = cart)
+        val quantity = send(inCart, "5", c)
+        assertEquals(OrderStep.QUANTITY, quantity.next.step)
+        assertEquals(cart, quantity.next.cart)
+        assertEquals(listOf(beer.id, peanut.id), send(quantity.next, "1", c).next.cart.map { it.productId })
     }
 }

@@ -145,7 +145,7 @@ class MenuRebuildOnInvalidInputTest {
         assertFalse(shown, shown.contains("Cervejas"))
         assertTrue(shown, shown.contains("1️⃣ Destilados e Combos"))
         val picked = step(retry.next, "1", AdegaTestFixture.context(catalog = noBeer))
-        assertEquals(OrderStep.PRODUCT, picked.next.step)
+        assertEquals("um produto só: vai direto para ele", OrderStep.QUANTITY, picked.next.step)
         assertEquals("cat-destilados", picked.next.categoryId)
     }
 
@@ -194,7 +194,7 @@ class MenuRebuildOnInvalidInputTest {
         assertFalse(options(retry), options(retry).contains("Destilados"))
         assertEquals(listOf("cat:cat-cervejas", "cat:cat-refris", "cat:cat-gelo", "cat:cat-petiscos"), retry.next.menu)
         val picked = step(retry.next, "5", now)
-        assertEquals(OrderStep.PRODUCT, picked.next.step)
+        assertEquals("um produto só: vai direto para ele", OrderStep.TEMPERATURE, picked.next.step)
         assertEquals("cat-refris", picked.next.categoryId)
     }
 

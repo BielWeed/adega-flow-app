@@ -1027,7 +1027,7 @@ class OrderStateMachine(
             token == "prev" -> openCategories(state, ctx, page = (state.page - 1).coerceAtLeast(0)).asPageChangeFrom(state)
             token.startsWith("cat:") -> {
                 val categoryId = token.removePrefix("cat:")
-                openProducts(state, ctx, categoryId = categoryId, page = 0).fallbackToCategoriesAsRebuilt()
+                openCategoryChosen(state, ctx, categoryId)
             }
 
             else -> invalidForCurrentStep(state, ctx)
@@ -1061,7 +1061,10 @@ class OrderStateMachine(
         includeAlcohol: Boolean,
         ctx: OrderTurnContext,
     ): OrderDecision.Reply = if (hasMultipleVariants(sellableOffersForProduct(ctx, productId, includeAlcohol))) {
-        openVariants(state, ctx, productId = productId, page = 0)
+        // Quem vem da pergunta antiga recebe a lista única: o número digitado junto com o "voltar" não vale para ela.
+        openVariants(state, ctx, productId = productId, page = 0).let { list ->
+            if (list.next.menu.any { it.startsWith("offer:") }) list.asRebuiltMenu() else list
+        }
     } else {
         backFromVariant(state, productId, ctx)
     }
@@ -1570,7 +1573,7 @@ class OrderStateMachine(
                     ).asPageChangeFrom(state)
 
                     token.startsWith("cat:") ->
-                        openProducts(state, ctx, categoryId = token.removePrefix("cat:"), page = 0).fallbackToCategoriesAsRebuilt()
+                        openCategoryChosen(state, ctx, token.removePrefix("cat:"))
 
                     else -> invalidForCurrentStep(state, ctx)
                 }
@@ -2165,6 +2168,29 @@ internal fun openProducts(
     )
 }
 
+/**
+ * Categoria escolhida. Com um produto só à venda não há o que escolher: segue direto para ele (o nome e o preço aparecem na
+ * tela seguinte, e "voltar" mostra a lista). A tela pulada é uma lista refeita: o número digitado adiantado para ela não
+ * pode virar quantidade.
+ */
+internal fun openCategoryChosen(
+    state: OrderConversationState,
+    ctx: OrderTurnContext,
+    categoryId: String,
+): OrderDecision.Reply {
+    val includeAlcohol = !state.minorThisSession && ctx.storeStatus.alcoholAllowed
+    val only = if (ctx.catalog.category(categoryId) == null) {
+        null
+    } else {
+        ctx.catalog.offersInCategory(categoryId, includeAlcohol = includeAlcohol).groupBy { it.product.id }.entries.singleOrNull()
+    }
+    return if (only == null) {
+        openProducts(state, ctx, categoryId = categoryId, page = 0).fallbackToCategoriesAsRebuilt()
+    } else {
+        advanceAfterProductChosen(state.copy(categoryId = categoryId), ctx, only.key, only.value).asRebuiltMenu()
+    }
+}
+
 internal fun advanceAfterProductChosen(
     state: OrderConversationState,
     ctx: OrderTurnContext,
@@ -2241,12 +2267,15 @@ internal fun openVariants(
 }
 
 /**
- * Embalagem e temperatura numa pergunta só ("Lata · gelada", "Lata · natural", "Fardo · gelada"). Vale quando as duas são
- * escolha e todas as combinações cabem numa página; passou disso, volta a perguntar a embalagem e depois a temperatura.
+ * Embalagem e temperatura numa pergunta só ("Lata · gelada", "Lata · natural", "Fardo · gelada"). Vale quando há mais de
+ * uma embalagem, o produto também é vendido gelado e todas as combinações cabem numa página; passou disso, volta a
+ * perguntar a embalagem e depois a temperatura. Com uma temperatura só por embalagem ela aparece do mesmo jeito: o
+ * cliente precisa saber que a lata é gelada antes de escolher.
  */
 internal fun usesCombinedList(productOffers: List<MenuOffer>): Boolean {
     val variants = productOffers.map { it.variant.id }.distinct().size
-    return variants > 1 && productOffers.size > variants && paginateMenuItems(productOffers).size == 1
+    return variants > 1 && productOffers.any { it.variant.coldPriceCents != null && it.product.temperatureApplies } &&
+        paginateMenuItems(productOffers).size == 1
 }
 
 private fun combinedVariantScreen(
