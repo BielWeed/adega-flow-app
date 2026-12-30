@@ -103,7 +103,9 @@ class RetiradaNaLoja0454Test {
         assertEquals(OrderStep.REVIEW, review.next.step)
         val text = formatter.format(review.reply!!)
         assertTrue(text, text.contains("na retirada") && text.contains("(troco de "))
-        assertFalse(text, text.contains("entrega") || text.contains("levar"))
+        // A opção 4 oferece voltar para a entrega; fora dela o resumo de retirada não pode falar em entrega.
+        val summary = text.replace("Trocar para entrega", "")
+        assertFalse(text, summary.contains("entrega") || summary.contains("levar"))
         val place = machine.handle(review.next, OrderInput("1"), ctx) as OrderDecision.PlaceOrder
         assertEquals(PICKUP_ADDRESS, place.draft.deliveryAddress)
     }
