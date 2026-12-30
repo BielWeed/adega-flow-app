@@ -200,6 +200,8 @@ class RoboGuiaScreenTest : ShellHarness() {
             installFakePackage(context, WHATSAPP_BUSINESS_PACKAGE)
             assertTrue(isWhatsAppBusinessInstalled(context))
 
+            // Com a permissão dada, "Ligar o robô agora" liga na hora: sem isso o teste do toque duplo passaria por outro motivo.
+            shadowOf(RuntimeEnvironment.getApplication()).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
             val guideWithBusiness = relaunch(AppNavigationState().navigate(Destination.RoboGuia))
             guideWithBusiness.shows("Pronto! O robô está respondendo seus clientes.")
             guideWithBusiness.doesNotShow("Instalar WhatsApp Business")
@@ -225,8 +227,17 @@ class RoboGuiaScreenTest : ShellHarness() {
             // O segundo toque em "Desligar" não pode religar.
             tapAt += 200L
             guideWithBusiness.click("Ligar o robô agora")
+            repeat(20) {
+                Thread.sleep(25)
+                settle()
+                assertTrue(settings.paused)
+            }
             guideWithBusiness.shows("Falta só ligar o robô.")
-            assertTrue(settings.paused)
+            // Já um toque de verdade liga.
+            tapAt += 600L
+            guideWithBusiness.click("Ligar o robô agora")
+            guideWithBusiness.shows("Pronto! O robô está respondendo seus clientes.")
+            assertFalse(settings.paused)
         } finally {
             rapidTapClock = SystemClock::uptimeMillis
             ActivationRuntime.resetForTest()
