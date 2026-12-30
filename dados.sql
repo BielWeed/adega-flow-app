@@ -5,7 +5,7 @@ INSERT INTO products(id,categoryId,name,description,isCombo,isAlcoholic,temperat
  ('ens-p1','ens-c1','Cerveja Ensaio','',0,1,1,1,1,0),('ens-p2','ens-c2','Vinho Ensaio','Tinto',0,1,0,1,1,0);
 INSERT INTO product_variants(id,productId,label,naturalPriceCents,coldPriceCents,naturalInStock,coldInStock,hasReturnableDeposit,depositPriceCents,active,sortOrder,stockCount,stockSetAt) VALUES
  ('ens-v1','ens-p1','Lata 350 ml',450,500,1,1,0,0,1,0,24,NULL),('ens-v2','ens-p1','Garrafa 600 ml',900,1000,1,1,1,300,1,1,NULL,NULL),('ens-v3','ens-p2','Garrafa 750 ml',4990,NULL,1,1,0,0,1,0,6,NULL);
-INSERT INTO neighborhoods(id,name,deliveryFeeCents,sortOrder,active) VALUES('ens-n1','Bairro Ensaio',700,900,1),('ens-n2','Retirar na loja',0,901,1);
+INSERT INTO neighborhoods(id,name,deliveryFeeCents,sortOrder,active,isPickup) VALUES('ens-n1','Bairro Ensaio',700,900,1,0),('ens-n2','Retirar na loja',0,901,1,1);
 INSERT INTO clients(id,name,phone,nameConfirmed,savedAddress,createdAt,lastOrderAt) VALUES
  ('ens-k1','Ana Paula','34999990000',1,'Rua Inventada, 10',AGORA-86400000,AGORA-3600000),('ens-k2','Marcos Silva','34999990001',1,NULL,AGORA-86400000,AGORA-7200000);
 INSERT INTO orders(id,orderNumber,clientId,status,subtotalCents,depositTotalCents,deliveryFeeCents,totalCents,paymentMethod,pixPrepayRequired,neighborhoodId,neighborhoodName,deliveryAddress,deliveryReference,hasLocationPin,customerNameSnapshot,customerPhoneSnapshot,isNewCustomer,containsAlcohol,needsBottleExchange,estimatedDeliveryLabel,createdAt,acceptedAt,dispatchedAt,deliveredAt) VALUES

@@ -52,7 +52,7 @@ confere "linhas do banco" "$(conta)" "$ANTES"
 copia > saida/depois.txt
 if [ -s saida/antes.txt ] && cmp -s saida/antes.txt saida/depois.txt; then echo "CERTO conteudo identico: $(wc -l < saida/antes.txt) linhas"; else echo "ERRADO conteudo mudou"; diff saida/antes.txt saida/depois.txt | head -20; RUIM=1; fi
 confere "banco na versao 6" "$(sql 'pragma user_version')" 6
-confere "bairros antigos continuam entrega" "$(sql 'select count(*) from neighborhoods where isPickup <> 0')" 0
+confere "a retirada continua marcada, so nela" "$(sql 'select id from neighborhoods where isPickup <> 0')" ens-n2
 confere "banco integro" "$(sql 'pragma integrity_check')" ok
 confere "travamentos" "$(a logcat -d -b crash | grep -c "$P")" 0
 confere "congelamentos" "$(a logcat -d | grep -c "ANR in $P")" 0
