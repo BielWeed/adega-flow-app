@@ -185,7 +185,8 @@ class EmbalagemComTemperatura0455Test {
 
     @Test
     fun `a very long package name never hides the temperature or the price`() {
-        val long = lata.copy(label = "Embalagem promocional ".repeat(8).trim())
+        // 60 letras é o máximo que o cadastro aceita.
+        val long = lata.copy(label = "Embalagem promocional ".repeat(3).take(60).trim())
         val text = formatter.format(variantList(ctx(long, fardo)).reply!!)
         val lines = text.lines().filter { it.startsWith("1️⃣") || it.startsWith("2️⃣") }
         assertTrue(lines[0], lines[0].endsWith("· gelada — R$ 6,50"))
