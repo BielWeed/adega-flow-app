@@ -235,6 +235,8 @@ interface AppDao {
     @Query("SELECT DISTINCT conversationId FROM outbox WHERE state='PENDING' AND deduplicationKey LIKE 'confirm:%'") suspend fun conversationsWithPendingConfirmations(): List<String>
     @Query("UPDATE outbox SET state='CANCELLED', body=$CLEAR_BODY_ON_CANCEL_SQL WHERE conversationId=:id AND state='PENDING' AND deduplicationKey NOT LIKE 'confirm:%'") suspend fun cancelSupersededOutbox(id: String)
     @Query("UPDATE outbox SET state='CANCELLED', body=$CLEAR_BODY_ON_CANCEL_SQL WHERE id=:id AND state='PENDING'") suspend fun cancelOutboxById(id: String): Int
+    /** Outra resposta ocupa a linha que ainda não saiu e acabou de ser cancelada na mesma transação: o id e o lugar na fila ficam. */
+    @Query("UPDATE outbox SET state='PENDING', body=:body WHERE id=:id AND state='CANCELLED'") suspend fun replaceQueuedReply(id: String, body: String): Int
     /** O texto que de fato foi entregue ao WhatsApp numa linha reivindicada (o aviso que leva a confirmação do pedido junto). */
     @Query("UPDATE outbox SET body=:body WHERE id=:id AND state='UNCERTAIN' AND body != ''") suspend fun setClaimedOutboxBody(id: String, body: String): Int
     /**
