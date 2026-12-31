@@ -33,3 +33,16 @@ internal fun isCloseOrder(text: String): Boolean {
 /** No carrinho: também o "não" que responde a "Mais alguma coisa?", com ou sem "obrigado". Produto cadastrado com esse nome ganha. */
 internal fun finishesCart(text: String, names: List<String> = emptyList()): Boolean =
     names.none { plainText(it) == plainText(text) } && listOf(text, splitSmallTalk(text).rest).any { isCloseOrder(it) || plainText(it) in DONE_IN_THE_CART }
+
+private val GIVING_UP_WORDS = listOf("cancel", "desist")
+private val GIVING_UP_PHRASES = listOf(
+    "deixa pra la", "deixa para la", "deixa quieto", "esquece", "nao vou", "nao quero", "nao posso", "nao consigo", "nao da", "nao vai dar",
+    "nao preciso", "nao confirma", "nao confirmo",
+)
+
+/** No resumo: parece que o cliente quer desistir ("cancelar", "deixa pra lá", "não quero mais", "não"). Só serve para explicar, nunca decide nada. */
+internal fun givesUp(text: String): Boolean {
+    val plain = plainText(text)
+    if (plain == "nao" || plain.split(' ').any { word -> GIVING_UP_WORDS.any(word::startsWith) }) return true
+    return GIVING_UP_PHRASES.any { " $it " in " $plain " }
+}

@@ -64,6 +64,37 @@ class ClearYesTest {
     }
 
     @Test
+    fun `who gives up at the summary sees that nothing was ordered and how to leave, before the options`() {
+        val review = atReview()
+        for (text in listOf("cancelar", "Cancela", "não quero mais, pode cancelar", "quero cancelar o pedido", "desisto", "deixa pra lá", "não", "nao quero mais", "esquece")) {
+            val again = reply(review, text)
+            assertEquals(text, OrderStep.REVIEW, again.next.step)
+            assertEquals("continua contando na trava dos três", 1, again.next.invalidCount)
+            assertTrue(again.unrecognizedInput)
+            val shown = OrderReplyFormatter(ctx.withEmojis, ctx.catalog).format(again.reply!!)
+            assertFalse("$text: $shown", "não entendi" in shown || "já fez" in shown)
+            assertTrue("$text: $shown", shown.indexOf("Ainda não fiz este pedido") in 0 until shown.indexOf("responda *0*"))
+            assertTrue("$text: $shown", shown.indexOf("responda *0*") < shown.indexOf("Confirmar pedido"))
+        }
+        // Com um pedido já feito, "cancelar" pode ser dele: só a loja cancela, e "atendente" chama a loja.
+        val formatter = OrderReplyFormatter(ctx.withEmojis, ctx.catalog)
+        assertTrue("escreva *atendente*" in formatter.format(OrderReply.InvalidInput("1", givingUp = true, hasOpenOrder = true)))
+        assertEquals(OrderStep.HANDOFF, reply(reply(review, "cancelar").next, "atendente").next.step)
+        // O 0 que a frase ensina leva mesmo ao menu, sem pedido nenhum.
+        assertEquals(OrderStep.MAIN_MENU, reply(reply(review, "cancelar").next, "0").next.step)
+        // Insistir três vezes passa para a loja, como qualquer resposta que o robô não entende.
+        assertEquals(OrderStep.HANDOFF, reply(reply(reply(review, "cancelar").next, "cancelar").next, "cancelar").next.step)
+    }
+
+    @Test
+    fun `what is not giving up keeps the usual answer`() {
+        for (text in listOf("heineken", "?", "talvez", "ok mas troca", "sim 1", "candelabro")) {
+            assertFalse(text, givesUp(text))
+            assertFalse(text, (reply(atReview(), text).reply as OrderReply.InvalidInput).givingUp)
+        }
+    }
+
+    @Test
     fun `a yes to a summary that did not arrive shows the summary again`() {
         val again = send(atReview(), "sim", ctx.copy(reviewUndelivered = true))
         assertTrue(again is OrderDecision.Reply)

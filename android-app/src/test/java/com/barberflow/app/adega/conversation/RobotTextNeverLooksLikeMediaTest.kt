@@ -314,6 +314,7 @@ class RobotTextNeverLooksLikeMediaTest {
         add(OrderReply.LgpdKept(""))
         add(OrderReply.HandoffHuman("Adega Teste"))
         add(OrderReply.InvalidInput("1 para continuar"))
+        add(OrderReply.InvalidInput("1 para continuar", givingUp = true, hasOpenOrder = true))
         add(OrderReply.LoopBreakerHandoff("Adega Teste"))
     }
 
