@@ -1,5 +1,6 @@
 package com.barberflow.app.ui
 
+import android.os.Looper
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -13,7 +14,9 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import java.time.Duration
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
@@ -36,6 +39,12 @@ class PessoasSemCadastroTest : ClientesTelaHarness() {
     private fun bloquearNaPagina(nome: String) {
         tocar(nodeWithDescription("Bloquear $nome"), "Bloquear $nome")
         mostra("Bloquear $nome?")
+        confirmarBloqueio()
+    }
+
+    /** A pergunta ignora o toque logo depois de abrir (o segundo de um toque duplo): espera como quem lê antes de confirmar. */
+    private fun confirmarBloqueio() {
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(RAPID_TAP_MS))
         clicar("Bloquear")
     }
 
@@ -109,6 +118,23 @@ class PessoasSemCadastroTest : ClientesTelaHarness() {
         clicar("Desfazer")
         esperar("desfez") { binding(ana.conversationId)?.blocked == false }
         esperar("a linha voltou") { nodeWithDescriptionOrNull("Bloquear Ana Paula") != null }
+    }
+
+    @Test
+    fun `the second touch of a double tap never confirms the block`() {
+        semear(listOf(andre), listOf(conversaAndre, ana))
+        abrirTela()
+        abrirSemCadastro()
+        val antes = rapidTapClock
+        try {
+            rapidTapClock = { 1_000L }
+            tocar(nodeWithDescription("Bloquear Ana Paula"), "Bloquear Ana Paula")
+            clicar("Bloquear")
+            mostra("Bloquear Ana Paula?")
+            assertFalse(binding(ana.conversationId)!!.blocked)
+        } finally {
+            rapidTapClock = antes
+        }
     }
 
     @Test
@@ -210,7 +236,7 @@ class PessoasSemCadastroTest : ClientesTelaHarness() {
         assertNotNull(nodeWithDescriptionOrNull("Thiago, Com você · volta 09:40, Escreveu há 30 min"))
         mostra(ClientesTextos.SEM_CADASTRO_RESPONDE_MENOS_COM_VOCE)
         tocar(nodeWithDescription("Voltar"), "Voltar")
-        clicar("Com você")
+        tocar(nodeWithDescription("Com você, 2"), "Com você")
         mostra("Ana Paula", "Thiago")
         naoMostra("João Entregas", "Pessoas sem cadastro")
     }
@@ -244,7 +270,7 @@ class PessoasSemCadastroTest : ClientesTelaHarness() {
         dados = lerDados()
         settle()
         mostra("Bloquear Ana Paula?")
-        clicar("Bloquear")
+        confirmarBloqueio()
         esperar("bloqueou depois do giro") { binding(ana.conversationId)?.blocked == true }
     }
 
@@ -271,7 +297,7 @@ class PessoasSemCadastroTest : ClientesTelaHarness() {
         pedidoComVoce = true
         esperar("chegou em Com você") { nodeWithDescriptionOrNull("Com você, 3") != null }
         assertTrue(filtroSelecionado("Com você, 3") == true)
-        clicar("Todos")
+        tocar(nodeWithDescription("Todos"), "Todos")
         mostra("André Souza")
     }
 
@@ -321,7 +347,7 @@ class PessoasSemCadastroTest : ClientesTelaHarness() {
         val sessao = ConversationSessionEntity(ana.conversationId, "", "HANDOFF", at("09:05"), "k")
         semear(emptyList(), listOf(ana.copy(attentionReason = "HUMAN")), sessoes = listOf(sessao))
         abrirTela()
-        clicar("Com você")
+        tocar(nodeWithDescription("Com você, 1"), "Com você")
         mostra("Ana Paula")
         dados = lerDados().copy(conversations = emptyList(), conversationsLoaded = false)
         girar()

@@ -763,7 +763,9 @@ class RotationSaveDefectsTest : ShellHarness() {
             }
 
             val activity = launch(AppNavigationState().navigate(Destination.Tab(MainTab.CLIENTES)))
-            activity.shows(estranho, "Bruno Lima")
+            activity.shows("Pessoas sem cadastro", "Bruno Lima")
+            activity.click("Pessoas sem cadastro")
+            activity.shows(estranho)
             activity.click(estranho)
             activity.click("É um cliente que já tenho")
             activity.click("Bruno Lima")
@@ -786,8 +788,10 @@ class RotationSaveDefectsTest : ShellHarness() {
 
             assertTrue(
                 "o aviso precisa aparecer na tela nova; tem: ${texts(rotated)}",
-                awaitCondition { texts(rotated).any { it == "Bruno Lima" } && texts(rotated).any { it == "Cliente da conversa atualizado." } },
+                awaitCondition { texts(rotated).any { it == "Ninguém sem cadastro" } && texts(rotated).any { it == "Cliente da conversa atualizado." } },
             )
+            rotated.clickByContentDescription("Voltar")
+            rotated.shows("Bruno Lima")
             rotated.click("Bruno Lima")
             rotated.shows("ROBÔ PARA ESTA PESSOA")
             settle()
