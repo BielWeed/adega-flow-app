@@ -765,6 +765,7 @@ class RotationSaveDefectsTest : ShellHarness() {
             val activity = launch(AppNavigationState().navigate(Destination.Tab(MainTab.CLIENTES)))
             activity.shows("Pessoas sem cadastro", "Bruno Lima")
             activity.click("Pessoas sem cadastro")
+            settle() // a pagina ignora o toque no primeiro meio segundo
             activity.shows(estranho)
             activity.click(estranho)
             activity.click("É um cliente que já tenho")
