@@ -24,6 +24,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import org.junit.After
+import org.junit.Assert.assertNotNull
 import org.junit.Before
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
@@ -44,6 +45,9 @@ abstract class ClientesTelaHarness : ClientesSheetHarness() {
     /** O pedido "abrir em Com você" que a navegação guarda ([com.barberflow.app.ui.shell.AppNavigationState.clientesComVoce]). A tela o atende UMA vez e avisa; o aplicativo então apaga o pedido, como aqui. */
     protected var pedidoComVoce by mutableStateOf(false)
     protected val pedidosAtendidos = AtomicInteger()
+
+    /** Cada aviso do celular tocado soma um: a tela fecha o que estiver aberto por cima da lista. */
+    protected var avisosTocados by mutableStateOf(0)
 
     /** A agenda do celular de mentira (T11 a T14). Nula: a tela usa a de verdade, que sem permissão nada lê. */
     internal var fonteDeContatos: ContatosFonte? = null
@@ -69,6 +73,7 @@ abstract class ClientesTelaHarness : ClientesSheetHarness() {
         descartaBlocos = false
         pedidoComVoce = false
         pedidosAtendidos.set(0)
+        avisosTocados = 0
         fonteDeContatos = null
         aoTentarDeNovo = {}
         conversasFalharam = false
@@ -121,7 +126,7 @@ abstract class ClientesTelaHarness : ClientesSheetHarness() {
             if (atuais != null && telaVisivel) {
                 ClientesTela(
                     db = db, data = atuais, host = hostTela(), robot = robo, esperarAviso = { relogioDaFaixa(it) },
-                    abrirComVoce = pedidoComVoce,
+                    abrirComVoce = pedidoComVoce, avisoAbriuSeq = avisosTocados,
                     onComVoceAtendido = { pedidosAtendidos.incrementAndGet(); pedidoComVoce = false },
                     fonteDeContatos = fonteDeContatos,
                     onTentarDeNovo = { aoTentarDeNovo() },
@@ -154,6 +159,13 @@ abstract class ClientesTelaHarness : ClientesSheetHarness() {
             pedidoDe(andre.id, "10:00", "2026-11-28"), pedidoDe(bruno.id, "10:00", "2026-12-03"), pedidoDe(rodrigo.id, "10:00", "2026-10-14"),
         ),
     )
+
+    /** Toca no cartão e espera passar a trava contra o segundo toque de um toque duplo. */
+    protected fun abrirSemCadastro() {
+        clicar(ClientesTextos.SEM_CADASTRO_TITULO)
+        settle()
+        assertNotNull("a página abriu", nodeWithDescriptionOrNull("Voltar"))
+    }
 
     protected fun topo(texto: String): Float = nodeWithText(texto).boundsInRoot.top
 

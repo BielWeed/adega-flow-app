@@ -868,6 +868,7 @@ internal fun OperationalApp(
                                         dbRetry += 1
                                     }
                                 },
+                                avisoAbriuSeq = if (openTab == MainTab.CLIENTES) openTabRequest else 0,
                             )
                         }
                         MainTab.PEDIDOS -> PedidosScreen(db, data, host)

@@ -65,7 +65,6 @@ class UxRotacao0452Test {
             assertNull("resultados deveria ser null para <$busca>", modelo.resultados)
             assertEquals(1, modelo.linhas.size)
             assertEquals(2, modelo.queEscreveram.size)
-            assertNotNull("verTodos deve permanecer visível sem busca real", modelo.verTodos)
         }
     }
 
