@@ -442,8 +442,16 @@ sealed interface OrderReply {
     /** Despedida única ao encaminhar a conversa para a loja (`handoff_human`). */
     data class HandoffHuman(val storeName: String) : OrderReply
 
-    /** Entrada inválida nos erros 1 e 2 reapresentando as opções do passo (`invalid_input`). */
-    data class InvalidInput(val currentOptions: String) : OrderReply
+    /**
+     * Entrada inválida nos erros 1 e 2 reapresentando as opções do passo (`invalid_input`). [givingUp]: no resumo, o cliente parece
+     * desistir ("cancelar"): diz que nada foi pedido e como sair, em vez de só mostrar "1 Confirmar pedido". [hasOpenOrder]: ele pode
+     * estar falando de um pedido já feito, que só a loja cancela.
+     */
+    data class InvalidInput(
+        val currentOptions: String,
+        val givingUp: Boolean = false,
+        val hasOpenOrder: Boolean = false,
+    ) : OrderReply
 
     /** Despedida do corta-loop no 3º erro consecutivo (`loop_breaker_handoff`). */
     data class LoopBreakerHandoff(val storeName: String) : OrderReply

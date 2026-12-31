@@ -1404,7 +1404,15 @@ internal object OrderCheckout {
                 }
             }
 
-            else -> invalidForCurrentStep(state, ctx)
+            else -> invalidForCurrentStep(state, ctx).let { again ->
+                // Quem desiste não pode ver só "1 Confirmar pedido". Continua contando como não entendida.
+                val options = again.reply as? OrderReply.InvalidInput
+                if (options == null || again.next.step != OrderStep.REVIEW || !givesUp(input.text)) {
+                    again
+                } else {
+                    again.copy(reply = options.copy(givingUp = true, hasOpenOrder = ctx.openOrders.isNotEmpty()))
+                }
+            }
         }
     }
 
