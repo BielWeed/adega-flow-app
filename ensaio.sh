@@ -2,7 +2,7 @@
 # Instala a versao anterior, grava dados inventados, atualiza por cima e confere que nada se perdeu e que o app abre.
 . ./versoes.sh
 export PATH="$ANDROID_HOME/platform-tools:$PATH"
-P=com.adegaflow.app; RUIM=0; TABELAS="categories products product_variants neighborhoods clients orders order_items"
+P=com.adegaflow.app; RUIM=0; TABELAS="messaging_bindings categories products product_variants neighborhoods clients orders order_items"
 a() { adb -s emulator-5580 "$@"; }
 sh() { a shell "$@" | tr -d '\r'; }
 foto() { a exec-out screencap -p > "saida/$1.png"; }
@@ -14,7 +14,7 @@ abre() { sh monkey -p $P -c android.intent.category.LAUNCHER 1 > /dev/null 2>&1;
 versao() { sh dumpsys package $P | grep -m1 versionName | tr -d ' '; }
 sql() { sh "sqlite3 $BANCO '$1'"; }
 # bairros por coluna: a 0.4.54 acrescenta isPickup no fim da linha, conferida a parte.
-copia() { for t in $TABELAS; do echo "# $t"; C="*"; [ "$t" = neighborhoods ] && C="id,name,deliveryFeeCents,sortOrder,active"; sql "select $C from $t order by id"; done; }
+copia() { for t in $TABELAS; do echo "# $t"; C="*"; O=id; [ "$t" = messaging_bindings ] && O=conversationId; [ "$t" = neighborhoods ] && C="id,name,deliveryFeeCents,sortOrder,active"; sql "select $C from $t order by $O"; done; }
 conta() { for t in $TABELAS; do echo -n "$t=$(sql "select count(*) from $t" | tail -1) "; done; echo; }
 confere() { if [ "$2" = "$3" ]; then echo "CERTO $1: $2"; else echo "ERRADO $1: veio '$2', esperado '$3'"; RUIM=1; fi; }
 tem() { T=$(textos); if echo "$T" | grep -qF "$2"; then echo "CERTO $1: aparece '$2'"; else echo "ERRADO $1: falta '$2'"; RUIM=1; echo "$T" | head -40; fi; }
@@ -54,6 +54,13 @@ if [ -s saida/antes.txt ] && cmp -s saida/antes.txt saida/depois.txt; then echo 
 confere "banco na versao 6" "$(sql 'pragma user_version')" 6
 confere "a retirada continua marcada, so nela" "$(sql 'select id from neighborhoods where isPickup <> 0')" ens-n2
 confere "banco integro" "$(sql 'pragma integrity_check')" ok
+echo "== pessoas sem cadastro: a pagina nova e o Bloquear (depois de conferir o conteudo)"
+abre 12; toca "Clientes"; foto 7-lista; tem "cartao" "Pessoas sem cadastro"; tem "contagem do cartao" "2 escreveram no WhatsApp"
+toca "Pessoas sem cadastro"; foto 7-pagina; tem "pagina" "Beatriz Ensaio"; tem "pagina" "Caio Ensaio"
+toca_desc "Bloquear Beatriz Ensaio"; foto 7-pergunta; tem "pergunta antes" "Bloquear Beatriz Ensaio?"
+confere "ainda nao bloqueou" "$(sql 'select count(*) from messaging_bindings where blocked = 1')" 1
+toca "Bloquear"; foto 7-bloqueada; sh am force-stop $P; sleep 2
+confere "bloqueou so ela" "$(sql 'select conversationId from messaging_bindings where blocked = 1 order by conversationId' | tr '\n' ' ')" "wa:ens-b1 wa:ens-b3 "
 echo "== conversa com o robo de teste, loja aberta (20h30 em Sao Paulo)"
 sh settings put global auto_time 0; sh date 123023302026 > /dev/null
 fala() { toca "Digite sua mensagem"; sh input text "$1"; sleep 2; sh input keyevent 4; sleep 2; toca "Enviar"; sleep 3; }

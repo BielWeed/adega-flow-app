@@ -14,5 +14,10 @@ INSERT INTO orders(id,orderNumber,clientId,status,subtotalCents,depositTotalCent
  ('ens-o3',9003,'ens-k1','DELIVERED',500,0,700,1200,'CASH',0,'ens-n1','Bairro Ensaio','Rua Inventada, 10','',0,'Ana Paula','34999990000',0,1,0,'40 a 60 min',AGORA-3600000,AGORA-3500000,AGORA-3400000,AGORA-3300000);
 INSERT INTO order_items(id,orderId,productId,variantId,productNameSnapshot,variantLabelSnapshot,temperature,quantity,unitPriceCents,lineTotalCents,isAlcoholicSnapshot,hasReturnableDepositSnapshot,depositUnitCentsSnapshot,depositLineTotalCents) VALUES
  ('ens-i1','ens-o1','ens-p1','ens-v1','Cerveja Ensaio','Lata 350 ml','COLD',2,500,1000,1,0,0,0),('ens-i2','ens-o2','ens-p2','ens-v3','Vinho Ensaio','Garrafa 750 ml','NONE',1,4990,4990,1,0,0,0),('ens-i3','ens-o3','ens-p1','ens-v1','Cerveja Ensaio','Lata 350 ml','COLD',1,500,500,1,0,0,0);
+INSERT INTO messaging_bindings(conversationId,displayLabel,clientId,paused,lastSeenAt,automationSince,lastProcessedAt,blocked) VALUES
+ ('wa:ens-b1','Beatriz Ensaio',NULL,0,AGORA-300000,AGORA-300000,AGORA-300000,0),
+ ('wa:ens-b2','Caio Ensaio',NULL,0,AGORA-600000,AGORA-600000,AGORA-600000,0),
+ ('wa:ens-b3','Davi Ensaio',NULL,1,AGORA-900000,AGORA-900000,AGORA-900000,1),
+ ('wa:ens-b4','Marcos Silva','ens-k2',0,AGORA-1200000,AGORA-1200000,AGORA-1200000,0);
 COMMIT;
 PRAGMA wal_checkpoint(TRUNCATE);
