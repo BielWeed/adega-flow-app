@@ -196,8 +196,9 @@ private fun PessoaSemCadastroLinha(linha: ClienteLinhaModelo, ocupado: Boolean, 
                 verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
             ) {
                 Text(text = linha.nome, style = estiloDoNome, color = cores.onSurface)
-                linha.segundaLinha?.let { Selo(it, linha.icone, medidor) }
-                linha.terceiraLinha?.let { Selo(it, null, medidor) }
+                // Sem medidor: o encaixe pergunta a largura mínima, e o texto que se ajusta sozinho não sabe responder (derruba a tela).
+                linha.segundaLinha?.let { Selo(it, linha.icone, null) }
+                linha.terceiraLinha?.let { Selo(it, null, null) }
             }
         },
         lateral = {

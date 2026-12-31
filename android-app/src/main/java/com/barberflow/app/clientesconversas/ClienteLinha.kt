@@ -187,7 +187,7 @@ private fun Data(linha: ClienteLinhaModelo, texto: String, modifier: Modifier = 
 
 /** Segunda linha: o selo de estado (ícone com significado fixo + texto) ou, sem ícone, só o texto em cinza. */
 @Composable
-internal fun Selo(texto: String, icone: ConversaIcone?, medidor: TextMeasurer) {
+internal fun Selo(texto: String, icone: ConversaIcone?, medidor: TextMeasurer?) {
     val cores = MaterialTheme.colorScheme
     val (corIcone, corTexto, peso) = when (icone) {
         ConversaIcone.MAO, ConversaIcone.INTERROGACAO, ConversaIcone.BALOES, ConversaIcone.ALERTA ->
@@ -216,7 +216,8 @@ internal fun Selo(texto: String, icone: ConversaIcone?, medidor: TextMeasurer) {
             )
             Spacer(Modifier.width(4.dp))
         }
-        if (densidade.fontScale > 1f) {
+        val letraMaior = densidade.fontScale > 1f
+        if (letraMaior && medidor != null) {
             BoxWithConstraints(Modifier.weight(1f)) {
                 val larguraPx = constraints.maxWidth
                 val estilo = remember(texto, estiloBase, larguraPx, densidade, medidor) {
@@ -235,8 +236,8 @@ internal fun Selo(texto: String, icone: ConversaIcone?, medidor: TextMeasurer) {
                 text = texto,
                 style = estiloBase,
                 color = corTexto,
-                maxLines = 3,
-                overflow = TextOverflow.Ellipsis,
+                maxLines = if (letraMaior) Int.MAX_VALUE else 3,
+                overflow = if (letraMaior) TextOverflow.Clip else TextOverflow.Ellipsis,
             )
         }
     }

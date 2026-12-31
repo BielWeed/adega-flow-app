@@ -71,7 +71,7 @@ class ClientesScreenLetraGrandeTest : ClientesTelaHarness() {
         confereToque("tela 2x")
         val busca = campoDeBusca().boundsInRoot
         val novoCliente = clickableWithText(ClientesTextos.BOTAO_NOVO_CLIENTE).boundsInRoot
-        val primeiroCard = clickableWithText("+55 34 99877-1203").boundsInRoot
+        val primeiroCard = clickableWithText(ClientesTextos.SEM_CADASTRO_TITULO).boundsInRoot
         assertTrue(
             "tela 2x: Novo cliente ($novoCliente) não pode cobrir a busca ($busca)",
             busca.bottom <= novoCliente.top + 0.5f,
