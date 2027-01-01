@@ -29,19 +29,22 @@ class CancelOrCorrectAtTheWrongTimeTest {
 
     private val givingUp = listOf(
         "cancelar", "Cancela", "quero cancelar", "cancela o pedido", "pode cancelar por favor", "desisto", "não quero mais", "não quero mais nada não",
-        "deixa pra lá", "esquece", "não",
+        "deixa pra lá", "esquece", "não", "preciso cancelar", "gostaria de cancelar", "não quero mais, pode cancelar", "cancela, não quero mais",
+        "favor cancelar", "cancela por gentileza", "como faço pra cancelar", "n quero mais",
     )
     private val corrections = listOf(
         "na verdade são dois", "na verdade quero 3", "são duas", "aliás, são 2 brahma", "quero 2 heineken", "coloca mais uma brahma",
-        "na verdade é uma caixa", "me vê mais duas",
+        "na verdade é uma caixa", "me vê mais duas", "não, são dois", "opa, são dois", "na vdd são dois",
+        "na verdade eu quero dois", "troca a heineken por brahma",
     )
-    private val questions = listOf("quanto fica com a entrega?", "quanto fica a entrega", "vocês aceitam pix?", "demora muito?", "tem gelo?")
+    private val questions = listOf("quanto fica com a entrega?", "quanto fica a entrega", "vocês aceitam pix?", "demora muito?", "tem gelo?", "e o frete?", "fica quanto?", "aceita pix")
 
     private val addresses = listOf(
         "Rua do Cancelo, 45", "Rua do Cancelo", "Travessa da Cancela 12", "Perto da cancela, casa 3", "Cancela do seu Zé, depois da ponte",
         "Não posso descer, deixa na portaria do bloco B", "Rua Dois Irmãos, 30", "São João, 45", "São 2 Irmãos 30", "Quero que entregue na Rua A, 10",
         "na verdade é Rua B, 30", "na verdade é 45", "Pode ser na Rua A, 10?", "Manda pro Bar Brahma, 450", "Chácara Brahma, 45", "Centro comercial, loja 4",
-        "Avenida Brasil, 2", "Quadra 3, lote 8", "Rua das Flores 120, não tem campainha", "Jardim Original 77",
+        "Avenida Brasil, 2", "Quadra 3, lote 8", "Rua das Flores 120, não tem campainha", "Jardim Original 77", "Pode deixar com o porteiro?", "Pode ser na Rua das Flores?",
+        "não tem campainha", "melhor deixar com o vizinho", "45 fundos", "errei, é 12", "Sete de Setembro 45", "Posso receber no Bar do Zé, 45?",
     )
 
     @Test
@@ -75,7 +78,7 @@ class CancelOrCorrectAtTheWrongTimeTest {
     fun `a real address with similar words is still accepted`() {
         val refused = addresses.filter { send(at(OrderStep.ADDRESS_TEXT), it).next.address != it }
         assertEquals(emptyList<String>(), refused)
-        for (text in listOf("45", "45, portão azul", "casa 2, perto da cancela")) {
+        for (text in listOf("45", "12 B", "é 45", "45, portão azul", "casa 2, perto da cancela")) {
             val address = send(at(OrderStep.ADDRESS_LOCATION_COMPLEMENT), text).next.address
             assertTrue("$text: $address", address.orEmpty().endsWith(text))
         }
@@ -83,7 +86,7 @@ class CancelOrCorrectAtTheWrongTimeTest {
 
     @Test
     fun `quero cancelar after the order says it still stands and how to reach a person`() {
-        for (step in listOf(OrderStep.COMPLETE, OrderStep.MAIN_MENU, OrderStep.START, OrderStep.CATEGORY)) {
+        for (step in listOf(OrderStep.COMPLETE, OrderStep.MAIN_MENU, OrderStep.START, OrderStep.CATEGORY, OrderStep.PRODUCT)) {
             for (text in listOf("quero cancelar", "cancela a heineken", "Cancelar", "desisti", "não quero mais o pedido")) {
                 val state = OrderConversationState(step = step, orderKey = "k")
                 val said = send(state, text, placed)
@@ -111,6 +114,12 @@ class CancelOrCorrectAtTheWrongTimeTest {
         var state = OrderConversationState(step = OrderStep.COMPLETE, orderKey = "k")
         repeat(6) { if (state.step != OrderStep.HANDOFF) state = send(state, "pedido cancelado", placed).next }
         assertEquals(OrderStep.HANDOFF, state.step)
+
+        // Alternando duas frases, o erro de uma não pode ser apagado pela outra.
+        state = OrderConversationState(step = OrderStep.MAIN_MENU, orderKey = "k")
+        val texts = listOf("Olá! Agradecemos o seu contato, o nosso horário de atendimento é das oito às dezoito horas.", "Para cancelar o atendimento digite SAIR")
+        repeat(8) { if (state.step != OrderStep.HANDOFF) state = send(state, texts[it % 2], placed).next }
+        assertEquals(OrderStep.HANDOFF, state.step)
     }
 
     @Test
@@ -125,7 +134,7 @@ class CancelOrCorrectAtTheWrongTimeTest {
     fun `a correction at the name question is never saved as the name`() {
         val wrong = listOf(
             "na verdade são dois", "Na verdade quero três", "são dois", "são duas caixas", "aliás são três", "errei são dois", "mais uma",
-            "mais duas brahma", "melhor duas", "cancela", "cancela o pedido", "desisto",
+            "coloca mais uma", "na vdd são dois", "eram dois", "mais duas brahma", "melhor duas", "cancela", "cancela o pedido", "desisto",
         ).filter { parseOrderClientName(it) != null }
         assertEquals(emptyList<String>(), wrong)
         val asked = send(OrderConversationState(step = OrderStep.ASK_NAME, orderKey = "k"), "na verdade são dois", fx.context(customer = fx.newCustomer()))
