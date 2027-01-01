@@ -828,6 +828,9 @@ class RotationSaveDefectsTest : ShellHarness() {
                 soltar.countDown()
             }
 
+            // O fuso é a última gravação. Espera por ele primeiro: awaitCondition só avança o relógio virtual 3 s, e numa máquina
+            // lenta isso acabava antes da exclusão; sem relógio a tela não redesenha e o aviso nunca aparecia no teste.
+            awaitDb({ db.dao().settingsValue() }) { it?.timezone == "America/Manaus" }
             assertTrue(
                 "o resultado da exclusão precisa aparecer na tela recriada; tem: ${texts(rotated)}",
                 awaitCondition { texts(rotated).any { it == ERASE_COMPLETE_MESSAGE } },
