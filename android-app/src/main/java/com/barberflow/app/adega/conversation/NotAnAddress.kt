@@ -8,31 +8,35 @@ package com.barberflow.app.adega.conversation
 /** Palavra de endereço em qualquer lugar da frase: "na verdade é Rua B, 30" é a rua certa. */
 private val PLACE = Regex(
     "\\b(?:rua|r|av|avenida|travessa|tv|alameda|praca|rodovia|estrada|beco|viela|quadra|qd|servidao|condominio|cond|sitio|chacara|fazenda|" +
-        "casa|apto?|apartamento|bloco|lote|km|vila|residencial|predio|edificio|numero|n|bairro|jardim|esquina|portao|portaria|perto|frente|lado)\\b",
+        "casa|apto?|apartamento|bloco|lote|km|vila|residencial|predio|edificio|numero|n(?= \\d)|s n|bairro|jardim|esquina|portao|portaria|perto|frente|lado)\\b",
 )
 
+/** "Cancela" também é porteira: só vale quando a frase inteira desiste. As outras formas nunca são endereço. */
+private val CANCELS = Regex("\\b(?:cancelar|cancele|cancelei|desist[a-z]+)\\b")
 private val CANCELS_WHOLE = Regex(
-    "(?:(?:oi|ah|entao|nao|eu|quero|queria|prefiro|pode|vou|melhor|acho|que|moco|moca|por favor) )*(?:cancela|cancelar|cancele|cancelei|desist[a-z]+)" +
-        "(?: (?:o|a|do|da|meu|minha|esse|este|essa|isso|tudo|ai|ja|pra|para|mim|moco|moca|amigo|amiga|pedido|compra|cervejas?|bebidas?|mais|entao|obrigado|obrigada))*",
+    "(?:(?:oi|ah|entao|nao|eu|quero|queria|prefiro|pode|vou|melhor|acho|que|moco|moca|por|favor) )*cancela" +
+        "(?: (?:o|a|do|da|meu|minha|esse|este|essa|isso|tudo|ai|ja|pra|para|mim|moco|moca|amigo|amiga|pedido|compra|cervejas?|bebidas?|mais|entao|obrigado|obrigada|por|favor|gentileza))*",
 )
 private val NO_LONGER_WANTS = Regex(
-    "(?:eu )?nao (?:quero|preciso|posso|consigo|vou querer|vou|da) mais(?: (?:nao|nada|o|a|pedido|cervejas?|bebidas?|pedir|comprar|obrigado|obrigada))*",
+    "(?:eu )?(?:nao|n) (?:quero|preciso|posso|consigo|vou querer|vou|da) mais(?: (?:nao|nada|o|a|pedido|cervejas?|bebidas?|pedir|comprar|obrigado|obrigada))*",
 )
 private val NO_WHOLE = Regex("(?:eu )?nao (?:quero|vou querer)(?: nada)?(?: nao)?(?: obrigado| obrigada)?|nao vai dar|nao|deixa (?:pra|para) la|deixa quieto|esquece")
 
 private val QUESTION = Regex(
-    "^(?:(?:e|mas|oi|moco|moca) )*(?:quantos?|quantas?|qual|quais|voces?|vcs?|tem|aceitam?|pode|posso|da (?:pra|para)|como|quando|que|onde|" +
-        "demora|cade|vai demorar|entregam?|fazem|faz)\\b",
+    "^(?:(?:e|mas|oi|moco|moca) )*(?:qual|quais|voces?|vcs?|tem|aceitam?|pode(?! deixar| ser)|posso(?! receber)|da (?:pra|para)|como|que|onde|" +
+        "demora|cade|vai demorar|entregam?|fazem|faz|(?:o |a )?(?:frete|entrega|taxa|valor|preco|total))\\b|\\b(?:quantos?|quantas?|quando|que horas)\\b",
 )
 /** Pergunta clara mesmo sem a interrogação. */
-private val PRICE_QUESTION = Regex("^(?:(?:e|mas|oi|moco|moca) )*(?:quanto|qual (?:o |a |e o |e a )?(?:valor|preco|taxa|frete|total))\\b")
+private val PRICE_QUESTION = Regex("^(?:(?:e|mas|oi|moco|moca) )*(?:quanto|qual (?:o |a |e o |e a )?(?:valor|preco|taxa|frete|total)|(?:(?:vcs?|voces?) )?aceitam?|demora)\\b")
 
+private val FILLERS = setOf("nao", "ah", "opa", "ops", "oi", "eu", "desculpa", "entao", "mas")
+private val NA_VERDADE = setOf(listOf("na", "verdade"), listOf("na", "vdd"))
 private val CORRECTING = setOf("alias", "errei", "corrigindo", "melhor")
 /** Ligam a uma frase de endereço também ("São João, 45", "é 45"): sozinhas não bastam. */
 private val LINKING = setOf("sao", "eram", "seriam", "e", "eh", "era", "so")
 private val ORDERING = setOf(
     "quero", "queria", "vou", "querer", "me", "ve", "manda", "traz", "coloca", "bota", "poe", "adiciona", "acrescenta", "aumenta", "tira", "troca",
-    "faltou", "mais",
+    "faltou", "esqueci", "mais",
 )
 private val AMOUNTS = setOf("um", "uma", "dois", "duas", "tres", "quatro", "cinco", "seis", "sete", "oito", "nove", "dez", "onze", "doze")
 private val PACKS = setOf(
@@ -44,9 +48,12 @@ private val DESTINATION = setOf("pra", "pro", "para", "na", "no", "em", "ai", "a
 
 private fun onlyWords(text: String): String = plainText(text).replace('?', ' ').trim().replace(Regex(" +"), " ")
 
-/** A frase inteira desiste. "Não posso descer, deixa na portaria" e "perto da cancela" ensinam o caminho ao entregador. */
+/** O cliente desiste. "Não posso descer, deixa na portaria" e "perto da cancela" ensinam o caminho ao entregador. */
 internal fun givesUpAtAddress(text: String): Boolean =
-    onlyWords(text).let { CANCELS_WHOLE.matches(it) || NO_LONGER_WANTS.matches(it) || NO_WHOLE.matches(it) }
+    onlyWords(text).let { CANCELS.containsMatchIn(it) && !PLACE.containsMatchIn(it) && it.none(Char::isDigit) } ||
+        text.split(',', '.', ';', '!', '\n').map(::onlyWords).filter { it.isNotEmpty() }.let { parts ->
+            parts.isNotEmpty() && parts.all { CANCELS_WHOLE.matches(it) || NO_LONGER_WANTS.matches(it) || NO_WHOLE.matches(it) }
+        }
 
 /** Fala de cancelar o pedido que já fez. Só serve para avisar: quem cancela é a loja. */
 internal fun talksOfCanceling(text: String): Boolean = onlyWords(text).let { plain ->
@@ -65,8 +72,9 @@ internal fun isNotAnAddress(text: String, ctx: OrderTurnContext): Boolean {
 
 /** "Na verdade são dois", "são duas caixas", "quero 2 heineken", "me vê mais uma". */
 private fun changesTheOrder(words: List<String>, ctx: OrderTurnContext): Boolean {
-    val skip = if (words.take(2) == listOf("na", "verdade")) 2 else if (words.first() in CORRECTING) 1 else 0
-    val said = words.drop(skip)
+    val start = words.dropWhile { it in FILLERS }
+    val skip = if (start.take(2) in NA_VERDADE) 2 else if (start.firstOrNull() in CORRECTING) 1 else 0
+    val said = start.drop(skip).dropWhile { it in FILLERS }
     val verbs = said.takeWhile { it in LINKING || it in ORDERING }
     val rest = said.drop(verbs.size)
     // Número de três algarismos é o da casa; "manda pro bar tal" diz onde.
@@ -79,6 +87,8 @@ private fun changesTheOrder(words: List<String>, ctx: OrderTurnContext): Boolean
         return skip > 0 || verbs.isNotEmpty() || rest.any { it in PACKS }
     }
     if (skip == 0 && !orders && (!counts || rest.drop(1).any { it.all(Char::isDigit) })) return false
+    // "Troca a brahma por heineken": o nome sozinho já diz que é pedido.
+    if (orders && rest.any { it.length >= 4 && asksForAProduct(it, ctx) }) return true
     return asksForAProduct(rest.joinToString(" "), ctx)
 }
 

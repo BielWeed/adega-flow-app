@@ -468,19 +468,27 @@ class OrderConversationCoordinatorTest {
     fun `cancel or a correction right after the address is not part of it and is answered`() = runBlocking<Unit> {
         seedClient()
         for ((index, text) in listOf("cancelar", "na verdade são dois", "quanto fica com a entrega?").withIndex()) {
-            db.dao().deleteSessionsOfClient("c-1")
+            db.clientesDao().deleteSessionsOfClient("c-1")
             val coord = coordinator()
             advanceToAddressText(coord)
             val asked = coord.process(turn("Rua B, 45", eventId = "addr-$index"), preservePendingPrompt = true)
             assertTrue(asked.reply!!.contains("*Como você vai pagar?*"))
 
-            val said = coord.process(turn(text, eventId = "more-$index", now = baseNow + 1_000L), preservePendingPrompt = true)
+            val said = coordinator().process(turn(text, eventId = "more-$index", now = baseNow + 1_000L), preservePendingPrompt = true)
 
             val state = requireNotNull(RoomOrderSessionStore(db).load(chat)).state
             assertEquals(text, "Rua B, 45", state.address)
             assertEquals(text, OrderStep.PAYMENT, state.step)
             assertTrue("$text: ${said.reply}", said.reply.orEmpty().contains("Pix"))
             assertEquals(text, text == "cancelar", said.reply.orEmpty().contains("Ainda não fiz este pedido"))
+
+            // O resto do endereço ainda entra, e o 1 da tela nova vale na primeira vez, mesmo com o app reaberto.
+            coordinator().process(turn("portão azul", eventId = "rest-$index", now = baseNow + 2_000L), preservePendingPrompt = true)
+            markSent(requireNotNull(said.outboxId))
+            coordinator().process(turn("1", eventId = "pix-$index", now = baseNow + 3_000L), preservePendingPrompt = true)
+            val paid = requireNotNull(RoomOrderSessionStore(db).load(chat)).state
+            assertEquals(text, "Rua B, 45, portão azul", paid.address)
+            assertEquals(text, OrderStep.REVIEW, paid.step)
         }
     }
 

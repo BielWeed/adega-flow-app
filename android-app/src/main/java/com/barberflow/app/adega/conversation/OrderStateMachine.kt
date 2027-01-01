@@ -378,9 +378,13 @@ class OrderStateMachine(
     private fun orderStillStands(state: OrderConversationState, ctx: OrderTurnContext): OrderDecision.Reply {
         val weight = (if (ctx.timedOut) 0 else state.softErrorCount) + 2
         if (weight > MAX_SEARCH_WEIGHT) return loopBreaker(state, ctx)
+        // O status zera os erros contados: aqui eles ficam, senão outro robô que alterna duas frases nunca para.
         val status = handleStatus(state, ctx)
         val shown = status.reply as? OrderReply.OrderStatusReply ?: return status
-        return status.copy(next = status.next.copy(softErrorCount = weight), reply = shown.copy(askedToCancel = true))
+        return status.copy(
+            next = status.next.copy(invalidCount = if (ctx.timedOut) 0 else state.invalidCount, softErrorCount = weight),
+            reply = shown.copy(askedToCancel = true),
+        )
     }
 
     private fun handleStatus(state: OrderConversationState, ctx: OrderTurnContext): OrderDecision.Reply {
@@ -2897,7 +2901,9 @@ private val STEPS_WITHOUT_YES = setOf(
 )
 
 /** Nada montado ainda: quem fala em cancelar fala do pedido que já fez. */
-private val STEPS_BEFORE_ORDERING = setOf(OrderStep.START, OrderStep.MAIN_MENU, OrderStep.CATEGORY, OrderStep.COMPLETE)
+private val STEPS_BEFORE_ORDERING = setOf(
+    OrderStep.START, OrderStep.MAIN_MENU, OrderStep.COMPLETE, OrderStep.CATEGORY, OrderStep.PRODUCT, OrderStep.VARIANT, OrderStep.TEMPERATURE, OrderStep.QUANTITY,
+)
 
 /** Passos em que o texto do cliente pode ser um nome de produto (ou uma opção dele). */
 private val SEARCH_STEPS = setOf(

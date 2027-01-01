@@ -283,6 +283,9 @@ class OrderConversationCoordinator(
             runner.requestsAProduct(turn.clientId, turn.body, turn.now)
         if (requestOverMenu) screen = Screen.REACHED
 
+        // "Rua X, 10" e em seguida "cancelar" ou "na verdade são dois": não é endereço nem some; a máquina responde.
+        var notAddress = false
+
         // f. Prompt pendente preservado durante rajadas antes do envio. Tela que não vai mais sair segue para a máquina,
         // que a reapresenta.
         if (pendingPrompt != null && stored != null && !requestOverMenu && turn.mediaKind == MediaKind.TEXT && screen != Screen.LOST) {
@@ -303,9 +306,6 @@ class OrderConversationCoordinator(
                     unrecognizedInput = false,
                 )
             }
-
-            // "Rua X, 10" e em seguida "cancelar" ou "na verdade são dois": não é endereço nem some; a máquina responde.
-            var notAddress = false
 
             // (2) Rajada de endereço: anexa complemento ao endereço digitado somente enquanto a pergunta
             // seguinte (pagamento ou troca de casco) nascida daquele turno do endereço ainda estiver PENDING.
@@ -336,6 +336,8 @@ class OrderConversationCoordinator(
                         unrecognizedInput = false,
                     )
                 }
+                // A resposta toma o lugar da tela que não saiu, e o número dela vale.
+                state.screenOutboxId?.let { heldScreens += it }
                 screen = Screen.REACHED
             }
 
@@ -468,7 +470,8 @@ class OrderConversationCoordinator(
             outcome.step == OrderStep.HANDOFF && outboxId != null ->
                 outcome.state.copy(handoffOutboxId = outboxId, addressPromptOutboxId = null)
 
-            fromTypedAddress &&
+            // Depois de responder ao "cancelar", o "portão azul" que vier ainda é do endereço.
+            (fromTypedAddress || notAddress) &&
                 acceptsAddressBurst(outcome.state) &&
                 outboxId != null ->
                 outcome.state.copy(addressPromptOutboxId = outboxId)

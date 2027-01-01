@@ -1099,7 +1099,7 @@ internal object OrderCheckout {
             }
         }
         val choice = parseMenuNumber(input.text)
-            ?: return invalidForCurrentStep(state, ctx).explainingGivingUp(OrderStep.PAYMENT, givesUpAtAddress(input.text), ctx)
+            ?: return invalidForCurrentStep(state, ctx).explainingGivingUp(OrderStep.PAYMENT, givesUp(input.text), ctx)
         val token = state.menu.getOrNull(choice - 1) ?: return invalidForCurrentStep(state, ctx)
         val pixOnly = ctx.settings.newNumberPixFirst && ctx.isNewCustomer
         return when (token) {
