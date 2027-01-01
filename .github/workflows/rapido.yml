@@ -15,6 +15,7 @@ jobs:
       fail-fast: false
       matrix:
         codigo: [no-ar, novo]
+        teste: [velho, novo]
         lote: [1, 2, 3]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -31,19 +32,21 @@ jobs:
       - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
         with:
           cache-read-only: true
+      - run: cp -r variantes "$RUNNER_TEMP/variantes"
       - if: matrix.codigo == 'no-ar'
-        run: git checkout b26e1d68773a9d8ba80a8b34b30cd2cc22dafc38 -- android-app/src
+        run: git checkout -q --force --detach b26e1d68773a9d8ba80a8b34b30cd2cc22dafc38
+      - run: cp "$RUNNER_TEMP/variantes/giro-${{ matrix.teste }}.kt" android-app/src/test/java/com/barberflow/app/ui/RotationSaveDefectsTest.kt
       - name: Repete
         run: |
           chmod +x gradlew
           if [ "${{ matrix.lote }}" != "1" ]; then for i in 1 2 3 4 5 6; do (yes > /dev/null &) ; done; fi
           ok=0; ruim=0
           for i in $(seq 1 25); do
-            if ./gradlew --no-daemon :android-app:testDebugUnitTest --rerun --tests 'com.barberflow.app.ui.RotationSaveDefectsTest.rotating while erasing all data*' > saida.txt 2>&1; then ok=$((ok+1)); else ruim=$((ruim+1)); grep -E "FAILED|AssertionError|e: |went wrong" saida.txt | head -5; python3 -c "
+            if ./gradlew --no-daemon :android-app:testDebugUnitTest --rerun --tests 'com.barberflow.app.ui.RotationSaveDefectsTest.rotating while erasing all data*' > saida.txt 2>&1; then ok=$((ok+1)); else ruim=$((ruim+1)); grep -E "DIAG|AssertionError|^e: |went wrong" saida.txt | head -5; python3 -c "
           import glob,re
           for f in glob.glob('android-app/build/test-results/testDebugUnitTest/*.xml'):
               t=open(f,encoding='utf8').read(); m=re.search('<failure message=.(.{0,120})',t,re.S); print('RES detalhe', m and m.group(1))
           "; fi
-            echo "RES $i ok=$ok ruim=$ruim"
+            echo "RES ${{ matrix.codigo }} ${{ matrix.teste }} $i ok=$ok ruim=$ruim"
             [ $SECONDS -gt 2100 ] && break || true
           done
