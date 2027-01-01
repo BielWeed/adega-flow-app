@@ -30,7 +30,7 @@ class CancelOrCorrectAtTheWrongTimeTest {
     private val givingUp = listOf(
         "cancelar", "Cancela", "quero cancelar", "cancela o pedido", "pode cancelar por favor", "desisto", "não quero mais", "não quero mais nada não",
         "deixa pra lá", "esquece", "não", "preciso cancelar", "gostaria de cancelar", "não quero mais, pode cancelar", "cancela, não quero mais",
-        "favor cancelar", "cancela por gentileza", "como faço pra cancelar", "n quero mais",
+        "favor cancelar", "cancela por gentileza", "como faço pra cancelar", "n quero mais", "cancelar pedido 14",
     )
     private val corrections = listOf(
         "na verdade são dois", "na verdade quero 3", "são duas", "aliás, são 2 brahma", "quero 2 heineken", "coloca mais uma brahma",
@@ -45,6 +45,8 @@ class CancelOrCorrectAtTheWrongTimeTest {
         "na verdade é Rua B, 30", "na verdade é 45", "Pode ser na Rua A, 10?", "Manda pro Bar Brahma, 450", "Chácara Brahma, 45", "Centro comercial, loja 4",
         "Avenida Brasil, 2", "Quadra 3, lote 8", "Rua das Flores 120, não tem campainha", "Jardim Original 77", "Pode deixar com o porteiro?", "Pode ser na Rua das Flores?",
         "não tem campainha", "melhor deixar com o vizinho", "45 fundos", "errei, é 12", "Sete de Setembro 45", "Posso receber no Bar do Zé, 45?",
+        "Quero receber no Bar Brahma, 45", "Vou esperar no Bar Brahma", "me encontra no depósito de gelo", "esqueci, é 45", "faltou, é 45",
+        "Demora um pouco pra atender, sou idosa", "Demora pra descer, espera na portaria", "aceita encomenda na recepção",
     )
 
     @Test

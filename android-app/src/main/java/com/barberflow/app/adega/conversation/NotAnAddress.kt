@@ -27,7 +27,7 @@ private val QUESTION = Regex(
         "demora|cade|vai demorar|entregam?|fazem|faz|(?:o |a )?(?:frete|entrega|taxa|valor|preco|total))\\b|\\b(?:quantos?|quantas?|quando|que horas)\\b",
 )
 /** Pergunta clara mesmo sem a interrogação. */
-private val PRICE_QUESTION = Regex("^(?:(?:e|mas|oi|moco|moca) )*(?:quanto|qual (?:o |a |e o |e a )?(?:valor|preco|taxa|frete|total)|(?:(?:vcs?|voces?) )?aceitam?|demora)\\b")
+private val PRICE_QUESTION = Regex("^(?:(?:e|mas|oi|moco|moca) )*(?:quanto|qual (?:o |a |e o |e a )?(?:valor|preco|taxa|frete|total)|(?:(?:vcs?|voces?) )?aceitam? (?:pix|cartao|credito|debito|dinheiro)|demora muito)\\b")
 
 private val FILLERS = setOf("nao", "ah", "opa", "ops", "oi", "eu", "desculpa", "entao", "mas")
 private val NA_VERDADE = setOf(listOf("na", "verdade"), listOf("na", "vdd"))
@@ -38,6 +38,8 @@ private val ORDERING = setOf(
     "quero", "queria", "vou", "querer", "me", "ve", "manda", "traz", "coloca", "bota", "poe", "adiciona", "acrescenta", "aumenta", "tira", "troca",
     "faltou", "esqueci", "mais",
 )
+/** Mexem no pedido, nunca dizem onde entregar. "Quero receber no Bar Brahma" diz onde. */
+private val CHANGING = setOf("coloca", "bota", "poe", "adiciona", "acrescenta", "aumenta", "tira", "troca", "faltou", "esqueci")
 private val AMOUNTS = setOf("um", "uma", "dois", "duas", "tres", "quatro", "cinco", "seis", "sete", "oito", "nove", "dez", "onze", "doze")
 private val PACKS = setOf(
     "lata", "latas", "latinha", "latinhas", "latao", "latoes", "fardo", "fardos", "caixa", "caixas", "caixinha", "caixinhas", "unidade", "unidades",
@@ -50,7 +52,7 @@ private fun onlyWords(text: String): String = plainText(text).replace('?', ' ').
 
 /** O cliente desiste. "Não posso descer, deixa na portaria" e "perto da cancela" ensinam o caminho ao entregador. */
 internal fun givesUpAtAddress(text: String): Boolean =
-    onlyWords(text).let { CANCELS.containsMatchIn(it) && !PLACE.containsMatchIn(it) && it.none(Char::isDigit) } ||
+    onlyWords(text).let { CANCELS.containsMatchIn(it) && !PLACE.containsMatchIn(it) } ||
         text.split(',', '.', ';', '!', '\n').map(::onlyWords).filter { it.isNotEmpty() }.let { parts ->
             parts.isNotEmpty() && parts.all { CANCELS_WHOLE.matches(it) || NO_LONGER_WANTS.matches(it) || NO_WHOLE.matches(it) }
         }
@@ -82,13 +84,14 @@ private fun changesTheOrder(words: List<String>, ctx: OrderTurnContext): Boolean
     val counts = rest.first().isAmount()
     val orders = verbs.any { it in ORDERING }
     if (counts && rest.all { it.isAmount() || it in PACKS || it in BESIDE_AMOUNT }) {
-        // "É 45" pode ser a casa; "são dois" e "quero 3", não.
-        if (rest.all { it.all(Char::isDigit) }) return orders || "sao" in verbs || "eram" in verbs
+        // "É 45" e "esqueci, é 45" podem ser a casa; "são 2" e "quero 3", não.
+        if (rest.all { it.all(Char::isDigit) }) return verbs.any { it in ORDERING && it != "esqueci" && it != "faltou" } || "sao" in verbs || "eram" in verbs
         return skip > 0 || verbs.isNotEmpty() || rest.any { it in PACKS }
     }
     if (skip == 0 && !orders && (!counts || rest.drop(1).any { it.all(Char::isDigit) })) return false
     // "Troca a brahma por heineken": o nome sozinho já diz que é pedido.
-    if (orders && rest.any { it.length >= 4 && asksForAProduct(it, ctx) }) return true
+    val tellsWhere = rest.any { it in DESTINATION } && verbs.none { it in CHANGING }
+    if (orders && !tellsWhere && rest.any { it.length >= 4 && asksForAProduct(it, ctx) }) return true
     return asksForAProduct(rest.joinToString(" "), ctx)
 }
 
