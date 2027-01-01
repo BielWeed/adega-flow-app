@@ -62,10 +62,10 @@ confere "ainda nao bloqueou" "$(sql 'select count(*) from messaging_bindings whe
 toca "Bloquear"; foto 7-bloqueada; sh am force-stop $P; sleep 2
 confere "bloqueou so ela" "$(sql 'select conversationId from messaging_bindings where blocked = 1 order by conversationId' | tr '\n' ' ')" "wa:ens-b1 wa:ens-b3 "
 echo "== conversa com o robo de teste, loja aberta (20h30 em Sao Paulo)"
-sh settings put global auto_time 0; sh date 123023302026 > /dev/null
+sh settings put global auto_time 0; sh date 010223302027 > /dev/null
 fala() { toca "Digite sua mensagem"; sh input text "$1"; sleep 2; sh input keyevent 4; sleep 2; toca "Enviar"; sleep 3; }
 abre 12; toca "Adega"; for i in 1 2 3 4 5 6; do sh input swipe 540 1700 540 500 300; sleep 1; done
-toca "Testar o robô"; fala Oi; tem "robo cumprimenta" "te chamar"; fala Lucas; fala 1; foto 5-robo-menu
+toca "Testar o robô"; fala Oi; tem "robo cumprimenta" "te chamar"; fala "sao%sdois"; foto 5-nome-errado; tem "sao dois nao virou nome" "não peguei seu nome"; fala Lucas; tem "nome certo" "Prazer, Lucas"; fala 1; foto 5-robo-menu
 fala "heineken%s0,0"; foto 6-robo-busca; tem "robo procura 0,0" "Heineken"; textos | head -40
 confere "travamentos" "$(a logcat -d -b crash | grep -c "$P")" 0
 confere "congelamentos" "$(a logcat -d | grep -c "ANR in $P")" 0
