@@ -391,6 +391,8 @@ sealed interface OrderReply {
          */
         val menuShortcuts: Boolean = false,
         val isPickup: Boolean = false,
+        /** O cliente falou em cancelar: antes do andamento, diz que o pedido continua valendo e como falar com a loja. */
+        val askedToCancel: Boolean = false,
     ) : OrderReply
 
     /** Resposta ao comando STATUS sem pedido em andamento (`order_status_none`). */
@@ -443,7 +445,7 @@ sealed interface OrderReply {
     data class HandoffHuman(val storeName: String) : OrderReply
 
     /**
-     * Entrada inválida nos erros 1 e 2 reapresentando as opções do passo (`invalid_input`). [givingUp]: no resumo, o cliente parece
+     * Entrada inválida nos erros 1 e 2 reapresentando as opções do passo (`invalid_input`). [givingUp]: no resumo, no pagamento ou no endereço, o cliente parece
      * desistir ("cancelar"): diz que nada foi pedido e como sair, em vez de só mostrar "1 Confirmar pedido". [hasOpenOrder]: ele pode
      * estar falando de um pedido já feito, que só a loja cancela.
      */

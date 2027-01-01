@@ -388,7 +388,7 @@ class OrderReplyFormatter(private val withEmojis: Boolean, catalog: CatalogSnaps
             else -> joinBlocks(smallTalkText(reply.kind), format(reply.inner))
         }
 
-        is OrderReply.OrderStatusReply -> formatOrderStatus(reply)
+        is OrderReply.OrderStatusReply -> if (reply.askedToCancel) joinBlocks(stillStands(reply), formatOrderStatus(reply)) else formatOrderStatus(reply)
 
         OrderReply.OrderStatusNone -> joinBlocks(
             "${prefix("🔎 ")}Não achei nenhum pedido seu em andamento.",
@@ -919,6 +919,12 @@ class OrderReplyFormatter(private val withEmojis: Boolean, catalog: CatalogSnaps
             else -> format(next)
         }
         return joinBlocks(header, nextBody)
+    }
+
+    private fun stillStands(reply: OrderReply.OrderStatusReply): String {
+        val orders = if (reply.others.isEmpty()) "Seu pedido *#${reply.orderNumber}* continua valendo." else "Seus pedidos continuam valendo."
+        val number = if (reply.menuShortcuts) "responda *4* ou " else ""
+        return "${prefix("📦 ")}$orders\n${prefix("💬 ")}Para cancelar, ${number}escreva *atendente*."
     }
 
     private fun formatOrderStatus(reply: OrderReply.OrderStatusReply): String {

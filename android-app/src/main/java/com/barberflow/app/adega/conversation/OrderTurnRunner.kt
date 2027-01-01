@@ -74,7 +74,7 @@ data class OrderTurnOutcome(
     val menuRebuilt: Boolean = false,
     /** A resposta traz o que o cliente precisa para responder o passo que ficou (ver `showsWhatToAnswer`). */
     val showsWhatToAnswer: Boolean = false,
-    /** O STATUS com pedidos escondidos manda responder "4" para falar com a loja. */
+    /** O STATUS com pedidos escondidos, ou o aviso a quem quer cancelar, manda responder "4" para falar com a loja. */
     val suggestsStoreNumber: Boolean = false,
     /** O turno levou a conversa ao atendimento da loja a pedido do cliente (efeito `MarkAttention(HUMAN)`). */
     val humanRequested: Boolean = false,
@@ -122,6 +122,10 @@ class OrderTurnRunner(
         text,
         buildContext(clientId, OrderStep.MAIN_MENU, now, withEmojis = false, timedOut = false, reviewUndelivered = false),
     )
+
+    /** [isNotAnAddress] com o cardápio de agora. */
+    internal suspend fun cannotBeAddress(clientId: String, state: OrderConversationState, text: String, now: Long): Boolean =
+        isNotAnAddress(text, buildContext(clientId, state.step, now, withEmojis = false, timedOut = false, reviewUndelivered = false))
 
     suspend fun run(
         conversationId: String,
@@ -265,7 +269,7 @@ class OrderTurnRunner(
             closedNoticeIssued = replyDecision.closedNoticeIssued && !erased,
             menuRebuilt = replyDecision.menuRebuilt && !erased,
             showsWhatToAnswer = finalReply?.showsWhatToAnswer(finalState.step) == true,
-            suggestsStoreNumber = (finalReply as? OrderReply.OrderStatusReply)?.let { it.hiddenCount > 0 && it.menuShortcuts } == true,
+            suggestsStoreNumber = (finalReply as? OrderReply.OrderStatusReply)?.let { (it.hiddenCount > 0 || it.askedToCancel) && it.menuShortcuts } == true,
             humanRequested = replyDecision.effects.any { it is OrderEffect.MarkAttention && it.reason == AttentionReason.HUMAN },
             robotGaveUp = replyDecision.effects.any { it is OrderEffect.MarkAttention && it.reason == AttentionReason.LOOP },
             createdOrderId = createdOrderId,

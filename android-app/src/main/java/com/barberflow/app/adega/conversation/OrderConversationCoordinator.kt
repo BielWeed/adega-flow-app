@@ -304,6 +304,9 @@ class OrderConversationCoordinator(
                 )
             }
 
+            // "Rua X, 10" e em seguida "cancelar" ou "na verdade são dois": não é endereço nem some; a máquina responde.
+            var notAddress = false
+
             // (2) Rajada de endereço: anexa complemento ao endereço digitado somente enquanto a pergunta
             // seguinte (pagamento ou troca de casco) nascida daquele turno do endereço ainda estiver PENDING.
             if (acceptsAddressBurst(state) &&
@@ -314,7 +317,9 @@ class OrderConversationCoordinator(
                     .replace(SEARCH_WHITESPACE, " ")
                     .trimUnicodeSpaces()
                 // "Rua X, 10" e em seguida "obrigado": não faz parte do endereço.
-                if (addition.isNotEmpty() && !isSmallTalk(addition)) {
+                val belongs = addition.isNotEmpty() && !isSmallTalk(addition)
+                notAddress = belongs && runner.cannotBeAddress(turn.clientId, state, addition, turn.now)
+                if (belongs && !notAddress) {
                     val mergedAddress = takeCodePointsSafe("${state.address}, $addition", OrderRules.MAX_TEXT_CHARS)
                     runner.saveSession(
                         conversationId = turn.conversationId,
@@ -323,17 +328,20 @@ class OrderConversationCoordinator(
                         now = turn.now,
                     )
                 }
-                return@withTransaction InboundTurnResult(
-                    duplicate = false,
-                    reply = null,
-                    outboxId = pendingPrompt.id,
-                    unrecognizedInput = false,
-                )
+                if (!notAddress) {
+                    return@withTransaction InboundTurnResult(
+                        duplicate = false,
+                        reply = null,
+                        outboxId = pendingPrompt.id,
+                        unrecognizedInput = false,
+                    )
+                }
+                screen = Screen.REACHED
             }
 
             // (2-bis) A tela deste passo ainda está na fila, de um lote anterior (ou foi reapresentada): o que o cliente
             // mandou responde a tela velha. Não escolhe nem grava nada, e a MESMA linha é entregue agora.
-            if (screen == Screen.QUEUED && state.step.answersAScreen() && !isGlobalCommand(normalized, turn.body)) {
+            if (!notAddress && screen == Screen.QUEUED && state.step.answersAScreen() && !isGlobalCommand(normalized, turn.body)) {
                 return@withTransaction InboundTurnResult(
                     duplicate = false,
                     reply = null,
@@ -344,7 +352,7 @@ class OrderConversationCoordinator(
 
             // (3) Entrada de texto não efetiva para o passo atual (incluindo opções numéricas de
             // ASK_AGE_18 e REVIEW enquanto o prompt ainda não saiu): mantém o prompt pendente sem contar erro.
-            if (!isEffectiveInputForStep(state, turn.body, normalized)) {
+            if (!notAddress && !isEffectiveInputForStep(state, turn.body, normalized)) {
                 return@withTransaction InboundTurnResult(
                     duplicate = false,
                     reply = null,

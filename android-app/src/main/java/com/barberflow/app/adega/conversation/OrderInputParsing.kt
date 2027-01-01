@@ -132,6 +132,7 @@ private val NOT_A_NAME_START = Regex(
         "manda (?:um|uma|dois|duas|o|a|ai|pra|cardapio)|mandar|vou|traz|trazer|comprar|pegar|buscar|retirar|posso|" +
         "estou|estao|entregam|entregar|faz|fazem|vende|vendem|passa|passam|fica|ficam|ainda|ate|deixa|espera|voces?|vcs?|" +
         "quanto|qual|quando|onde|que|como|aceitam?|precos?|valor|valores|endereco|localizacao|atendimento|cartao|debito|credito|chave pix|dinheiro|troco|frete|taxa|delivery|avenida|bairro|" +
+        "na verdade|alias|errei|corrigindo|(?:sao|mais|melhor) (?:um|uma|dois|duas|tres|quatro|cinco|seis|dez)|cancela|cancele|cancelei|desisto|desisti|" +
         "abre|abrem|funciona|desculpa|esqueci|eae|fala (?:ai|mano|irmao|chefe|parceiro|amigo|meu)|(?:amigo|amiga|chefe|patrao|moco) \\S+|alguem|alo|" +
         "salve|tudo|beleza|blz|vlw|oi{2,}|opa{2,}|k{3,}|ta)\\b",
 )

@@ -235,6 +235,7 @@ class RobotTextNeverLooksLikeMediaTest {
                     deliveredAt = if (status == OrderStatus.DELIVERED) "21:40" else null,
                     menuHint = true,
                     menuShortcuts = true,
+                    askedToCancel = status.isOpen,
                 ),
             )
         }

@@ -204,6 +204,11 @@ class OrderStateMachine(
             return handoffHuman(state, ctx)
         }
 
+        // 4-bis. "Quero cancelar" sem nada sendo montado fala do pedido já feito: o robô não cancela, e ele sai para entrega se ninguém avisar.
+        if (isText && live.step in STEPS_BEFORE_ORDERING && live.cart.isEmpty() && cancelsPlacedOrder(input.text, ctx)) {
+            return orderStillStands(live, ctx)
+        }
+
         // 5. Mídia (localização, comprovante Pix, áudio/foto/figurinha/outros).
         if (!isText) {
             return handleMedia(live, input.mediaKind, ctx)
@@ -315,8 +320,9 @@ class OrderStateMachine(
             state
         }
 
-    /** Tirado o cumprimento, a mensagem pede um produto do cardápio? */
+    /** Tirado o cumprimento, a mensagem pede um produto do cardápio (ou quer cancelar o pedido já feito)? */
     internal fun requestsAProduct(text: String, ctx: OrderTurnContext): Boolean {
+        if (cancelsPlacedOrder(text, ctx)) return true
         val talk = splitSmallTalk(text, registeredNames(ctx))
         return !talk.isAll() && asksForAProduct(withoutGreeting(OrderInput(text), talk).text, ctx)
     }
@@ -363,6 +369,18 @@ class OrderStateMachine(
         }
         if (weight > MAX_SEARCH_WEIGHT) return loopBreaker(state, ctx)
         return closed.copy(next = closed.next.copy(invalidCount = state.invalidCount, softErrorCount = weight))
+    }
+
+    private fun cancelsPlacedOrder(text: String, ctx: OrderTurnContext): Boolean =
+        latestOpenOrder(ctx.openOrders) != null && talksOfCanceling(text)
+
+    /** O andamento do pedido, com o aviso de que ele continua valendo. Pesa como conversa curta: outro robô que repete isso também para. */
+    private fun orderStillStands(state: OrderConversationState, ctx: OrderTurnContext): OrderDecision.Reply {
+        val weight = (if (ctx.timedOut) 0 else state.softErrorCount) + 2
+        if (weight > MAX_SEARCH_WEIGHT) return loopBreaker(state, ctx)
+        val status = handleStatus(state, ctx)
+        val shown = status.reply as? OrderReply.OrderStatusReply ?: return status
+        return status.copy(next = status.next.copy(softErrorCount = weight), reply = shown.copy(askedToCancel = true))
     }
 
     private fun handleStatus(state: OrderConversationState, ctx: OrderTurnContext): OrderDecision.Reply {
@@ -2877,6 +2895,9 @@ private val STEPS_BESIDE_THE_CART = setOf(OrderStep.CATEGORY, OrderStep.PRODUCT,
 private val STEPS_WITHOUT_YES = setOf(
     OrderStep.ASK_NAME, OrderStep.MAIN_MENU, OrderStep.CATEGORY, OrderStep.CART, OrderStep.ADDRESS_TEXT, OrderStep.ADDRESS_LOCATION_COMPLEMENT,
 )
+
+/** Nada montado ainda: quem fala em cancelar fala do pedido que já fez. */
+private val STEPS_BEFORE_ORDERING = setOf(OrderStep.START, OrderStep.MAIN_MENU, OrderStep.CATEGORY, OrderStep.COMPLETE)
 
 /** Passos em que o texto do cliente pode ser um nome de produto (ou uma opção dele). */
 private val SEARCH_STEPS = setOf(

@@ -21,7 +21,7 @@ private val ACCENT = Regex("\\p{Mn}+")
 /** Pontuação e emoji não contam ("✅ Finalizar pedido"); a interrogação fica: "fechar?" é pergunta. */
 private val MARK = Regex("[^\\p{L}\\p{N}?]+")
 
-private fun plainText(text: String): String =
+internal fun plainText(text: String): String =
     MARK.replace(ACCENT.replace(Normalizer.normalize(text.lowercase(Locale.ROOT), Normalizer.Form.NFD), ""), " ")
         .trim().removeSuffix(" por favor")
 
