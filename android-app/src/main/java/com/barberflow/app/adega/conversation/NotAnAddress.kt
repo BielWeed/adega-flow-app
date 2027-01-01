@@ -91,6 +91,7 @@ private fun changesTheOrder(words: List<String>, ctx: OrderTurnContext): Boolean
     if (skip == 0 && !orders && (!counts || rest.drop(1).any { it.all(Char::isDigit) })) return false
     // "Troca a brahma por heineken": o nome sozinho já diz que é pedido.
     val tellsWhere = rest.any { it in DESTINATION } && verbs.none { it in CHANGING }
+    if (tellsWhere && !counts) return false
     if (orders && !tellsWhere && rest.any { it.length >= 4 && asksForAProduct(it, ctx) }) return true
     return asksForAProduct(rest.joinToString(" "), ctx)
 }
