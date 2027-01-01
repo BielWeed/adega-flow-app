@@ -2,7 +2,7 @@ name: Teste rapido do motor
 
 on:
   push:
-    branches: [teste-rapido-0101]
+    branches: [repete-giro-0101]
 
 permissions:
   contents: read
@@ -10,11 +10,12 @@ permissions:
 jobs:
   motor:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        codigo: [antes, depois]
+        codigo: [no-ar, novo]
+        lote: [1, 2, 3]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -30,18 +31,19 @@ jobs:
       - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
         with:
           cache-read-only: true
-      - if: matrix.codigo == 'antes'
-        run: git checkout 9563fd69338368f78655e0e4b526f50949979487 -- android-app/src/main
-      - name: Testes
+      - if: matrix.codigo == 'no-ar'
+        run: git checkout b26e1d68773a9d8ba80a8b34b30cd2cc22dafc38 -- android-app/src
+      - name: Repete
         run: |
           chmod +x gradlew
-          ./gradlew --no-daemon :android-app:testDebugUnitTest --tests 'com.barberflow.app.messaging.CanceladoDuranteAGravacaoTest' --tests 'com.barberflow.app.messaging.RespostaPresaNoEnvioTest' --tests 'com.barberflow.app.contatos.ContatosImportacaoTest' --tests 'com.barberflow.app.messaging.StoreRequestFullSendPathTest' --tests 'com.barberflow.app.messaging.OperationalNotificationParserTest' --tests 'com.barberflow.app.messaging.OperationalAndroidAdapterTest'
-      - if: always()
-        run: |
-          python3 - <<'PY'
-          import glob, xml.etree.ElementTree as E
+          if [ "${{ matrix.lote }}" != "1" ]; then for i in 1 2 3 4 5 6; do (yes > /dev/null &) ; done; fi
+          ok=0; ruim=0
+          for i in $(seq 1 25); do
+            if ./gradlew --no-daemon :android-app:testDebugUnitTest --rerun --tests 'com.barberflow.app.ui.RotationSaveDefectsTest.rotating while erasing all data*' > saida.txt 2>&1; then ok=$((ok+1)); else ruim=$((ruim+1)); grep -E "FAILED|AssertionError|e: |went wrong" saida.txt | head -5; python3 -c "
+          import glob,re
           for f in glob.glob('android-app/build/test-results/testDebugUnitTest/*.xml'):
-              for c in E.parse(f).getroot().iter('testcase'):
-                  x = c.find('failure')
-                  print('RES', 'FALHOU' if x is not None else 'ok', c.get('name'), '|', (x.get('message') or '')[:300].replace(chr(10), ' ') if x is not None else '')
-          PY
+              t=open(f,encoding='utf8').read(); m=re.search('<failure message=.(.{0,120})',t,re.S); print('RES detalhe', m and m.group(1))
+          "; fi
+            echo "RES $i ok=$ok ruim=$ruim"
+            [ $SECONDS -gt 2100 ] && break || true
+          done
