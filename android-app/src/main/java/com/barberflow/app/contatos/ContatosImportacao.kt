@@ -17,6 +17,7 @@ import com.barberflow.app.data.DataMaintenanceLock
 import com.barberflow.app.data.InboundEventEntity
 import com.barberflow.app.data.MessagingBindingEntity
 import com.barberflow.app.data.OutboxEntity
+import com.barberflow.app.messaging.runCommittedTransaction
 import java.util.UUID
 import java.util.concurrent.CancellationException
 import java.util.concurrent.atomic.AtomicInteger
@@ -304,22 +305,24 @@ internal class ContatosImportacao(
             val gravacao = Gravacao(escolhas, lidos.contatos, lidos.truncado, agora())
             // Mesma exclusão do robô: com restaurar cópia ou apagar dados em andamento nada se grava, e a manutenção que chegar
             // no meio espera esta transação acabar. Uma que JÁ terminou depois do toque também aborta: a transação volta atrás.
-            val recibo = DataMaintenanceLock.withProcessingIfIdle {
-                db.withTransaction {
-                    check(ManutencoesTerminadas.contar() == manutencoesNoToque) { "os dados foram trocados depois do toque" }
-                    gravacao.executar()
+            var valeu = false
+            val recibo = try {
+                DataMaintenanceLock.withProcessingIfIdle {
+                    db.runCommittedTransaction<ReciboImportacao>(needsPostCommit = { true }, postCommit = { valeu = true }) {
+                        check(ManutencoesTerminadas.contar() == manutencoesNoToque) { "os dados foram trocados depois do toque" }
+                        gravacao.executar()
+                    }
+                }
+            } finally {
+                // O commit já valeu: os avisos externos saem (fora da trava) mesmo se a tela fechou durante a gravação.
+                if (valeu) {
+                    withContext(NonCancellable) {
+                        avisarOCelular(gravacao.avisos)
+                        avisarConfirmacoesCanceladas(gravacao.confirmacoesCanceladas)
+                    }
                 }
             }
-            if (recibo == null) {
-                ResultadoGravacao.Falhou
-            } else {
-                // O commit já valeu: os avisos externos precisam concluir mesmo se a tela fechar logo em seguida.
-                withContext(NonCancellable) {
-                    avisarOCelular(gravacao.avisos)
-                    avisarConfirmacoesCanceladas(gravacao.confirmacoesCanceladas)
-                }
-                ResultadoGravacao.Gravado(recibo)
-            }
+            if (recibo == null) ResultadoGravacao.Falhou else ResultadoGravacao.Gravado(recibo)
         } catch (cancelado: CancellationException) {
             throw cancelado
         } catch (_: RuntimeException) {

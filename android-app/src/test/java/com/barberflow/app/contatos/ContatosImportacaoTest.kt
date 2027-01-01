@@ -3,6 +3,7 @@ package com.barberflow.app.contatos
 import android.content.Context
 import android.provider.ContactsContract.CommonDataKinds.Phone
 import androidx.room.Room
+import androidx.room.withTransaction
 import androidx.test.core.app.ApplicationProvider
 import com.barberflow.app.adega.data.RoomCustomerRepository
 import com.barberflow.app.clientesconversas.ClientesAcoes
@@ -31,9 +32,13 @@ import com.barberflow.app.messaging.seedAdegaCatalog
 import com.barberflow.app.testOrderEntity
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -282,6 +287,54 @@ class ContatosImportacaoTest {
         assertTrue("Carlos Mendes" !in efeito.saem)
         assertNotNull(clientePorNome("Carlos Mendes"))
         assertEquals(1, runBlocking { clientes.orderRowCount(carlosId) })
+    }
+
+    // ------------------------------------------------------------------ a tela fechada no meio da gravação
+
+    /** Importa o elenco e fecha a tela (segurando o fio do banco) no primeiro comando SQL em que [fechaEm] der verdadeiro. */
+    private fun importarFechandoATela(fechaEm: (sql: String, args: List<Any?>) -> Boolean) {
+        db.close()
+        val tela = CoroutineScope(Job() + Dispatchers.IO)
+        var armado = false
+        var fechou = false
+        db = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext<Context>(), AppDatabase::class.java)
+            .setQueryCallback({ sql, args ->
+                if (armado && !fechou && db.inTransaction() && fechaEm(sql, args)) {
+                    fechou = true
+                    tela.cancel()
+                    Thread.sleep(300)
+                }
+            }, { it.run() })
+            .build()
+        importacao = novaImportacao()
+        semearElenco()
+        val escolhas = daTela(elenco, cliqueCliente(carlos), cliqueCliente(diego), cliqueBloquear(gelo), cliqueBloquear(mae))
+        runBlocking {
+            armado = true
+            tela.launch { importacao.gravar(escolhas) }.join()
+            armado = false
+            // Sem o conserto a transação solta termina depois: esta entra na fila do banco atrás dela.
+            db.withTransaction { }
+        }
+        assertTrue("a tela precisa fechar dentro da gravação", fechou)
+    }
+
+    @Test
+    fun `tela fechada no fim da gravacao ainda tira o aviso do celular`() {
+        // O marcador da Mãe é a última gravação: depois dele não há transação interna que veja o cancelamento e desfaça tudo.
+        importarFechandoATela { sql, args -> sql.startsWith("INSERT") && "Mãe" in args }
+
+        assertTrue("a importação foi gravada", runBlocking { dao.messagingBinding("wa:gelo") }!!.blocked)
+        assertEquals(listOf("wa:gelo"), avisos)
+    }
+
+    @Test
+    fun `tela fechada antes de gravar tudo desfaz e nao mexe no aviso do celular`() {
+        importarFechandoATela { sql, args -> sql.startsWith("INSERT") && "Carlos Mendes" in args }
+
+        assertFalse("nada foi gravado", runBlocking { dao.messagingBinding("wa:gelo") }!!.blocked)
+        assertNull(clientePorNome("Carlos Mendes"))
+        assertTrue(avisos.isEmpty())
     }
 
     // ------------------------------------------------------------------ o caso do desenho
