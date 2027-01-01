@@ -291,18 +291,22 @@ class ContatosImportacaoTest {
 
     // ------------------------------------------------------------------ a tela fechada no meio da gravação
 
-    /** Importa o elenco e fecha a tela (segurando o fio do banco) no primeiro comando SQL em que [fechaEm] der verdadeiro. */
-    private fun importarFechandoATela(fechaEm: (sql: String, args: List<Any?>) -> Boolean) {
+    /**
+     * Importa o elenco e fecha a tela (segurando o fio do banco) ao gravar o marcador da Mãe, a última escolha: o Gelo já foi
+     * bloqueado e o aviso dele já está separado para sair. Com [falha], essa gravação dá erro e a transação volta atrás.
+     */
+    private fun importarFechandoATela(falha: Boolean) {
         db.close()
         val tela = CoroutineScope(Job() + Dispatchers.IO)
         var armado = false
         var fechou = false
         db = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext<Context>(), AppDatabase::class.java)
             .setQueryCallback({ sql, args ->
-                if (armado && !fechou && db.inTransaction() && fechaEm(sql, args)) {
+                if (armado && !fechou && db.inTransaction() && sql.startsWith("INSERT") && "Mãe" in args) {
                     fechou = true
                     tela.cancel()
                     Thread.sleep(300)
+                    check(!falha) { "falha de teste ao gravar" }
                 }
             }, { it.run() })
             .build()
@@ -321,16 +325,15 @@ class ContatosImportacaoTest {
 
     @Test
     fun `tela fechada no fim da gravacao ainda tira o aviso do celular`() {
-        // O marcador da Mãe é a última gravação: depois dele não há transação interna que veja o cancelamento e desfaça tudo.
-        importarFechandoATela { sql, args -> sql.startsWith("INSERT") && "Mãe" in args }
+        importarFechandoATela(falha = false)
 
         assertTrue("a importação foi gravada", runBlocking { dao.messagingBinding("wa:gelo") }!!.blocked)
         assertEquals(listOf("wa:gelo"), avisos)
     }
 
     @Test
-    fun `tela fechada antes de gravar tudo desfaz e nao mexe no aviso do celular`() {
-        importarFechandoATela { sql, args -> sql.startsWith("INSERT") && "Carlos Mendes" in args }
+    fun `tela fechada com a gravacao desfeita nao mexe no aviso do celular`() {
+        importarFechandoATela(falha = true)
 
         assertFalse("nada foi gravado", runBlocking { dao.messagingBinding("wa:gelo") }!!.blocked)
         assertNull(clientePorNome("Carlos Mendes"))
