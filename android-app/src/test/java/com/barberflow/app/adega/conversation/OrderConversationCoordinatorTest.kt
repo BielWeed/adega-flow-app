@@ -464,6 +464,47 @@ class OrderConversationCoordinatorTest {
         assertEquals("Rua B, 45, portão azul", requireNotNull(RoomOrderSessionStore(db).load(chat)).state.address)
     }
 
+    @Test
+    fun `cancel or a correction right after the address is not part of it and is answered`() = runBlocking<Unit> {
+        seedClient()
+        for ((index, text) in listOf("cancelar", "na verdade são dois", "quanto fica com a entrega?").withIndex()) {
+            db.dao().deleteSessionsOfClient("c-1")
+            val coord = coordinator()
+            advanceToAddressText(coord)
+            val asked = coord.process(turn("Rua B, 45", eventId = "addr-$index"), preservePendingPrompt = true)
+            assertTrue(asked.reply!!.contains("*Como você vai pagar?*"))
+
+            val said = coord.process(turn(text, eventId = "more-$index", now = baseNow + 1_000L), preservePendingPrompt = true)
+
+            val state = requireNotNull(RoomOrderSessionStore(db).load(chat)).state
+            assertEquals(text, "Rua B, 45", state.address)
+            assertEquals(text, OrderStep.PAYMENT, state.step)
+            assertTrue("$text: ${said.reply}", said.reply.orEmpty().contains("Pix"))
+            assertEquals(text, text == "cancelar", said.reply.orEmpty().contains("Ainda não fiz este pedido"))
+        }
+    }
+
+    /** "Oi" e logo "quero cancelar", com o pedido já feito: o menu que ainda não saiu não pode engolir o aviso. */
+    @Test
+    fun `quero cancelar right after oi is answered with the order that still stands`() = runBlocking<Unit> {
+        seedClient()
+        val coord = coordinator()
+        advanceToAddressText(coord)
+        coord.process(turn("Rua B, 45"), preservePendingPrompt = false)
+        markSent(requireNotNull(coord.process(turn("1"), preservePendingPrompt = false).outboxId))
+        val confirmed = coord.process(turn("1"), preservePendingPrompt = false)
+        assertTrue(confirmed.reply!!.contains("Pedido #14 recebido"))
+        markSent(requireNotNull(confirmed.outboxId))
+
+        coord.process(turn("Oi", now = baseNow + 1_000L), preservePendingPrompt = true)
+        val said = coord.process(turn("quero cancelar", now = baseNow + 2_000L), preservePendingPrompt = true)
+
+        assertTrue("${said.reply}", said.reply.orEmpty().contains("#14") && said.reply.orEmpty().contains("continua valendo"))
+        markSent(requireNotNull(said.outboxId))
+        coord.process(turn("4", now = baseNow + 3_000L), preservePendingPrompt = true)
+        assertEquals("o 4 ensinado chama a loja", OrderStep.HANDOFF, RoomOrderSessionStore(db).load(chat)?.state?.step)
+    }
+
     /** A dona ligou "É retirada na loja" enquanto o cliente digitava a rua: nada do que ele mandar vira endereço. */
     @Test
     fun `burst after the option became pickup is never joined to the address`() = runBlocking<Unit> {
