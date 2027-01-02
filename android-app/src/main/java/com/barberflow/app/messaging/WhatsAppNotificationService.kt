@@ -1044,6 +1044,7 @@ class WhatsAppNotificationService : NotificationListenerService() {
             val created = scope.launch(start = CoroutineStart.LAZY) {
                 val self = coroutineContext[Job]
                 try {
+                    offlineProcessor().warnConfirmationsLostWithTheApp()
                     val pending = DataMaintenanceLock.withProcessingIfIdle { db.dao().conversationsWithPendingConfirmations() }
                         .orEmpty()
                     if (pending.isEmpty()) return@launch

@@ -236,6 +236,23 @@ interface AppDao {
     @Query("SELECT * FROM outbox WHERE conversationId=:id AND state='PENDING' ORDER BY rowid LIMIT 100") suspend fun pendingOutboxForConversation(id: String): List<OutboxEntity>
     @Query("SELECT * FROM outbox WHERE conversationId=:id AND state='PENDING' AND deduplicationKey LIKE 'confirm:%' ORDER BY rowid") suspend fun pendingConfirmations(id: String): List<OutboxEntity>
     @Query("SELECT DISTINCT conversationId FROM outbox WHERE state='PENDING' AND deduplicationKey LIKE 'confirm:%'") suspend fun conversationsWithPendingConfirmations(): List<String>
+    /**
+     * Confirmações encerradas sem sair, de pedidos ainda em andamento feitos desde [orderedSince]. Fica de fora a conversa bloqueada e
+     * o pedido que tem outra confirmação enviada, incerta ou ainda na fila.
+     */
+    @Query(
+        "SELECT o.* FROM outbox o JOIN orders p ON p.id = substr(o.deduplicationKey, instr(o.deduplicationKey, '|o:') + 3) " +
+            "WHERE o.deduplicationKey LIKE 'confirm:%' AND instr(o.deduplicationKey, '|o:') > 0 " +
+            "AND (o.state = 'CANCELLED' OR (o.state = 'FAILED' AND o.nextAttemptAt != $OUTBOX_ACKNOWLEDGED_UNCERTAIN)) " +
+            "AND p.status NOT IN ('CANCELLED', 'DELIVERED') AND p.createdAt >= :orderedSince " +
+            "AND NOT EXISTS (SELECT 1 FROM messaging_bindings b WHERE b.conversationId = o.conversationId AND b.blocked = 1) " +
+            "AND NOT EXISTS (SELECT 1 FROM outbox other WHERE other.conversationId = o.conversationId AND other.id != o.id " +
+            "AND other.deduplicationKey LIKE 'confirm:%' " +
+            "AND substr(other.deduplicationKey, -length('|o:' || p.id)) = ('|o:' || p.id) " +
+            "AND (other.state IN ('PENDING', 'SENT', 'UNCERTAIN') OR (other.state = 'FAILED' AND other.nextAttemptAt = $OUTBOX_ACKNOWLEDGED_UNCERTAIN))) " +
+            "ORDER BY o.rowid",
+    )
+    suspend fun lostConfirmations(orderedSince: Long): List<OutboxEntity>
     @Query("UPDATE outbox SET state='CANCELLED', body=$CLEAR_BODY_ON_CANCEL_SQL WHERE conversationId=:id AND state='PENDING' AND deduplicationKey NOT LIKE 'confirm:%'") suspend fun cancelSupersededOutbox(id: String)
     @Query("UPDATE outbox SET state='CANCELLED', body=$CLEAR_BODY_ON_CANCEL_SQL WHERE id=:id AND state='PENDING'") suspend fun cancelOutboxById(id: String): Int
     /** Outra resposta ocupa a linha que ainda não saiu e acabou de ser cancelada na mesma transação: o id e o lugar na fila ficam. */
