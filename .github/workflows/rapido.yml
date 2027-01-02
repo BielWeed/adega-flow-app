@@ -1,0 +1,47 @@
+name: Teste rapido do motor
+
+on:
+  push:
+    branches: [prova-endereco-0101]
+
+permissions:
+  contents: read
+
+jobs:
+  motor:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        codigo: [antes, depois]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+        with:
+          packages: 'platform-tools'
+      - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
+        with:
+          cache-read-only: true
+      - if: matrix.codigo == 'antes'
+        run: rm -rf android-app/src; git checkout f61eb899 -- android-app/src
+      - name: Testes
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon :android-app:testDebugUnitTest --tests 'com.barberflow.app.adega.conversation.*' --tests 'com.barberflow.app.messaging.CanceladoDuranteAGravacaoTest' --tests 'com.barberflow.app.messaging.StuckConfirmationServiceTest'
+      - if: always()
+        run: |
+          python3 - <<'PY'
+          import glob, xml.etree.ElementTree as E
+          for f in glob.glob('android-app/build/test-results/testDebugUnitTest/*.xml'):
+              for c in E.parse(f).getroot().iter('testcase'):
+                  x = c.find('failure')
+                  print('RES', 'FALHOU' if x is not None else 'ok', c.get('name'), '|', (x.get('message') or '')[:300].replace(chr(10), ' ') if x is not None else '')
+          PY
