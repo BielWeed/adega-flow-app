@@ -274,6 +274,73 @@ class ChangeOrAskAtAddressTest {
         assertEquals(listOf(4, 1), send(bottles, "1, por favor").quantities())
     }
 
+    /** A Brahma (3) é a opção 2, e o robô perguntou de qual item são [amount]. */
+    private fun asked(step: OrderStep, amount: String = "quatro") = send(at(step, heineken, brahma), "na verdade são $amount").next
+
+    @Test
+    fun `a quantity said again is never taken as the number of the item`() {
+        for (step in addressSteps) {
+            for ((text, amount) in listOf(
+                "quero só 2" to 2, "só 2" to 2, "na verdade 2" to 2, "quero 2" to 2, "só dois" to 2, "na verdade só 2" to 2, "não, só 2" to 2, "os 2" to 4, "as 2" to 4,
+                "pode ser 2" to 4, "2 de cada" to 4, "4 de cada" to 4, "dois de cada" to 4, "2 heineken e 2 brahma" to 4, "4 heineken e 2 brahma" to 4,
+                "heineken 2" to 4, "brahma, 2" to 4, "brahma só 2" to 4, "os 2 itens" to 4, "não, a 2" to 4,
+            )) {
+                val said = send(asked(step), text)
+                assertEquals("$step, $text", listOf(1, 3), said.quantities())
+                assertEquals("$step, $text", step, said.next.step)
+                assertNull("$step, $text", said.next.address)
+                assertTrue("$text: ${shown(said)}", "De qual item você quer $amount?" in shown(said))
+            }
+            // A quantidade nova vale na resposta seguinte.
+            assertEquals(listOf(1, 2), send(send(asked(step), "quero só 2").next, "a brahma").quantities())
+            // "Só 2 brahma" diz o item e a quantidade: não sobra dúvida.
+            for (text in listOf("só 2 brahma", "quero só 2 brahma", "apenas 2 brahmas")) assertEquals(text, listOf(1, 2), send(asked(step), text).quantities())
+        }
+    }
+
+    @Test
+    fun `the option said as an option and the item with the same quantity still answer`() {
+        for (step in addressSteps) {
+            for (text in listOf(
+                "2", "o 2", "a 2", "é o 2", "quero o 2", "só o 2", "na verdade o 2", "o 2 mesmo", "item 2", "quero o item 2", "número 2", "opção 2", "2, por favor",
+                "brahma 4", "brahma, 4", "a brahma, 4", "brahma são 4", "4 brahma",
+            )) {
+                val said = send(asked(step), text)
+                assertEquals("$step, $text", listOf(1, 4), said.quantities())
+                assertEquals("$step, $text", step, said.next.step)
+            }
+        }
+        // O número do tamanho não é quantidade.
+        val bottles = send(at(OrderStep.ADDRESS_TEXT, heineken, litrao), "na verdade são quatro").next
+        assertEquals(listOf(1, 4), send(bottles, "skol 1 L").quantities())
+        assertEquals("skol 1 pode ser uma só", listOf(1, 1), send(bottles, "skol 1").quantities())
+    }
+
+    @Test
+    fun `a street without a street word is the address even while the question waits`() {
+        for (step in addressSteps) {
+            for (text in listOf(
+                "Brasil 500", "Bar da Brahma, 450", "Sete de Setembro", "Sete de Setembro 45", "Dois Irmãos", "Dois Irmãos, 12", "Copacabana", "Quinze de Novembro 2",
+                "Primeiro de Maio", "Santa Luzia 2",
+            )) {
+                val said = send(asked(step), text)
+                assertTrue("$step, $text: ${shown(said)}", said.next.address.orEmpty().endsWith(text))
+                assertEquals("$step, $text", listOf(1, 3), said.quantities())
+            }
+            for (text in listOf("todas", "qualquer uma", "tanto faz", "sim", "brama", "heineiken", "não sei", "as duas cervejas")) {
+                val said = send(asked(step), text)
+                assertNull("$step, $text", said.next.address)
+                assertEquals("$step, $text", step, said.next.step)
+                assertEquals("$step, $text", listOf(1, 3), said.quantities())
+            }
+        }
+        // Com a localização enviada, estes dizem a casa.
+        for (text in listOf("45", "é 45", "só 45", "2 A", "45 12")) {
+            val said = send(asked(OrderStep.ADDRESS_LOCATION_COMPLEMENT), text)
+            assertTrue("$text: ${shown(said)}", said.next.address.orEmpty().endsWith(text))
+        }
+    }
+
     @Test
     fun `a normal conversation does not reach the three errors and another robot does`() {
         var state = at(OrderStep.ADDRESS_TEXT, heineken, brahma)

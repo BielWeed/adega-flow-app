@@ -528,6 +528,30 @@ class ScreenNotDeliveredTest {
     }
 
     @Test
+    fun `before the which item question goes out only what depends on the list waits`() = runBlocking<Unit> {
+        for (sameBatch in listOf(false, true)) {
+            for (early in listOf("o 2", "item 2", "quero o 2", "só 3", "quero só 2", "45")) {
+                val chat = seesTheStreetQuestion(two = true)
+                val batch = coordinator()
+                turn(chat, "na verdade são quatro", batch = batch)
+                turn(chat, early, batch = if (sameBatch) batch else coordinator())
+                assertEquals("$early, mesmo lote=$sameBatch", listOf(1, 3), state(chat).cart.map { it.quantity })
+                assertNull("$early, mesmo lote=$sameBatch", state(chat).address)
+            }
+            // Com a localização enviada, o 45 que veio logo depois é a casa e não some.
+            val chat = seesTheStreetQuestion(two = true)
+            RoomOrderSessionStore(db).save(
+                chat.id, chat.clientId, state(chat).copy(step = OrderStep.ADDRESS_LOCATION_COMPLEMENT, hasLocationPin = true), clockMs,
+            )
+            val batch = coordinator()
+            turn(chat, "na verdade são dois", batch = batch)
+            turn(chat, "45", batch = if (sameBatch) batch else coordinator())
+            assertTrue("mesmo lote=$sameBatch: ${state(chat).address}", state(chat).address.orEmpty().endsWith("45"))
+            assertEquals(listOf(1, 3), state(chat).cart.map { it.quantity })
+        }
+    }
+
+    @Test
     fun `asking the delivery price right after the street is not part of the street`() = runBlocking<Unit> {
         val chat = seesTheStreetQuestion(two = false)
         turn(chat, "Rua das Flores, 120")
