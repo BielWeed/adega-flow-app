@@ -302,4 +302,20 @@ class CanceladoDuranteAGravacaoTest : OwnerNoticeHarness() {
             assertTrue(settings.dismissedConfirmationWarnings.isEmpty())
         }
     }
+
+    /** A confirmação vence na fila com o pedido já em [status]: sai da fila sem incomodar o dono. */
+    private fun expiredWithoutWarning(status: String) = runBlocking {
+        val confirm = confirmationStaysQueued()
+        db.openHelper.writableDatabase.execSQL("UPDATE orders SET status = '$status'")
+        t += 2 * 60 * 60_000L
+        proc().process(confirm)
+        assertEquals("CANCELLED", db.dao().outboxMessage("reply:conf")?.state)
+        assertTrue("pedido encerrado não pede aviso", settings.dismissedConfirmationWarnings.isEmpty())
+    }
+
+    @Test(timeout = 30_000)
+    fun `confirmacao vencida de pedido ja entregue nao avisa a toa`() = expiredWithoutWarning("DELIVERED")
+
+    @Test(timeout = 30_000)
+    fun `confirmacao vencida de pedido ja cancelado nao avisa a toa`() = expiredWithoutWarning("CANCELLED")
 }
