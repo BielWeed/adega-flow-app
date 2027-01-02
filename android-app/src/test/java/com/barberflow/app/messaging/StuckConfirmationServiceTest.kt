@@ -17,6 +17,7 @@ import com.barberflow.app.data.AppDatabase
 import com.barberflow.app.data.BotSettingsEntity
 import com.barberflow.app.data.ClientEntity
 import com.barberflow.app.data.InboundEventEntity
+import com.barberflow.app.data.OUTBOX_ACKNOWLEDGED_UNCERTAIN
 import com.barberflow.app.data.OutboxEntity
 import com.barberflow.app.testOrderEntity
 import com.barberflow.licensing.DeviceCode
@@ -376,6 +377,74 @@ class StuckConfirmationServiceTest {
         awaitState("reply:velha", "CANCELLED")
         delay(300)
         assertTrue("aviso velho não ajuda", settings.dismissedConfirmationWarnings.isEmpty())
+    }
+
+    /** O Android matou o app entre encerrar a confirmação no banco e anotar o aviso: a linha ficou encerrada e ninguém soube. */
+    private suspend fun lostWithTheApp(state: String, orderedAt: Long = now - 60_000L, nextAttemptAt: Long = 0L) {
+        queuedConfirmation("reply:perdida", orderedAt)
+        db.openHelper.writableDatabase.execSQL("UPDATE outbox SET state = '$state', nextAttemptAt = $nextAttemptAt WHERE id = 'reply:perdida'")
+    }
+
+    private suspend fun assertNoWarningAfterReconnect(why: String) {
+        reconnect()
+        delay(1_500)
+        assertTrue(why, settings.dismissedConfirmationWarnings.isEmpty())
+    }
+
+    @Test(timeout = 30_000)
+    fun `a confirmation lost when Android killed the app warns once when the robot comes back`() = runBlocking<Unit> {
+        lostWithTheApp("CANCELLED")
+
+        reconnect()
+        assertClosedAndWarned("reply:perdida")
+        assertEquals(900, settings.dismissedConfirmationWarnings.single().orderNumber)
+
+        // O dono já viu e limpou: voltar de novo não repete o aviso.
+        settings.clearDismissedConfirmationWarnings()
+        assertNoWarningAfterReconnect("o mesmo aviso não volta")
+    }
+
+    @Test(timeout = 30_000)
+    fun `a confirmation that failed for good before the app died also warns`() = runBlocking<Unit> {
+        lostWithTheApp("FAILED")
+        reconnect()
+        withTimeoutOrNull(5_000) { while (!settings.isConfirmationWarningRecorded("reply:perdida")) delay(20) }
+        assertEquals(1, settings.dismissedConfirmationWarnings.size)
+    }
+
+    @Test(timeout = 30_000)
+    fun `control - a confirmation that went out or may have gone out does not warn`() = runBlocking<Unit> {
+        lostWithTheApp("FAILED", nextAttemptAt = OUTBOX_ACKNOWLEDGED_UNCERTAIN)
+        assertNoWarningAfterReconnect("o dono já conferiu esta")
+        db.openHelper.writableDatabase.execSQL("UPDATE outbox SET state = 'SENT' WHERE id = 'reply:perdida'")
+        assertNoWarningAfterReconnect("esta saiu")
+    }
+
+    @Test(timeout = 30_000)
+    fun `control - a lost confirmation of a closed order does not warn`() = runBlocking<Unit> {
+        lostWithTheApp("CANCELLED")
+        db.openHelper.writableDatabase.execSQL("UPDATE orders SET status = 'DELIVERED'")
+        assertNoWarningAfterReconnect("pedido já entregue")
+    }
+
+    @Test(timeout = 30_000)
+    fun `control - a lost confirmation from days ago does not warn`() = runBlocking<Unit> {
+        lostWithTheApp("CANCELLED", orderedAt = now - 3 * 86_400_000L)
+        assertNoWarningAfterReconnect("aviso velho não ajuda")
+    }
+
+    @Test(timeout = 30_000)
+    fun `control - a lost confirmation of a blocked chat does not warn`() = runBlocking<Unit> {
+        lostWithTheApp("CANCELLED")
+        db.openHelper.writableDatabase.execSQL("UPDATE messaging_bindings SET blocked = 1")
+        assertNoWarningAfterReconnect("o dono bloqueou a conversa")
+    }
+
+    @Test(timeout = 30_000)
+    fun `control - an order whose confirmation went out on another line does not warn`() = runBlocking<Unit> {
+        lostWithTheApp("CANCELLED")
+        db.dao().enqueue(OutboxEntity("reply:outra", chatId, "Pedido #900 recebido", "confirm:outra|o:ord-old", state = "SENT"))
+        assertNoWarningAfterReconnect("o cliente já recebeu a confirmação")
     }
 
     @Test(timeout = 60_000)
