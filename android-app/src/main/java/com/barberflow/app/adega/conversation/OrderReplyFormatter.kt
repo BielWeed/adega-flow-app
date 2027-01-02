@@ -460,6 +460,29 @@ class OrderReplyFormatter(private val withEmojis: Boolean, catalog: CatalogSnaps
             )
         }
 
+        is OrderReply.AskWhichItemQuantity -> joinBlocks(
+            "${prefix("📝 ")}*De qual item você quer ${reply.quantity}?*",
+            options(reply),
+        )
+
+        is OrderReply.QuantityAtAddress -> joinBlocks(
+            when (reply.result) {
+                QuantityChange.DONE -> "${prefix("✅ ")}Pronto, mudei para *${reply.quantity}x ${safe(reply.label)}*."
+                QuantityChange.ALREADY -> "${prefix("✅ ")}Seu pedido já está com *${reply.quantity}x ${safe(reply.label)}*."
+                QuantityChange.ABOVE_LIMIT -> "${prefix("🤔 ")}De *${safe(reply.label)}* consigo até *${reply.quantity}* neste pedido. Não mudei nada."
+            },
+            reply.currentOptions,
+        )
+
+        is OrderReply.DeliveryFeeAnswer -> joinBlocks(
+            when {
+                reply.feeCents == null -> "${prefix("🛵 ")}O valor da entrega *a loja confirma* com você por aqui."
+                reply.feeCents == 0L -> "${prefix("🛵 ")}A entrega${feePlace(reply.neighborhood)} *não tem taxa*."
+                else -> "${prefix("🛵 ")}A entrega${feePlace(reply.neighborhood)} fica em *${Brl.format(reply.feeCents)}*."
+            },
+            reply.currentOptions,
+        )
+
         is OrderReply.LoopBreakerHandoff ->
             "${prefix("💬 ")}Desculpa, não estou conseguindo te entender. Já avisei a *${safe(reply.storeName)}*, e alguém continua com você por aqui."
     }
@@ -657,6 +680,14 @@ class OrderReplyFormatter(private val withEmojis: Boolean, catalog: CatalogSnaps
 
         OrderReply.LocationReceivedAskComplement ->
             "${prefix("📝 ")}Agora me manda só o *número da casa/prédio* e um *ponto de referência*.\n0️⃣ ${prefix("🏠 ")}Menu principal"
+
+        is OrderReply.AskWhichItemQuantity -> joinBlocks(
+            numberedLines(reply.items, picture = products::ofLabel),
+            "Responda com o *número* do item. Para deixar como está, é só mandar o endereço.\n0️⃣ ${prefix("🏠 ")}Menu principal",
+        )
+
+        is OrderReply.QuantityAtAddress -> reply.currentOptions
+        is OrderReply.DeliveryFeeAnswer -> reply.currentOptions
 
         is OrderReply.LocationNoted -> reply.currentOptions
 
@@ -1068,6 +1099,8 @@ class OrderReplyFormatter(private val withEmojis: Boolean, catalog: CatalogSnaps
 
 
     private fun suffix(emoji: String): String = if (withEmojis) emoji else ""
+
+    private fun feePlace(neighborhood: String): String = if (neighborhood.isBlank()) "" else " para *${safe(neighborhood)}*"
 
     private fun safe(s: String): String = s.replace("*", "").replace("_", "").replace("~", "")
 

@@ -897,17 +897,20 @@ internal object OrderCheckout {
     }
 
     fun handleAddressText(
-        state: OrderConversationState,
+        asked: OrderConversationState,
         input: OrderInput,
         normalized: String,
         ctx: OrderTurnContext,
     ): OrderDecision.Reply {
         if (isBackCommand(normalized)) {
             // Modo só-cidade não tem lista de bairros para onde voltar: volta ao passo antes dela.
-            if (isCityOnly(ctx)) return backFromNeighborhood(state, ctx)
-            return openNeighborhoods(state, ctx, page = 0, afterLocation = state.hasLocationPin)
+            if (isCityOnly(ctx)) return backFromNeighborhood(asked, ctx)
+            return openNeighborhoods(asked, ctx, page = 0, afterLocation = asked.hasLocationPin)
         }
-        activeNeighborhood(ctx, state.neighborhoodId)?.takeIf { it.isPickup }?.let { return selectPickup(state, it, ctx) }
+        activeNeighborhood(ctx, asked.neighborhoodId)?.takeIf { it.isPickup }?.let { return selectPickup(asked, it, ctx) }
+        answerBesideTheAddress(asked, input, ctx)?.let { return it }
+        // A pergunta "de qual item?" termina aqui: o que vier agora é o endereço.
+        val state = asked.withoutQuantityQuestion()
         if (isNotAnAddress(input.text, ctx)) return invalidForCurrentStep(state, ctx).explainingGivingUp(state.step, givesUpAtAddress(input.text), ctx)
         val cleaned = input.text.trim().replace(WHITESPACE_COLLAPSE, " ")
         if (cleaned.length !in ADDRESS_MIN_LEN..ADDRESS_MAX_LEN) {
@@ -927,16 +930,19 @@ internal object OrderCheckout {
     }
 
     fun handleAddressLocationComplement(
-        state: OrderConversationState,
+        asked: OrderConversationState,
         input: OrderInput,
         normalized: String,
         ctx: OrderTurnContext,
     ): OrderDecision.Reply {
         if (isBackCommand(normalized)) {
-            if (isCityOnly(ctx)) return backFromNeighborhood(state, ctx)
-            return openNeighborhoods(state, ctx, page = 0, afterLocation = true)
+            if (isCityOnly(ctx)) return backFromNeighborhood(asked, ctx)
+            return openNeighborhoods(asked, ctx, page = 0, afterLocation = true)
         }
-        activeNeighborhood(ctx, state.neighborhoodId)?.takeIf { it.isPickup }?.let { return selectPickup(state, it, ctx) }
+        activeNeighborhood(ctx, asked.neighborhoodId)?.takeIf { it.isPickup }?.let { return selectPickup(asked, it, ctx) }
+        answerBesideTheAddress(asked, input, ctx)?.let { return it }
+        // A pergunta "de qual item?" termina aqui: o que vier agora é o endereço.
+        val state = asked.withoutQuantityQuestion()
         if (isNotAnAddress(input.text, ctx)) return invalidForCurrentStep(state, ctx).explainingGivingUp(state.step, givesUpAtAddress(input.text), ctx)
         val cleaned = input.text.trim().replace(WHITESPACE_COLLAPSE, " ")
         if (cleaned.length !in COMPLEMENT_MIN_LEN..COMPLEMENT_MAX_LEN) {

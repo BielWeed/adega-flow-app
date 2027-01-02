@@ -2883,6 +2883,7 @@ internal fun OrderReply.showsWhatToAnswer(step: OrderStep): Boolean = when (this
     is OrderReply.QuantityTooHigh, is OrderReply.QuantityAboveStock, is OrderReply.MinOrderNotMet,
     is OrderReply.RepeatLastOrder, is OrderReply.RepeatNoHistory, is OrderReply.AskBottleReturn,
     is OrderReply.AddressChoice, is OrderReply.ChooseNeighborhood, is OrderReply.AskAddressText,
+    is OrderReply.AskWhichItemQuantity, is OrderReply.QuantityAtAddress, is OrderReply.DeliveryFeeAnswer,
     is OrderReply.AddressInvalid, is OrderReply.LocationReceivedAskComplement, is OrderReply.ChoosePayment,
     is OrderReply.AskChange, is OrderReply.ChangeTooLow, is OrderReply.ChangeInvalid, is OrderReply.Review,
     is OrderReply.PriceChangedConfirm, is OrderReply.StockShortageConfirm, is OrderReply.OrderConfirmed,
@@ -3319,12 +3320,12 @@ internal fun promptForStep(state: OrderConversationState, ctx: OrderTurnContext)
         )
     }
 
-    OrderStep.ADDRESS_TEXT -> {
+    OrderStep.ADDRESS_TEXT -> quantityQuestion(state) ?: run {
         val nb = OrderCheckout.activeNeighborhood(ctx, state.neighborhoodId)
         OrderReply.AskAddressText(nb?.name.orEmpty(), askNeighborhood = nb?.id == CITY_NEIGHBORHOOD_ID)
     }
 
-    OrderStep.ADDRESS_LOCATION_COMPLEMENT -> OrderReply.LocationReceivedAskComplement
+    OrderStep.ADDRESS_LOCATION_COMPLEMENT -> quantityQuestion(state) ?: OrderReply.LocationReceivedAskComplement
 
     OrderStep.PAYMENT -> {
         val nb = OrderCheckout.activeNeighborhood(ctx, state.neighborhoodId)

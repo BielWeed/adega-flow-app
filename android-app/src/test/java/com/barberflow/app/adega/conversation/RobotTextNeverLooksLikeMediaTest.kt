@@ -316,6 +316,9 @@ class RobotTextNeverLooksLikeMediaTest {
         add(OrderReply.HandoffHuman("Adega Teste"))
         add(OrderReply.InvalidInput("1 para continuar"))
         add(OrderReply.InvalidInput("1 para continuar", givingUp = true, hasOpenOrder = true))
+        add(OrderReply.AskWhichItemQuantity(2, listOf("Heineken 350 ml · gelada (agora 1)", "Brahma 350 ml (agora 3)")))
+        for (result in QuantityChange.entries) add(OrderReply.QuantityAtAddress(2, "Heineken 350 ml · gelada", result, "1 para continuar"))
+        for (fee in listOf(null, 0L, 500L)) add(OrderReply.DeliveryFeeAnswer("Centro", fee, "1 para continuar"))
         add(OrderReply.LoopBreakerHandoff("Adega Teste"))
     }
 

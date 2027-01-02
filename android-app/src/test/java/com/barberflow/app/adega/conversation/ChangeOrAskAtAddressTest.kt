@@ -1,7 +1,6 @@
 package com.barberflow.app.adega.conversation
 
 import com.barberflow.app.adega.domain.CITY_NEIGHBORHOOD_ID
-import com.barberflow.app.adega.domain.Neighborhood
 import com.barberflow.app.adega.domain.Temperature
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -132,7 +131,7 @@ class ChangeOrAskAtAddressTest {
             assertEquals(text, said.next.address)
             assertEquals(listOf(1, 3), said.quantities())
         }
-        for (text in listOf("45", "2", "12 B", "é 45")) {
+        for (text in listOf("45", "2", "12 B", "é 45", "45 12", "45 350", "são 45", "são 350")) {
             assertTrue(send(at(OrderStep.ADDRESS_LOCATION_COMPLEMENT, heineken), text).let { it.next.cart == listOf(heineken) })
         }
     }
@@ -186,8 +185,8 @@ class ChangeOrAskAtAddressTest {
 
     @Test
     fun `free delivery, the city fee and no registered value`() {
-        val city = Neighborhood(CITY_NEIGHBORHOOD_ID, "Outro bairro", 900L)
-        val places = fx.context(customer = fx.confirmedCustomer()).copy(neighborhoods = listOf(fx.nbCentro.copy(deliveryFeeCents = 0L), city))
+        val places = fx.context(customer = fx.confirmedCustomer(), settings = fx.settings.copy(cityDeliveryFeeCents = 900L))
+            .copy(neighborhoods = listOf(fx.nbCentro.copy(deliveryFeeCents = 0L)))
         assertTrue("não tem taxa" in shown(send(at(OrderStep.ADDRESS_TEXT, heineken), "quanto fica a entrega?", places)))
         val fromCity = shown(send(at(OrderStep.ADDRESS_TEXT, heineken, neighborhoodId = CITY_NEIGHBORHOOD_ID), "quanto fica a entrega?", places)).replace('\u00A0', ' ')
         assertTrue(fromCity, "R$ 9,00" in fromCity && "Outro bairro" !in fromCity)
