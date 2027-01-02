@@ -538,6 +538,15 @@ class ScreenNotDeliveredTest {
                 assertEquals("$early, mesmo lote=$sameBatch", listOf(1, 3), state(chat).cart.map { it.quantity })
                 assertNull("$early, mesmo lote=$sameBatch", state(chat).address)
             }
+            // A correção inteira não precisa da lista: vale na hora.
+            val full = seesTheStreetQuestion(two = true)
+            val cart = state(full).cart
+            val beer = cart.first().copy(productName = "Skol")
+            RoomOrderSessionStore(db).save(full.id, full.clientId, state(full).copy(cart = listOf(beer, cart.last())), clockMs)
+            val same = coordinator()
+            turn(full, "na verdade são quatro", batch = same)
+            turn(full, "na verdade são 2 brahma", batch = if (sameBatch) same else coordinator())
+            assertEquals("mesmo lote=$sameBatch", listOf(1, 2), state(full).cart.map { it.quantity })
             // Com a localização enviada, o 45 que veio logo depois é a casa e não some.
             val chat = seesTheStreetQuestion(two = true)
             RoomOrderSessionStore(db).save(

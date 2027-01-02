@@ -201,6 +201,8 @@ private fun OrderConversationState.talksOnlyOfItems(question: QuantityQuestion, 
 internal fun choosesByTheList(state: OrderConversationState, text: String): Boolean {
     val question = state.pendingQuantity() ?: return false
     question.optionNumber(text)?.let { return it in 1..question.lines.size }
+    // "Na verdade são 2 brahma" diz tudo sem a lista.
+    if (newQuantity(text, digitsMayBeTheHouse = false)?.corrects == true) return false
     val answer = ItemAnswer(text)
     val first = answer.first ?: return false
     return first in 1..question.lines.size && first != question.amount && state.talksOnlyOfItems(question, answer.core)
