@@ -237,14 +237,15 @@ interface AppDao {
     @Query("SELECT * FROM outbox WHERE conversationId=:id AND state='PENDING' AND deduplicationKey LIKE 'confirm:%' ORDER BY rowid") suspend fun pendingConfirmations(id: String): List<OutboxEntity>
     @Query("SELECT DISTINCT conversationId FROM outbox WHERE state='PENDING' AND deduplicationKey LIKE 'confirm:%'") suspend fun conversationsWithPendingConfirmations(): List<String>
     /**
-     * Confirmações encerradas sem sair, de pedidos ainda em andamento feitos desde [orderedSince]. Fica de fora a conversa bloqueada e
-     * o pedido que tem outra confirmação enviada, incerta ou ainda na fila.
+     * Confirmações encerradas sem sair, de pedidos ainda em andamento feitos desde [orderedSince]. Ficam de fora a conversa bloqueada,
+     * o cliente que teve os dados apagados e o pedido que tem outra confirmação enviada, incerta ou ainda na fila.
      */
     @Query(
         "SELECT o.* FROM outbox o JOIN orders p ON p.id = substr(o.deduplicationKey, instr(o.deduplicationKey, '|o:') + 3) " +
             "WHERE o.deduplicationKey LIKE 'confirm:%' AND instr(o.deduplicationKey, '|o:') > 0 " +
             "AND (o.state = 'CANCELLED' OR (o.state = 'FAILED' AND o.nextAttemptAt != $OUTBOX_ACKNOWLEDGED_UNCERTAIN)) " +
             "AND p.status NOT IN ('CANCELLED', 'DELIVERED') AND p.createdAt >= :orderedSince " +
+            "AND NOT EXISTS (SELECT 1 FROM clients c WHERE c.id = p.clientId AND c.anonymizedAt IS NOT NULL) " +
             "AND NOT EXISTS (SELECT 1 FROM messaging_bindings b WHERE b.conversationId = o.conversationId AND b.blocked = 1) " +
             "AND NOT EXISTS (SELECT 1 FROM outbox other WHERE other.conversationId = o.conversationId AND other.id != o.id " +
             "AND other.deduplicationKey LIKE 'confirm:%' " +

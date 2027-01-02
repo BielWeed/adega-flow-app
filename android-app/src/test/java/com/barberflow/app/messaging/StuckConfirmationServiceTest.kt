@@ -441,6 +441,23 @@ class StuckConfirmationServiceTest {
     }
 
     @Test(timeout = 30_000)
+    fun `control - a lost confirmation of an erased customer does not warn`() = runBlocking<Unit> {
+        lostWithTheApp("CANCELLED")
+        db.openHelper.writableDatabase.execSQL("UPDATE clients SET anonymizedAt = $now WHERE id = 'client'")
+        assertNoWarningAfterReconnect("o dono apagou os dados deste cliente")
+    }
+
+    @Test(timeout = 30_000)
+    fun `the recovered warning names who ordered, not who owns the chat now`() = runBlocking<Unit> {
+        lostWithTheApp("CANCELLED")
+        db.dao().saveClient(ClientEntity(id = "outro", name = "Marina Lopes", phone = ""))
+        db.openHelper.writableDatabase.execSQL("UPDATE messaging_bindings SET clientId = 'outro'")
+        reconnect()
+        assertClosedAndWarned("reply:perdida")
+        assertTrue("Carlos Mendes" in settings.dismissedConfirmationWarnings.single().message)
+    }
+
+    @Test(timeout = 30_000)
     fun `control - an order whose confirmation went out on another line does not warn`() = runBlocking<Unit> {
         lostWithTheApp("CANCELLED")
         db.dao().enqueue(OutboxEntity("reply:outra", chatId, "Pedido #900 recebido", "confirm:outra|o:ord-old", state = "SENT"))

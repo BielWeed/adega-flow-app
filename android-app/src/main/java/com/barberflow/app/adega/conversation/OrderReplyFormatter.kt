@@ -460,10 +460,7 @@ class OrderReplyFormatter(private val withEmojis: Boolean, catalog: CatalogSnaps
             )
         }
 
-        is OrderReply.AskWhichItemQuantity -> joinBlocks(
-            "${prefix("📝 ")}*De qual item você quer ${reply.quantity}?*",
-            options(reply),
-        )
+        is OrderReply.AskWhichItemQuantity -> options(reply)
 
         is OrderReply.QuantityAtAddress -> joinBlocks(
             when (reply.result) {
@@ -681,7 +678,9 @@ class OrderReplyFormatter(private val withEmojis: Boolean, catalog: CatalogSnaps
         OrderReply.LocationReceivedAskComplement ->
             "${prefix("📝 ")}Agora me manda só o *número da casa/prédio* e um *ponto de referência*.\n0️⃣ ${prefix("🏠 ")}Menu principal"
 
+        // A pergunta vai junto: repetida depois de um áudio ou de um "não entendi", só os itens não diriam para que é o número.
         is OrderReply.AskWhichItemQuantity -> joinBlocks(
+            "${prefix("📝 ")}*De qual item você quer ${reply.quantity}?*",
             numberedLines(reply.items, picture = products::ofLabel),
             "Responda com o *número* do item. Para deixar como está, é só mandar o endereço.\n0️⃣ ${prefix("🏠 ")}Menu principal",
         )

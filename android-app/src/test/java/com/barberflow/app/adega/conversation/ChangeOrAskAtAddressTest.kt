@@ -43,6 +43,8 @@ class ChangeOrAskAtAddressTest {
                 "quero 2 heineken" to 2, "são 2 heineken geladas" to 2, "aliás, são 4" to 4, "errei, são dois fardos" to 2, "são só dois, por favor" to 2,
                 "na verdade eu quero dois" to 2, "são 2 fardos de heineken" to 2,
             )) {
+                // Com a localização enviada, "são 4" pode ser a casa.
+                if (step == OrderStep.ADDRESS_LOCATION_COMPLEMENT && text == "aliás, são 4") continue
                 val said = send(at(step, heineken), text)
                 assertEquals("$step, $text", listOf(quantity), said.quantities())
                 assertEquals(text, step, said.next.step)
@@ -65,7 +67,6 @@ class ChangeOrAskAtAddressTest {
             assertEquals("nada muda antes da resposta", listOf(1, 3), asked.quantities())
             val question = shown(asked)
             assertTrue(question, "De qual item" in question && "Heineken" in question && "Brahma" in question)
-            assertTrue("a pergunta precisa sair antes de o número valer", asked.menuRebuilt)
 
             val changed = send(asked.next, "2")
             assertEquals(listOf(1, 2), changed.quantities())
@@ -210,6 +211,80 @@ class ChangeOrAskAtAddressTest {
                 repeat(5) { if (state.step != OrderStep.HANDOFF) state = send(state, text).next }
                 assertEquals(text, OrderStep.HANDOFF, state.step)
             }
+        }
+    }
+
+    @Test
+    fun `the house number is never a quantity`() {
+        for (text in listOf("só 12", "é só 12", "só 5", "só 12-A", "só 15, obrigado", "12, casa A", "12 A")) {
+            val said = send(at(OrderStep.ADDRESS_LOCATION_COMPLEMENT, heineken), text)
+            assertEquals(text, listOf(1), said.quantities())
+            assertTrue(text, said.next.address.orEmpty().endsWith(text))
+        }
+        for (text in listOf("são 12", "errei, são 12", "na verdade é doze", "na verdade são 12")) {
+            assertEquals(text, listOf(1), send(at(OrderStep.ADDRESS_LOCATION_COMPLEMENT, heineken), text).quantities())
+        }
+        assertEquals("é só 12", send(at(OrderStep.ADDRESS_TEXT, heineken), "é só 12").next.address)
+        val paid = send(at(OrderStep.ADDRESS_LOCATION_COMPLEMENT, heineken), "entregar aqui, tá pago")
+        assertTrue(shown(paid), "fica em" !in shown(paid))
+    }
+
+    @Test
+    fun `a size, a denial or another product is not a new quantity`() {
+        val ice = line("p-gelo-filtrado", "v-gelo-5kg", temperature = Temperature.NONE)
+        val combo = line("p-combo-gin", "v-combo-gin", temperature = Temperature.NONE)
+        val tonic = line("p-tonica", "v-tonica-15l", 3)
+        for ((item, text) in listOf(
+            ice to "5 kg de gelo", ice to "quero 5 kg", tonic to "quero 1,5 L", combo to "quero 2 L", combo to "quero 2 gelos de coco",
+            heineken to "não 2 heineken", heineken to "na verdade não dois", heineken to "não eram dois", longNeck to "quero 2 heineken",
+        )) {
+            assertEquals(text, listOf(item), send(at(OrderStep.ADDRESS_TEXT, item), text).next.cart)
+        }
+        assertEquals(listOf(2), send(at(OrderStep.ADDRESS_TEXT, longNeck), "na verdade são 2 heineken").quantities())
+    }
+
+    @Test
+    fun `a copied line, a courtesy or a typo answers which item and never becomes the street`() {
+        for (step in addressSteps) {
+            val asked = send(at(step, heineken, brahma), "na verdade são quatro").next
+            for (text in listOf(
+                "2 Brahma", "2 - Brahma", "2. Brahma 350 ml", "2️⃣ Brahma 350 ml (fardo c/ 12) · gelada (agora 3)", "2, por favor", "2, obrigado", "item 2", "o item 2",
+                "opção dois", "só a brahma", "a brahma mesmo", "brahma, obrigado", "muda a brahma", "brahma pfv", "da cerveja brahma", "é a brahma mesmo", "4 brahma", "são 4 brahma",
+            )) {
+                val said = send(asked, text)
+                assertEquals("$step, $text", listOf(1, 4), said.quantities())
+                assertEquals(text, step, said.next.step)
+            }
+            for (text in listOf("brama", "as duas", "os dois itens", "quero 2 brahma", "3 brahma", "opção 3", "a brahma da promoção")) {
+                val said = send(asked, text)
+                assertEquals("$step, $text", listOf(1, 3), said.quantities())
+                assertNull("$step, $text", said.next.address)
+                assertTrue("$text: ${shown(said)}", "De qual item" in shown(said))
+            }
+        }
+        // Com a localização enviada, o número fora da lista é a casa.
+        val pin = send(at(OrderStep.ADDRESS_LOCATION_COMPLEMENT, heineken, brahma), "na verdade são quatro").next
+        for (text in listOf("45", "número 12", "12 A", "45 fundos", "Rua das Flores, 12")) {
+            val said = send(pin, text)
+            assertTrue("$text: ${said.next.address}", said.next.address.orEmpty().endsWith(text))
+            assertEquals(listOf(1, 3), said.quantities())
+        }
+        // A linha de número 1 não é a que tem "1 L" no rótulo.
+        val bottles = send(at(OrderStep.ADDRESS_TEXT, heineken, litrao), "na verdade são quatro").next
+        assertEquals(listOf(4, 1), send(bottles, "1, por favor").quantities())
+    }
+
+    @Test
+    fun `a normal conversation does not reach the three errors and another robot does`() {
+        var state = at(OrderStep.ADDRESS_TEXT, heineken, brahma)
+        for (text in listOf("quanto fica a entrega?", "na verdade são dois", "1")) state = send(state, text).next
+        assertEquals(listOf(2, 3), state.cart.map { it.quantity })
+        assertEquals("Rua das Flores, 120", send(state, "Rua das Flores, 120").next.address)
+
+        for (texts in listOf(listOf("são dois", "são três"), listOf("quanto fica a entrega?", "são dois", "quanto fica a entrega?", "são três"))) {
+            state = at(OrderStep.ADDRESS_TEXT, heineken)
+            repeat(12) { if (state.step != OrderStep.HANDOFF) state = send(state, texts[it % texts.size]).next }
+            assertEquals(texts.toString(), OrderStep.HANDOFF, state.step)
         }
     }
 }
