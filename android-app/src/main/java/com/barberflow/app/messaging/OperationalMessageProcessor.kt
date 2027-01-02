@@ -2597,6 +2597,19 @@ class OperationalMessageProcessor(
         }
     }
 
+    /**
+     * O Android matou o app entre encerrar a confirmação no banco e anotar o aviso: ao voltar, o dono fica sabendo. A que já foi avisada
+     * não repete, mesmo depois de o dono limpar a lista.
+     */
+    internal suspend fun warnConfirmationsLostWithTheApp() {
+        DataMaintenanceLock.withProcessingIfIdle {
+            for ((conversationId, rows) in db.dao().lostConfirmations(now() - UNSENT_WARNING_MAX_ORDER_AGE_MS).groupBy { it.conversationId }) {
+                val clientId = db.dao().messagingBinding(conversationId)?.clientId ?: db.dao().conversation(conversationId)?.clientId
+                warnUnsentConfirmations(clientId, rows)
+            }
+        }
+    }
+
     private suspend fun isOfOldOrder(deduplicationKey: String): Boolean {
         val orderId = confirmationOrderId(deduplicationKey) ?: return false
         val createdAt = db.orders().order(orderId)?.createdAt ?: return false
