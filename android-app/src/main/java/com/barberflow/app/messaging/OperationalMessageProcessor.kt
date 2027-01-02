@@ -2603,9 +2603,10 @@ class OperationalMessageProcessor(
      */
     internal suspend fun warnConfirmationsLostWithTheApp() {
         DataMaintenanceLock.withProcessingIfIdle {
-            for ((conversationId, rows) in db.dao().lostConfirmations(now() - UNSENT_WARNING_MAX_ORDER_AGE_MS).groupBy { it.conversationId }) {
-                val clientId = db.dao().messagingBinding(conversationId)?.clientId ?: db.dao().conversation(conversationId)?.clientId
-                warnUnsentConfirmations(clientId, rows)
+            for (row in db.dao().lostConfirmations(now() - UNSENT_WARNING_MAX_ORDER_AGE_MS)) {
+                // O dono do pedido, não o da conversa: ela pode ter sido ligada a outro cliente depois.
+                val clientId = confirmationOrderId(row.deduplicationKey)?.let { db.orders().order(it)?.clientId }
+                warnUnsentConfirmations(clientId, listOf(row))
             }
         }
     }
