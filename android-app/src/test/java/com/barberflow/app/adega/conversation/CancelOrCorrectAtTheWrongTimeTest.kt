@@ -54,7 +54,8 @@ class CancelOrCorrectAtTheWrongTimeTest {
         for (step in listOf(OrderStep.ADDRESS_TEXT, OrderStep.ADDRESS_LOCATION_COMPLEMENT)) {
             val wrong = (givingUp + corrections + questions).filter { text ->
                 val said = send(at(step), text)
-                said.next.step != step || said.next.address != null || said.next.cart != cart
+                // A correção clara muda a quantidade (ChangeOrAskAtAddressTest); o resto do carrinho, nunca.
+                said.next.step != step || said.next.address != null || said.next.cart.map { it.copy(quantity = 1) } != cart
             }
             assertEquals("$step aceitou como endereço", emptyList<String>(), wrong)
         }
