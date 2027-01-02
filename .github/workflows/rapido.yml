@@ -4,6 +4,10 @@ on:
   push:
     branches: [prova-endereco-0101]
 
+concurrency:
+  group: prova-endereco
+  cancel-in-progress: true
+
 permissions:
   contents: read
 
@@ -14,7 +18,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        codigo: [depois]
+        codigo: [antes, depois]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -31,7 +35,7 @@ jobs:
         with:
           cache-read-only: true
       - if: matrix.codigo == 'antes'
-        run: rm -rf android-app/src; git checkout f61eb899 -- android-app/src
+        run: git checkout 06e77870 -- android-app/src/main
       - name: Testes
         run: |
           chmod +x gradlew
