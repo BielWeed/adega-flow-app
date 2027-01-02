@@ -283,7 +283,9 @@ class ChangeOrAskAtAddressTest {
             for ((text, amount) in listOf(
                 "quero só 2" to 2, "só 2" to 2, "na verdade 2" to 2, "quero 2" to 2, "só dois" to 2, "na verdade só 2" to 2, "não, só 2" to 2, "os 2" to 4, "as 2" to 4,
                 "pode ser 2" to 4, "2 de cada" to 4, "4 de cada" to 4, "dois de cada" to 4, "2 heineken e 2 brahma" to 4, "4 heineken e 2 brahma" to 4,
-                "heineken 2" to 4, "brahma, 2" to 4, "brahma só 2" to 4, "os 2 itens" to 4, "não, a 2" to 4,
+                "heineken 2" to 4, "brahma, 2" to 4, "brahma só 2" to 4, "os 2 itens" to 4, "não, a 2" to 4, "não, 2" to 4, "é 2" to 4,
+                "são 2" to 2, "só 2 mesmo" to 2, "quero 2 só" to 2, "1 e 2" to 4, "1 e a 2" to 4, "4 mesmo" to 4, "são 4 heineken e 3 brahma" to 4, "coloca 2 brahma" to 4,
+                "coloca mais 4 brahma" to 4,
             )) {
                 val said = send(asked(step), text)
                 assertEquals("$step, $text", listOf(1, 3), said.quantities())
@@ -304,6 +306,7 @@ class ChangeOrAskAtAddressTest {
             for (text in listOf(
                 "2", "o 2", "a 2", "é o 2", "quero o 2", "só o 2", "na verdade o 2", "o 2 mesmo", "item 2", "quero o item 2", "número 2", "opção 2", "2, por favor",
                 "brahma 4", "brahma, 4", "a brahma, 4", "brahma são 4", "4 brahma",
+                "a segunda", "o segundo", "a última", "desculpa, a 2", "os 4 são brahma", "acho que a brahma", "a brahma né", "sim, a brahma", "bota na brahma",
             )) {
                 val said = send(asked(step), text)
                 assertEquals("$step, $text", listOf(1, 4), said.quantities())
@@ -321,13 +324,13 @@ class ChangeOrAskAtAddressTest {
         for (step in addressSteps) {
             for (text in listOf(
                 "Brasil 500", "Bar da Brahma, 450", "Sete de Setembro", "Sete de Setembro 45", "Dois Irmãos", "Dois Irmãos, 12", "Copacabana", "Quinze de Novembro 2",
-                "Primeiro de Maio", "Santa Luzia 2",
+                "Primeiro de Maio", "Santa Luzia 2", "São João 4", "Cervejaria Brahma, 12", "Caixa d'água 45", "Segundo Sargento 20", "Natal 100",
             )) {
                 val said = send(asked(step), text)
                 assertTrue("$step, $text: ${shown(said)}", said.next.address.orEmpty().endsWith(text))
                 assertEquals("$step, $text", listOf(1, 3), said.quantities())
             }
-            for (text in listOf("todas", "qualquer uma", "tanto faz", "sim", "brama", "heineiken", "não sei", "as duas cervejas")) {
+            for (text in listOf("todas", "qualquer uma", "tanto faz", "sim", "brama", "heineiken", "não sei", "as duas cervejas", "a mais barata", "a verdinha", "nem uma nem outra", "errei")) {
                 val said = send(asked(step), text)
                 assertNull("$step, $text", said.next.address)
                 assertEquals("$step, $text", step, said.next.step)

@@ -31,20 +31,27 @@ private val DECIMAL = Regex("\\d[.,]\\d")
 private val PACKAGE_WORDS = setOf(
     "lata", "latinha", "latao", "fardo", "caixa", "caixinha", "unidade", "garrafa", "pacote", "pack", "saco", "gelada", "gelado", "natural", "litro",
 )
-private val LEAVE_AS_IS = setOf("nao", "nenhum", "nenhuma", "nada", "deixa", "deixa assim", "deixa como esta", "nenhum dos dois", "nenhuma das duas")
+private val LEAVE_AS_IS = setOf("nao", "nenhum", "nenhuma", "nada", "deixa", "deixa assim", "deixa como esta", "nenhum dos dois", "nenhuma das duas", "nem um nem outro", "nem uma nem outra")
 
 /** Em volta da resposta a "de qual item?": "só a heineken mesmo", "muda a da brahma", "o item 2". */
 private val AROUND_THE_ITEM = LITTLE_WORDS + LINKING + setOf(
     "mesmo", "mesma", "muda", "mudar", "troca", "quero", "queria", "pode", "ser", "item", "numero", "opcao", "cerveja", "cervejas", "essa", "esse", "aquela", "aquele",
-    "na", "no", "foi", "apenas", "ah", "eu", "verdade", "vdd",
+    "na", "no", "foi", "apenas", "ah", "oi", "opa", "ops", "desculpa", "eu", "verdade", "vdd", "melhor", "acho", "que", "ne", "entao", "ok", "ta", "rs", "sim", "isso",
+    "me", "ve", "coloca", "bota", "poe",
 )
 
 /** Antes do número dizem que ele é o da lista: "o 2", "item 2". "Só 2", "os 2" e "quero 2" podem ser a quantidade. */
 private val CALLS_THE_OPTION = setOf("o", "a", "do", "da", "no", "na", "item", "opcao", "numero")
-private val SAYS_HOW_MANY = setOf("so", "apenas", "verdade", "vdd", "quero", "queria")
+private val ORDINALS = listOf("primeir", "segund", "terceir", "quart", "quint").withIndex().flatMap { (i, word) -> listOf("${word}o" to i + 1, "${word}a" to i + 1) }.toMap()
+/** "Só 45" e "são 45" também podem ser a casa. */
+private val MAY_SAY_THE_HOUSE = setOf("so", "apenas", "sao")
+private val SAYS_HOW_MANY = MAY_SAY_THE_HOUSE + setOf("verdade", "vdd", "quero", "queria")
+/** "Quero 2 Brahma" pode ser a quantidade, não a linha copiada. */
+private val ORDERS = setOf("quero", "queria", "me", "ve", "coloca", "bota", "poe")
 /** Respostas vagas à pergunta: sozinhas não são rua. */
 private val VAGUE = setOf(
-    "cada", "todos", "todas", "tudo", "ambos", "ambas", "itens", "qualquer", "tanto", "faz", "sim", "nao", "sei", "la", "isso", "beleza", "certo", "outro", "outra",
+    "cada", "todos", "todas", "tudo", "ambos", "ambas", "itens", "qualquer", "tanto", "faz", "nao", "sei", "la", "beleza", "certo", "outro", "outra",
+    "mais", "barato", "barata", "caro", "cara", "nem", "errei", "errado", "ja", "mandei",
 )
 
 /** "Quanto fica a entrega?": todas as palavras têm de ser destas. Uma a mais ("tempo", "cartão", outro bairro) já muda a pergunta. */
@@ -142,18 +149,22 @@ internal fun answerBesideTheAddress(state: OrderConversationState, input: OrderI
         val named = nameWords(wanted.item)
         wanted.corrects || named.isEmpty() || named.containsAll(nameWords(itemWords(state.cart[index].productName)))
     }
-    return changeQuantity(state, wanted.amount, lines, ctx)
+    // "São 4 heineken e 3 brahma" corrige sem dizer um item só: com a pergunta esperando, ela continua.
+    return changeQuantity(state, wanted.amount, lines, ctx) ?: question?.takeIf { wanted.corrects }?.let { answerWhichItem(state, it, input.text, ctx) }
 }
 
-/** O número da lista que a mensagem escolhe: "2", "o 2", "quero o item 2". `null` = não escolhe por número. */
-private fun optionNumber(text: String): Int? {
+/** O número da lista que a mensagem escolhe: "2", "o 2", "quero o item 2", "a segunda". `null` = não escolhe por número. */
+private fun QuantityQuestion.optionNumber(text: String): Int? {
     parseMenuNumber(text)?.let { return it }
-    val said = withoutCourtesy(text).dropWhile { it in FILLERS || it == "e" || it == "eh" }.dropLastWhile { it == "mesmo" }
+    val said = withoutCourtesy(text).dropWhile { it == "ah" || it == "oi" }.dropLastWhile { it == "mesmo" }
     val last = said.lastOrNull() ?: return null
+    if ("nao" in said || said.dropLast(1).any { it !in AROUND_THE_ITEM }) return null
+    ORDINALS[last]?.let { return it }
+    if (last == "ultimo" || last == "ultima") return lines.size
     val digits = last.takeIf { it.all(Char::isDigit) }?.let(::amountOf)
     if (said.size == 1) return digits
     val before = said[said.size - 2]
-    if (before !in CALLS_THE_OPTION || "nao" in words(text) || said.dropLast(1).any { it !in AROUND_THE_ITEM }) return null
+    if (before !in CALLS_THE_OPTION) return null
     return if (before == "item" || before == "opcao") amountOf(last) else digits
 }
 
@@ -161,7 +172,7 @@ private fun optionNumber(text: String): Int? {
 private class ItemAnswer(text: String) {
     // A linha copiada da lista termina em "(agora 3)".
     val said = withoutCourtesy(text).takeWhile { it != "agora" }
-    private val kept = said.indices.filter { said[it] !in AROUND_THE_ITEM && !((said[it] == "sao" || said[it] == "eram") && isAmount(it + 1)) }
+    private val kept = said.indices.filter { said[it] !in AROUND_THE_ITEM && !((said[it] == "sao" || said[it] == "eram") && (isAmount(it + 1) || isAmount(it - 1))) }
     val core = kept.map(said::get)
     /** O número que abre a resposta: a opção copiada ("2 Brahma") ou a quantidade ("4 brahma"). */
     val first: Int? = core.firstOrNull()?.takeIf { core.size > 1 }?.let(::amountOf)
@@ -189,7 +200,7 @@ private fun OrderConversationState.talksOnlyOfItems(question: QuantityQuestion, 
 /** A resposta depende dos números da lista: antes de a pergunta sair, não escolhe nada. */
 internal fun choosesByTheList(state: OrderConversationState, text: String): Boolean {
     val question = state.pendingQuantity() ?: return false
-    optionNumber(text)?.let { return it in 1..question.lines.size }
+    question.optionNumber(text)?.let { return it in 1..question.lines.size }
     val answer = ItemAnswer(text)
     val first = answer.first ?: return false
     return first in 1..question.lines.size && first != question.amount && state.talksOnlyOfItems(question, answer.core)
@@ -210,22 +221,27 @@ private fun answerWhichItem(
     if (givesUpAtAddress(text) || '?' in text) return null
     // Com a localização já enviada, "45" é o número da casa.
     val digitsMayBeTheHouse = state.step == OrderStep.ADDRESS_LOCATION_COMPLEMENT
-    optionNumber(text)?.let { number ->
+    question.optionNumber(text)?.let { number ->
         question.lines.getOrNull(number - 1)?.let { return choose(it) }
-        return if (!digitsMayBeTheHouse || "item" in whole || "opcao" in whole) askAgain() else null
+        val isTheHouse = digitsMayBeTheHouse && (number != question.amount || "numero" in whole) && whole.none { it == "item" || it == "opcao" }
+        return if (isTheHouse) null else askAgain()
     }
     if (hasPlaceWord(text)) return null
 
     val answer = ItemAnswer(text)
     val said = answer.said
     val core = answer.core
-    // Só um número: "quero só 2" é outra quantidade, nunca a opção 2.
-    core.filter { it != "nao" }.singleOrNull()?.takeIf { it == said.last() }?.let { word ->
+    // Só um número: "quero só 2" é outra quantidade, nunca a opção 2. "2 A" é a casa.
+    val end = said.dropLastWhile { it in AROUND_THE_ITEM && it !in LITTLE_WORDS }
+    core.filter { it != "nao" }.singleOrNull()?.takeIf { it == end.last() }?.let { word ->
         val amount = amountOf(word) ?: return@let
-        if (digitsMayBeTheHouse && word !in NUMBERS && amount > question.lines.size && said.none { it in SAYS_HOW_MANY && it != "so" && it != "apenas" }) return null
+        val mayBeTheHouse = digitsMayBeTheHouse && word !in NUMBERS && amount > question.lines.size && amount != question.amount && end.getOrNull(end.size - 2) != "de"
+        if (mayBeTheHouse && said.none { it in SAYS_HOW_MANY && it !in MAY_SAY_THE_HOUSE }) return null
         val newAmount = amount in 1..MOST_WITHOUT_THE_ITEM && said.any { it in SAYS_HOW_MANY } && !denies(text)
         return if (newAmount) changeQuantity(state, amount, question.lines, ctx) else askAgain()
     }
+    // "1 e 2" são os dois itens; "45 12" é a casa.
+    if ("e" in said && core.size > 1 && core.all { it.all(Char::isDigit) }) return askAgain()
 
     val item = answer.item(question.amount).orEmpty()
     // "12 A" não é o item que tem 12 no rótulo.
@@ -240,8 +256,7 @@ private fun answerWhichItem(
             named.size == 1 && first >= 1 && ("so" in said || "apenas" in said) -> changeQuantity(state, first, named, ctx)
             // "2 Brahma" copiado da lista é a opção 2; "4 brahma", com 4 perguntado, é a quantidade.
             named.size == 1 && first == question.amount -> choose(named.single())
-            // "Quero 2 Brahma" pode ser a quantidade.
-            "quero" in said || "queria" in said -> askAgain()
+            said.any { it in ORDERS } -> askAgain()
             named.size == 1 && named.single() == picked -> choose(named.single())
             picked in named && first != question.amount -> choose(picked!!)
             else -> askAgain()
@@ -251,7 +266,8 @@ private fun answerWhichItem(
     val asked = question.lines.flatMap { nameWords(itemWords(state.cart[it].productName)) }
     val talksOfTheItem = named.isNotEmpty() || core.any { singular(it) in asked }
     val hasDigit = core.any { word -> word.any(Char::isDigit) }
-    return if (onlyItems || (!hasDigit && (talksOfTheItem || core.isEmpty() || core.singleOrNull()?.let { isNoStreet(it, asked) } == true))) askAgain() else null
+    // "A verdinha" fala do item.
+    return if (onlyItems || (!hasDigit && (talksOfTheItem || core.isEmpty() || core.singleOrNull()?.let { said.first() in LITTLE_WORDS || isNoStreet(it, asked) } == true))) askAgain() else null
 }
 
 /** Palavra solta curta demais para ser rua ou com jeito do nome do item escrito errado ("brama"). "Copacabana" é o endereço. */
