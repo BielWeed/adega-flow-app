@@ -2515,7 +2515,9 @@ class OperationalMessageProcessor(
             val clientName = if (isErased) ANONYMIZED_CLIENT_NAME else client?.name?.trim()?.takeIf { name -> name.isNotBlank() }
             val effectiveClientId = if (isErased) null else cleanClientId
             val at = now()
-            val distinctRows = warnedConfirmations.distinctBy { it.id }
+            // Pedido já entregue ou cancelado: não há o que conferir no WhatsApp.
+            val distinctRows = warnedConfirmations.distinctBy { it.id }.filter { savedOrderStillStands(it.deduplicationKey) }
+            if (distinctRows.isEmpty() && warnedConfirmations.isNotEmpty()) return
             if (distinctRows.isNotEmpty()) {
                 val grouped = distinctRows.groupBy { row ->
                     confirmationOrderId(row.deduplicationKey) ?: row.conversationId.trim().takeIf { it.isNotEmpty() }
