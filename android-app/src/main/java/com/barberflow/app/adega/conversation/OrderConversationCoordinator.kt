@@ -355,7 +355,7 @@ class OrderConversationCoordinator(
             // (3) Entrada de texto não efetiva para o passo atual (incluindo opções numéricas de
             // ASK_AGE_18 e REVIEW enquanto o prompt ainda não saiu): mantém o prompt pendente sem contar erro.
             // "1" mandado antes de a pergunta "de qual item?" sair não escolhe item nenhum; a rua passa.
-            val unseenChoice = quantityQuestion(state) != null && parseMenuNumber(turn.body)?.let { it > 0 } == true
+            val unseenChoice = choosesByTheList(state, turn.body)
             if (!notAddress && (unseenChoice || !isEffectiveInputForStep(state, turn.body, normalized))) {
                 return@withTransaction InboundTurnResult(
                     duplicate = false,
