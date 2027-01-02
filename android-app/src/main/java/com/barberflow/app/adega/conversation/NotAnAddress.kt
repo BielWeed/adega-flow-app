@@ -48,6 +48,8 @@ private val PACKS = setOf(
 private val BESIDE_AMOUNT = setOf("de", "cada", "dessa", "dessas", "desse", "desses", "delas", "deles")
 private val DESTINATION = setOf("pra", "pro", "para", "na", "no", "em", "ai", "aqui", "la", "ate", "que")
 
+internal fun hasPlaceWord(text: String): Boolean = PLACE.containsMatchIn(onlyWords(text))
+
 private fun onlyWords(text: String): String = plainText(text).replace('?', ' ').trim().replace(Regex(" +"), " ")
 
 /** O cliente desiste. "Não posso descer, deixa na portaria" e "perto da cancela" ensinam o caminho ao entregador. */
@@ -65,7 +67,7 @@ internal fun talksOfCanceling(text: String): Boolean = onlyWords(text).let { pla
 /** Desistência, correção do pedido ou pergunta: nada disso é a rua. Na dúvida, `false`. */
 internal fun isNotAnAddress(text: String, ctx: OrderTurnContext): Boolean {
     val plain = onlyWords(text)
-    if (givesUpAtAddress(text)) return true
+    if (givesUpAtAddress(text) || asksTheDeliveryFee(text)) return true
     val asks = ('?' in text && QUESTION.containsMatchIn(plain)) || PRICE_QUESTION.containsMatchIn(plain)
     // "Pode ser na Rua A, 10?" é a rua; "vocês entregam no bairro tal?" é pergunta.
     if (PLACE.containsMatchIn(plain) && (!asks || plain.any(Char::isDigit))) return false

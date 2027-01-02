@@ -354,7 +354,9 @@ class OrderConversationCoordinator(
 
             // (3) Entrada de texto não efetiva para o passo atual (incluindo opções numéricas de
             // ASK_AGE_18 e REVIEW enquanto o prompt ainda não saiu): mantém o prompt pendente sem contar erro.
-            if (!notAddress && !isEffectiveInputForStep(state, turn.body, normalized)) {
+            // "1" mandado antes de a pergunta "de qual item?" sair não escolhe item nenhum; a rua passa.
+            val unseenChoice = quantityQuestion(state) != null && parseMenuNumber(turn.body)?.let { it > 0 } == true
+            if (!notAddress && (unseenChoice || !isEffectiveInputForStep(state, turn.body, normalized))) {
                 return@withTransaction InboundTurnResult(
                     duplicate = false,
                     reply = null,
@@ -409,9 +411,14 @@ class OrderConversationCoordinator(
         dao.cancelSupersededOutbox(turn.conversationId)
         // OrderTurnRunner recomputa timedOut apenas por `(now - stored.updatedAt) > timeoutMinutes * 60_000L`;
         // para sessão presa no futuro além da tolerância, ajusta a cópia passada ao runner sem alterar o armazenamento.
+        // A pergunta "de qual item?" que não saiu (falhou, cancelada) não foi vista: o número que vier não responde a ela.
+        val questionLost = stored != null && quantityQuestion(stored.state) != null &&
+            latest != null && latest.state != OUTBOX_STATE_PENDING && !latest.mayHaveArrived()
         val storedForRunner = if (timedOut && stored != null && stored.updatedAt > turn.now) {
             val expiredAgeMs = timeoutMinutes.coerceAtLeast(0).toLong() * 60_000L + 1L
             stored.copy(updatedAt = turn.now - expiredAgeMs)
+        } else if (stored != null && questionLost) {
+            stored.copy(state = stored.state.withoutQuantityQuestion())
         } else {
             stored
         }
@@ -512,7 +519,9 @@ class OrderConversationCoordinator(
             // Resposta lateral (status, "não entendi", mídia) ou silêncio na mesma tela: a tela continua sendo a de antes,
             // entregue ou não. Exceção: ela tomou o lugar de uma tela deste lote que ainda não saiu (a fila antiga é
             // cancelada acima) e traz o que o cliente precisa para responder: aí é ela que leva a tela, como a anterior.
-            stored != null && screenIdentity(stored.state) == screenIdentity(outcome.state) -> {
+            stored != null && (
+                screenIdentity(stored.state) == screenIdentity(outcome.state) || stillAsksTheAddress(stored.state, outcome.state)
+                ) -> {
                 val before = stored.state.screenOutboxId
                 val replaced = listOf(typedAheadScreens, heldScreens).firstOrNull { before != null && before in it }
                 // Mesmo sem levar a tela, ela conta como deste lote: o número que ela sugere pode vir na mesma rajada.
@@ -697,6 +706,11 @@ class OrderConversationCoordinator(
                 }
                 suggested == number && screenOf(conversationId, state.copy(screenOutboxId = row.id)) == Screen.REACHED
             }
+
+    /** Quantidade mudada ou "de qual item?" na hora do endereço: o cliente já viu a pergunta da rua, e a rua que vier logo depois vale. */
+    private fun stillAsksTheAddress(before: OrderConversationState, after: OrderConversationState): Boolean =
+        (before.step == OrderStep.ADDRESS_TEXT || before.step == OrderStep.ADDRESS_LOCATION_COMPLEMENT) &&
+            before.step == after.step && before.orderKey == after.orderKey && before.neighborhoodId == after.neighborhoodId
 
     /** O que faz uma tela ser outra: passo, pedido, itens e lista. Contadores e marcas não contam. */
     private fun screenIdentity(state: OrderConversationState): List<Any?> = listOf(
