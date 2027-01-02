@@ -455,6 +455,31 @@ sealed interface OrderReply {
         val hasOpenOrder: Boolean = false,
     ) : OrderReply
 
+    /** Na hora do endereço: qual item do carrinho passa a ter [quantity]? [items] na ordem dos números. */
+    data class AskWhichItemQuantity(val quantity: Int, val items: List<String>) : OrderReply
+
+    /** Na hora do endereço, a quantidade de [label] mudou para [quantity], ou por que não mudou; [currentOptions] repete a pergunta do passo. */
+    data class QuantityAtAddress(
+        val quantity: Int,
+        val label: String,
+        val result: QuantityChange,
+        val currentOptions: String,
+    ) : OrderReply
+
+    /**
+     * "Quanto fica a entrega?" na hora do endereço: a taxa cadastrada ([feeCents], `null` = a loja confirma) e a pergunta do passo
+     * de novo. [neighborhood] vazio no "Outro bairro".
+     */
+    data class DeliveryFeeAnswer(val neighborhood: String, val feeCents: Long?, val currentOptions: String) : OrderReply
+
     /** Despedida do corta-loop no 3º erro consecutivo (`loop_breaker_handoff`). */
     data class LoopBreakerHandoff(val storeName: String) : OrderReply
+}
+
+/** O que aconteceu com a quantidade pedida na hora do endereço. */
+enum class QuantityChange {
+    DONE,
+    ALREADY,
+    /** Passa do estoque ou do limite por item: a quantidade da resposta é o máximo. */
+    ABOVE_LIMIT,
 }

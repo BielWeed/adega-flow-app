@@ -280,6 +280,7 @@ class NumbersOnlyConversationTest {
             OrderReply.OrderStatusNone,
             OrderReply.LgpdConfirm,
             OrderReply.InvalidInput("1 para continuar"),
+            OrderReply.AskWhichItemQuantity(2, listOf("Heineken 350 ml · gelada (agora 1)", "Brahma 350 ml (agora 3)")),
         ) + listOf(true, false).flatMap { shortcuts ->
             OrderStatus.entries.map { status ->
                 OrderReply.OrderStatusReply(

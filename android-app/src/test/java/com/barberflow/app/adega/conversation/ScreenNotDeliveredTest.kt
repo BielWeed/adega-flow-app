@@ -462,6 +462,79 @@ class ScreenNotDeliveredTest {
         assertNull(state(chat).address)
     }
 
+    // ---------- quantidade corrigida e rua na mesma rajada ----------
+
+    /** O cliente já viu a pergunta da rua; com [two], o carrinho tem dois itens. */
+    private suspend fun seesTheStreetQuestion(two: Boolean): Chat {
+        val chat = newChat()
+        sayEach(chat, "Oi", "1", "1", "1", "1", "1", "1", "1")
+        val now = state(chat)
+        assertEquals(OrderStep.ADDRESS_TEXT, now.step)
+        if (two) {
+            val first = now.cart.single()
+            RoomOrderSessionStore(db).save(chat.id, chat.clientId, now.copy(cart = listOf(first, first.copy(quantity = 3))), clockMs)
+        }
+        return chat
+    }
+
+    @Test
+    fun `the street sent right after a quantity correction is never swallowed`() = runBlocking<Unit> {
+        for (two in listOf(false, true)) {
+            for (sameBatch in listOf(false, true)) {
+                val chat = seesTheStreetQuestion(two)
+                val batch = coordinator()
+                turn(chat, "na verdade são dois", batch = batch)
+                val street = turn(chat, "Rua das Flores, 120", batch = if (sameBatch) batch else coordinator())
+                val why = "dois itens=$two, mesmo lote=$sameBatch"
+                assertNotNull(why, street.reply)
+                assertEquals(why, "Rua das Flores, 120", state(chat).address)
+                assertEquals(why, OrderStep.PAYMENT, state(chat).step)
+                assertEquals(why, if (two) listOf(1, 3) else listOf(2), state(chat).cart.map { it.quantity })
+            }
+        }
+    }
+
+    @Test
+    fun `the street sent right after choosing the item or leaving as it was is never swallowed`() = runBlocking<Unit> {
+        for (answer in listOf("2", "não")) {
+            val chat = seesTheStreetQuestion(two = true)
+            say(chat, "na verdade são dois")
+            turn(chat, answer)
+            turn(chat, "Rua das Flores, 120")
+            assertEquals(answer, "Rua das Flores, 120", state(chat).address)
+            assertEquals(answer, if (answer == "2") listOf(1, 2) else listOf(1, 3), state(chat).cart.map { it.quantity })
+        }
+    }
+
+    @Test
+    fun `a number sent before the which item question goes out chooses nothing`() = runBlocking<Unit> {
+        for (sameBatch in listOf(false, true)) {
+            val chat = seesTheStreetQuestion(two = true)
+            val batch = coordinator()
+            val question = requireNotNull(turn(chat, "na verdade são dois", batch = batch).outboxId)
+            val early = turn(chat, "1", batch = if (sameBatch) batch else coordinator())
+            assertNull(early.reply)
+            assertEquals("a pergunta sai agora", question, early.outboxId)
+            assertEquals(listOf(1, 3), state(chat).cart.map { it.quantity })
+            finish(question, "SENT")
+            say(chat, "1")
+            assertEquals(listOf(2, 3), state(chat).cart.map { it.quantity })
+        }
+        // A pergunta que nunca saiu não dá sentido ao número.
+        val chat = seesTheStreetQuestion(two = true)
+        lose(chat, "na verdade são dois", "FAILED")
+        say(chat, "1")
+        assertEquals(listOf(1, 3), state(chat).cart.map { it.quantity })
+    }
+
+    @Test
+    fun `asking the delivery price right after the street is not part of the street`() = runBlocking<Unit> {
+        val chat = seesTheStreetQuestion(two = false)
+        turn(chat, "Rua das Flores, 120")
+        turn(chat, "vocês cobram entrega")
+        assertEquals("Rua das Flores, 120", state(chat).address)
+    }
+
     // ---------- digitar adiantado no mesmo lote ----------
 
     @Test
